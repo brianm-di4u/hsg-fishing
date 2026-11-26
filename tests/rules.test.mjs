@@ -1,5 +1,5 @@
 // Livewell, limits, warden, check-in, weigh-in, ties, two-day events, calibration, names (AC24–AC29).
-import { quick, fishAt, catchFish, hookFish, waitFor } from './helpers.mjs';
+import { quick, fishAt, catchFish, hookFish, waitFor, assetsReady } from './helpers.mjs';
 
 async function weighAndFinishAnim(t) {
   await t.game('act', 'endDay');
@@ -164,6 +164,73 @@ export const tests = [
       await quick(t, { lake: 'catherine', month: 3, tier: 'club' });
       const { field } = await t.game('act', 'names');
       t.equal(field.filter((n) => banned.some((b) => n.includes(b))), [], 'field has no banned names');
+    },
+  },
+  {
+    name: 'weigh-in resume',
+    async run(t) {
+      // 1-day tournament reloaded on weigh-in resumes directly to weigh-in (never a dead map)
+      await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 11 });
+      for (const w of [2.5, 3, 3.5, 2.25, 2.75]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+      await t.game('act', 'endDay');
+      let s = await t.state();
+      const rngBefore = s.rng;
+      t.equal([s.scene, s.day.done], ['weighin', true], 'at weigh-in with day.done');
+      await t.reload();
+      await assetsReady(t);
+      s = await t.state();
+      t.equal(s.resume, true, 'title offers resume for saved weigh-in');
+      await t.page.locator('[data-act="resume"]').click();
+      s = await t.state();
+      t.equal([s.scene, s.day.done, s.ui.wi && s.ui.wi.done, s.rng], ['weighin', true, true, rngBefore], 'resumes directly to completed weigh-in with restored rng');
+      const txt = await t.page.locator('#scene-weighin').innerText();
+      t.expect(/14-00/.test(txt) && /Final standings/.test(txt), 'resumed weigh-in shows bag total and standings');
+      await t.shot('27d-weighin-resume');
+      await t.page.locator('[data-act="finish"]').click();
+      s = await t.state();
+      t.equal([s.scene, s.event.over], ['results', true], 'finish advances from resumed weigh-in to results');
+      await t.reload();
+      await assetsReady(t);
+      s = await t.state();
+      t.equal(s.resume, false, 'completed event does not offer resume after reload');
+
+      // 2-day tournament reloaded on Day-1 weigh-in resumes to Day-1 weigh-in and advances cleanly to playable Day 2
+      await quick(t, { lake: 'hamilton', month: 9, tier: 'finale', seed: 13 });
+      for (const w of [2, 2.5, 3]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+      await t.game('act', 'endDay');
+      await t.reload();
+      await assetsReady(t);
+      await t.page.locator('[data-act="resume"]').click();
+      s = await t.state();
+      t.equal([s.scene, s.event.day, s.day.done], ['weighin', 1, true], 'two-day Day-1 weigh-in resumes to weigh-in');
+      t.equal(await t.page.locator('[data-act="nextDay"]').count(), 1, 'On to day 2 button available');
+      await t.page.locator('[data-act="nextDay"]').click();
+      s = await t.state();
+      t.equal([s.scene, s.event.day, s.day.done], ['briefing', 2, false], 'advances cleanly to Day 2 briefing');
+      await t.page.locator('[data-act="launch"]').click();
+      t.equal(await t.game('act', 'runTo', 'h-garvan'), true, 'Day 2 map is live and accepts runs');
+      await t.game('act', 'finishAnim');
+
+      // Corrupted and completed resume snapshots are skipped cleanly without breaking profile load
+      const badPayloads = [
+        ['completed snapshot (event.over)', (d) => { d.profile.money = 777; d.resume.event.over = true; }],
+        ['corrupted done snapshot (missing results)', (d) => { d.resume.day.done = true; d.resume.event.results = []; }],
+        ['corrupted snapshot (unknown lake)', (d) => { d.resume.event.lake = 'bogus'; }],
+      ];
+      for (const [label, mutate] of badPayloads) {
+        await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 17 });
+        await t.game('act', 'endDay');
+        const raw = await t.page.evaluate(() => localStorage.getItem('hsg.fishing.v1'));
+        const data = JSON.parse(raw);
+        mutate(data);
+        await t.page.evaluate((str) => localStorage.setItem('hsg.fishing.v1', str), JSON.stringify(data));
+        await t.reload();
+        await assetsReady(t);
+        s = await t.state();
+        t.equal(s.resume, false, `${label}: skipped cleanly`);
+        t.equal(await t.page.locator('[data-act="resume"]').count(), 0, `${label}: no Resume button on title`);
+        if (label.startsWith('completed')) t.equal(s.profile.money, 777, 'profile preserved when completed resume is skipped');
+      }
     },
   },
 ];

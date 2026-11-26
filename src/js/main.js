@@ -1,5 +1,5 @@
 // Entry: loop, layout, input, scene glue, map drawing and the window.__game hooks.
-import { G, load, save, freshState } from './state.js';
+import { G, load, save, freshState, validResume } from './state.js';
 import { LAKES, SPECIES, LURES, SPOT_TYPES, TIERS, CHAPTERS, ANGLERS, EVENT_TEXT } from './data.js';
 import { getLake, makeView, renderMap, pathPoint, loadDem, demHeights, route } from './lakes.js';
 import { clamp, deepMerge, clone, lerp, fmtW, fmtClock, makeRng } from './util.js';
@@ -400,7 +400,16 @@ function doAct(a, ds = {}) {
     case 'pick': ui.UI.setup[ds.k] = ds.k === 'month' ? +ds.v : ds.v; ui.renderScene(); break;
     case 'startSetup': { const o = ui.UI.setup; newGame({ mode: o.mode, lake: o.lake, month: o.month, tier: o.tier }); break; }
     case 'play': newGame({ mode: 'campaign', chapter: ds.ch }); break;
-    case 'resume': S.event = S.resume.event; S.day = S.resume.day; S.day.run = null; S.resume = null; S.fish = null; launch(); break;
+    case 'resume': {
+      const r = S.resume; S.resume = null;
+      if (!validResume(r)) { save(); goScene('title'); break; }
+      S.event = r.event; S.day = r.day; S.day.run = null; S.fish = null;
+      const seed = r.rng ?? S.day.seed ?? S.event.seed;
+      if (typeof seed === 'number' && Number.isFinite(seed)) G.rng.state = seed >>> 0;
+      if (S.day.done) { st.sel = null; ui.UI.cardFor = null; ui.UI.wi = { step: 99, t: 0, done: true }; goScene('weighin'); }
+      else launch();
+      break;
+    }
     case 'launch': launch(); break;
     case 'snowDelay': game.journalEvent('snow'); game.snowDelay(); goScene('briefing'); break;
     case 'quit': S.event = null; S.day = null; S.fish = null; save(); goScene('title'); break;

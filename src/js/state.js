@@ -1,6 +1,6 @@
 // The one serializable state object, plus save/load (MECHANICS §2, §10).
 import { makeRng, clone } from './util.js';
-import { START_LURES } from './data.js';
+import { START_LURES, LAKES, TIERS } from './data.js';
 
 export const SAVE_KEY = 'hsg.fishing.v1';
 
@@ -25,6 +25,37 @@ export function freshState() {
 
 function store() { try { return window.localStorage; } catch (e) { return null; } }
 
+export function validResume(r) {
+  if (!r || typeof r !== 'object') return false;
+  const E = r.event, D = r.day;
+  if (!E || typeof E !== 'object' || !D || typeof D !== 'object') return false;
+  if (E.over) return false;
+  if (!LAKES[E.lake] || !LAKES[D.lake] || !TIERS[E.tier]) return false;
+  if (typeof E.name !== 'string' || !E.name) return false;
+  if (typeof E.day !== 'number' || !Number.isInteger(E.day) || E.day < 1) return false;
+  if (!Array.isArray(E.field) || !Array.isArray(E.results)) return false;
+  if (!D.boat || typeof D.boat.x !== 'number' || typeof D.boat.y !== 'number') return false;
+  if (!D.weather || typeof D.weather !== 'object' || !D.sun || typeof D.sun !== 'object') return false;
+  if (!D.spots || typeof D.spots !== 'object' || !Array.isArray(D.livewell)) return false;
+  if (typeof D.clock !== 'number' || typeof D.end !== 'number') return false;
+  if (D.done) {
+    if (E.results.length !== E.day) return false;
+    for (let i = 0; i < E.day; i++) {
+      const res = E.results[i];
+      if (!res || !res.player || !Array.isArray(res.player.fish) || typeof res.player.total !== 'number') return false;
+    }
+    if (!TIERS[E.tier].free) {
+      for (const a of E.field) {
+        if (!a || !Array.isArray(a.days) || a.days.length < E.day) return false;
+        for (let i = 0; i < E.day; i++) {
+          if (!a.days[i] || typeof a.days[i].total !== 'number') return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
 export function load() {
   const S = freshState();
   const ls = store();
@@ -42,7 +73,7 @@ export function load() {
           S.profile.upgrades = { ...defaultProfile().upgrades, ...(d.profile && d.profile.upgrades) };
           S.profile.campaign = { ...defaultProfile().campaign, ...(d.profile && d.profile.campaign) };
           S.profile.journal = { ...defaultProfile().journal, ...(d.profile && d.profile.journal) };
-          if (d.resume && d.resume.event && d.resume.day) S.resume = d.resume;
+          if (validResume(d.resume)) S.resume = d.resume;
         }
       }
     } catch (e) { G.storage = false; }
@@ -55,7 +86,7 @@ export function save() {
   const S = G.S; if (!S) return false;
   const ls = store(); if (!ls) { G.storage = false; return false; }
   try {
-    const resume = S.event && S.day && !S.event.over ? { event: clone(S.event), day: clone(S.day) } : null;
+    const resume = S.event && S.day && !S.event.over ? { event: clone(S.event), day: clone(S.day), rng: G.rng.state } : null;
     ls.setItem(SAVE_KEY, JSON.stringify({ v: 1, settings: S.settings, profile: S.profile, resume }));
     G.storage = true; return true;
   } catch (e) { G.storage = false; return false; }
