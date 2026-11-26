@@ -246,4 +246,82 @@ export const tests = [
       t.equal([s.scene, s.day.clock, s.day.boat.at, s.day.livewell.length], ['map', clock, 'o-geo', 1], 'event resumes where it left off');
     },
   },
+  {
+    name: 'audio mute and master gain smoothing',
+    initScript: () => {
+      const log = { directMasterWrites: 0, setTargetCalls: [] };
+      window.__audioSpy = log;
+      const Base = window.AudioContext || window.webkitAudioContext;
+      if (!Base) return;
+      const valDesc = Object.getOwnPropertyDescriptor(AudioParam.prototype, 'value');
+      class SpyAudioContext extends Base {
+        createGain() {
+          const g = super.createGain();
+          if (!this.__masterWrapped) {
+            this.__masterWrapped = true;
+            const origTarget = g.gain.setTargetAtTime.bind(g.gain);
+            g.gain.setTargetAtTime = (target, startTime, tc) => {
+              log.setTargetCalls.push({ target, tc });
+              return origTarget(target, startTime, tc);
+            };
+            if (valDesc && valDesc.set) {
+              Object.defineProperty(g.gain, 'value', {
+                configurable: true,
+                get: () => valDesc.get.call(g.gain),
+                set: (v) => { log.directMasterWrites++; return valDesc.set.call(g.gain, v); },
+              });
+            }
+          }
+          return g;
+        }
+      }
+      window.AudioContext = SpyAudioContext;
+      if (window.webkitAudioContext) window.webkitAudioContext = SpyAudioContext;
+    },
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      // Real user click unlocks AudioContext and plays click SFX
+      await t.page.locator('#mapbar [data-act="scan"]').click();
+      let s = await waitFor(t, (q) => q.audio && q.audio.created && q.audio.state === 'running', 3000, 'AudioContext running');
+      t.equal(s.audio.on, true, 'audio starts enabled');
+      t.expect(Math.abs(s.audio.targetGain - 0.3) < 0.001, 'initial master target gain is vol * 0.6 (0.3)');
+      const writesBefore = s.audio.gainWrites;
+      // Trigger multiple sounds (speed clicks, cast, bite, hook, drag) — ctx() must not write master.gain per trigger
+      await fishAt(t, 'h-docks');
+      for (let i = 0; i < 4; i++) await t.page.locator('#fishbar [data-act="speed"][data-v="fast"]').click();
+      await castTo(t, 0.5, 0.4);
+      await t.game('act', 'forceBite', 'largemouth', 4);
+      await t.game('act', 'setHook');
+      s = await waitFor(t, (q) => q.audio.dragActive === true, 2000, 'fight drag oscillator active');
+      t.equal(s.audio.gainWrites, writesBefore, 'repeated sound triggers do not rewrite master.gain in ctx()');
+      let spy = await t.page.evaluate(() => window.__audioSpy);
+      t.equal(spy.directMasterWrites, 0, 'zero direct master.gain.value writes during init or triggers');
+      // Mute mid-fight via HUD button -> must ramp master.gain smoothly to 0.0001 and stop active drag
+      await t.page.locator('#btn-sound').click();
+      s = await waitFor(t, (q) => q.audio.on === false && q.audio.masterGain != null && q.audio.masterGain <= 0.002, 2000, 'master gain muted to ~0.0001');
+      t.equal(s.audio.targetGain, 0.0001, 'mute sets targetGain to 0.0001');
+      t.equal(s.audio.dragActive, false, 'mute stops continuous drag oscillator');
+      t.expect(s.audio.masterGain <= 0.002, `muted master.gain decayed to silence (got ${s.audio.masterGain})`);
+      spy = await t.page.evaluate(() => window.__audioSpy);
+      t.equal(spy.directMasterWrites, 0, 'mute uses setTargetAtTime instead of direct master.gain.value assignment');
+      const lastMute = spy.setTargetCalls[spy.setTargetCalls.length - 1];
+      t.expect(lastMute && lastMute.target === 0.0001 && Math.abs(lastMute.tc - 0.015) < 0.001, 'mute calls setTargetAtTime(0.0001, now, 0.015)');
+      // Unrelated setting change (theme) must not rewrite master.gain
+      const writesAfterMute = s.audio.gainWrites;
+      await t.game('setState', { settings: { theme: 'dark' } });
+      s = await t.state();
+      t.equal(s.audio.gainWrites, writesAfterMute, 'unrelated settings change does not rewrite master.gain');
+      // Unmute via M key -> master gain ramps smoothly back to vol * 0.6
+      await t.page.keyboard.press('m');
+      s = await waitFor(t, (q) => q.audio.on === true && q.audio.masterGain != null && q.audio.masterGain >= 0.25, 2000, 'master gain unmuted back to 0.3');
+      t.expect(Math.abs(s.audio.targetGain - 0.3) < 0.001, 'unmute restores targetGain to 0.3');
+      // Volume slider change -> smooth setTargetAtTime update with zero direct .value writes
+      await t.game('scene', 'settings');
+      await t.page.locator('#vol').evaluate((el) => { el.value = '0.8'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      s = await waitFor(t, (q) => q.audio.masterGain != null && q.audio.masterGain >= 0.42, 2000, 'volume slider raises master gain smoothly');
+      t.expect(Math.abs(s.audio.targetGain - 0.48) < 0.001, 'volume 0.8 sets targetGain to 0.48');
+      spy = await t.page.evaluate(() => window.__audioSpy);
+      t.equal(spy.directMasterWrites, 0, 'volume drag uses setTargetAtTime with zero direct master.gain.value writes');
+    },
+  },
 ];

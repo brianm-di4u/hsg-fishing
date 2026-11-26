@@ -1,17 +1,94 @@
 // WebAudio synthesis: short, quiet, mutable sounds. No audio files.
+const MASTER_TRIM = 0.6;
+const MUTE_GAIN = 0.0001;
+const GAIN_TC = 0.015;
 let ac = null, master = null, drag = null, motor = null;
+let lastGainTarget = null, gainWrites = 0;
+const ambientNodes = new Set();
 export const AUDIO = { on: true, vol: 0.5 };
+
+function targetGain() {
+  return AUDIO.on ? AUDIO.vol * MASTER_TRIM : MUTE_GAIN;
+}
+
+function applyMasterGain(force = false, tc = GAIN_TC) {
+  if (!master || !ac) return;
+  const target = targetGain();
+  if (!force && lastGainTarget === target) return;
+  lastGainTarget = target;
+  gainWrites++;
+  const now = ac.currentTime;
+  try {
+    if (master.gain.cancelAndHoldAtTime) master.gain.cancelAndHoldAtTime(now);
+    else {
+      const cur = master.gain.value;
+      master.gain.cancelScheduledValues(now);
+      master.gain.setValueAtTime(cur, now);
+    }
+    master.gain.setTargetAtTime(target, now, tc);
+  } catch (e) { /* ignore */ }
+}
+
+function stopAmbient() {
+  if (!ambientNodes.size) return;
+  const now = ac ? ac.currentTime : 0;
+  for (const node of ambientNodes) {
+    try {
+      if (node.g && ac) {
+        const g = node.g.gain;
+        const cur = Math.max(MUTE_GAIN, g.value || MUTE_GAIN);
+        if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(now);
+        else g.cancelScheduledValues(now);
+        g.setValueAtTime(cur, now);
+        g.exponentialRampToValueAtTime(MUTE_GAIN, now + 0.04);
+      }
+      if (node.stop) node.stop(ac ? now + 0.045 : undefined);
+      else if (node.o) node.o.stop(ac ? now + 0.045 : undefined);
+    } catch (e) { /* already stopped */ }
+  }
+  ambientNodes.clear();
+}
 
 function ctx() {
   if (!AUDIO.on) return null;
   try {
-    if (!ac) { const C = window.AudioContext || window.webkitAudioContext; if (!C) return null; ac = new C(); master = ac.createGain(); master.connect(ac.destination); }
-    master.gain.value = AUDIO.vol * 0.6;
+    if (!ac) {
+      const C = window.AudioContext || window.webkitAudioContext;
+      if (!C) return null;
+      ac = new C();
+      master = ac.createGain();
+      const init = targetGain();
+      master.gain.setValueAtTime(init, ac.currentTime);
+      lastGainTarget = init;
+      master.connect(ac.destination);
+    }
     if (ac.state === 'suspended') ac.resume().catch(() => {});
     return ac;
   } catch (e) { return null; }
 }
-export function setAudio(on, vol) { AUDIO.on = on; AUDIO.vol = vol; if (master) master.gain.value = vol * 0.6; if (!on) { stopDrag(); stopMotor(); } }
+export function setAudio(on, vol) {
+  const nextOn = !!on;
+  const nextVol = typeof vol === 'number' && Number.isFinite(vol) ? Math.max(0, Math.min(1, vol)) : AUDIO.vol;
+  const changed = AUDIO.on !== nextOn || AUDIO.vol !== nextVol;
+  AUDIO.on = nextOn;
+  AUDIO.vol = nextVol;
+  if (changed) applyMasterGain();
+  if (!nextOn) { stopDrag(); stopMotor(); stopAmbient(); }
+}
+export function audioDebug() {
+  return {
+    on: AUDIO.on,
+    vol: AUDIO.vol,
+    created: !!ac,
+    state: ac ? ac.state : 'none',
+    masterGain: master ? master.gain.value : null,
+    targetGain: lastGainTarget,
+    gainWrites,
+    dragActive: !!drag,
+    motorActive: !!motor,
+    ambientCount: ambientNodes.size,
+  };
+}
 
 function tone(freq, dur, type = 'sine', gain = 0.3, slide = 0, delay = 0) {
   const a = ctx(); if (!a) return;

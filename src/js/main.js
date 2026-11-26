@@ -7,7 +7,7 @@ import * as game from './game.js';
 import * as fishing from './fishing.js';
 import { drawSpot, FX, addRipple, fxBusy } from './fishview.js';
 import { drawBoat, drawTitle, drawWeighIn } from './art.js';
-import { sfx, setAudio, setDrag, stopDrag, startMotor, stopMotor } from './audio.js';
+import { sfx, setAudio, setDrag, stopDrag, startMotor, stopMotor, audioDebug } from './audio.js';
 import { phaseOf, biteTable, fieldBag, isNight, waterTempBase, genAt, sunTimes, sampleWeight, makeWeather } from './sim.js';
 import * as ui from './ui.js';
 import { GFX, initGL, glActive, resizeGL, frameTiming } from './gfx/gl.js';
@@ -541,6 +541,7 @@ function snapshot() {
   const s = clone({ scene: S.scene, settings: S.settings, profile: S.profile, event: S.event, day: S.day, fish: S.fish, ui: S.ui, resume: !!S.resume });
   s.storage = G.storage; s.paused = G.paused; s.rng = G.rng.state; s.looping = !!st.raf;
   s.gfx = { mode: GFX.mode, ready: GFX.ready, loading: GFX.loading, plates: PLATE_STATE.ready, tier: GFX.tier, gpu: GFX.gpu, error: GFX.error, map3d: !!(S.day && gl3d()), dbg: mapDebug(), spot: spotDebug(), fish3d: fishDebug() };
+  s.audio = audioDebug();
   s.ui.card = ui.UI.cardFor; s.ui.sel = st.sel; s.ui.wi = ui.UI.wi;
   if (S.day && S.event) {
     const bag = game.playerBag();
