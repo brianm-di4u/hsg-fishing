@@ -122,6 +122,69 @@ export const tests = [
     },
   },
   {
+    name: 'reduced-motion 3D cast',
+    reducedMotion: true,
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      let s = await t.state();
+      t.equal(s.ui.reduced, true, 'reduced motion active from system');
+      t.equal(s.gfx.mode, '3d', '3D spot renderer active');
+      await fishAt(t, 'h-docks');
+      s = await waitFor(t, (q) => q.gfx && q.gfx.spot != null, 5000, '3D spot initialized');
+      const env0 = s.gfx.spot.envTime;
+      const anim0 = s.gfx.spot.animTime;
+      const norm0 = s.gfx.spot.rodNormals;
+      s = await waitFor(t, (q) => q.gfx.spot.animTime >= anim0 + 0.1, 4000, 'animTime advances in reduced motion');
+      t.equal(s.gfx.spot.envTime, env0, 'envTime stays frozen in reduced motion');
+      t.expect(s.gfx.spot.animTime > anim0, 'animTime advances while reduced motion is active');
+      t.expect(s.gfx.spot.rodNormals > norm0, 'rod normals update deterministically via animTime in reduced motion');
+      // cast in reduced motion: no ballistic spray ghosts, short splash collar appears then fades, isIdle stays true
+      await t.game('act', 'animAt', 0);
+      await castTo(t, 0.5, 0.38);
+      s = await t.state();
+      t.equal(s.gfx.spot.sprayActive, 0, 'cast splashdown spawns zero ballistic spray particles in reduced motion');
+      t.equal(s.gfx.spot.sprayBusy, false, 'spot spray is not busy after reduced-motion cast');
+      t.expect(s.gfx.spot.activeRipples >= 1, 'short fading splash collar is recorded on reduced-motion cast');
+      await t.game('act', 'animAt', null);
+      t.equal(await t.game('isIdle'), true, 'isIdle() does not deadlock after reduced-motion 3D cast');
+      await t.shot('40b-reduced-cast');
+      s = await waitFor(t, (q) => q.gfx.spot.activeRipples === 0, 4000, 'reduced-motion splash collar fades out');
+      t.equal(s.gfx.spot.activeRipples, 0, 'splash collar expires cleanly instead of freezing at age=0');
+      // fish jump breach & re-entry in reduced motion must not emit ballistic spray particles
+      await t.game('act', 'forceBite', 'largemouth', 4.2);
+      await t.game('act', 'setHook');
+      await t.game('pause');
+      await t.game('setState', { fish: { fight: { jump: 0.4, jumpT: 9, x: 0.45, y: 0.42 } } });
+      await t.waitFrames(2);
+      s = await t.state();
+      t.equal(s.gfx.spot.sprayActive, 0, 'jump breach spawns zero spray particles in reduced motion');
+      await t.game('setState', { fish: { fight: { jump: 0, jumpT: 9, x: 0.45, y: 0.42 } } });
+      await t.waitFrames(2);
+      s = await t.state();
+      t.equal(s.gfx.spot.sprayActive, 0, 'jump re-entry spawns zero spray particles in reduced motion');
+      await t.game('resume');
+      await t.game('act', 'land');
+      await t.game('act', 'release');
+      // toggling from full motion to reduced motion mid-splash clears active spray and restores idle
+      await t.game('setState', { settings: { motion: 'full' } });
+      s = await t.state();
+      t.equal(s.ui.reduced, false, 'full motion override active');
+      const envFull0 = s.gfx.spot.envTime;
+      await waitFor(t, (q) => q.gfx.spot.envTime > envFull0, 4000, 'envTime advances in full motion');
+      await t.game('act', 'animAt', 0);
+      await castTo(t, 0.5, 0.38);
+      s = await t.state();
+      t.expect(s.gfx.spot.sprayActive > 0 && s.gfx.spot.sprayBusy, 'full-motion cast spawns active spray particles');
+      await t.game('setState', { settings: { motion: 'reduced' } });
+      s = await t.state();
+      t.equal(s.gfx.spot.sprayActive, 0, 'toggling reduced motion clears active spray particles immediately');
+      t.equal(s.gfx.spot.sprayBusy, false, 'sprayBusy clears on reduced-motion toggle');
+      await t.game('act', 'animAt', null);
+      t.equal(await t.game('isIdle'), true, 'isIdle() is true after toggling reduced motion mid-splash');
+      await t.shot('40c-reduced-after-toggle');
+    },
+  },
+  {
     name: 'large text',
     async run(t) {
       await quick(t, { lake: 'hamilton', month: 5, start: false, settings: { textScale: 1.3 } });

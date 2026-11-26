@@ -200,7 +200,7 @@ function build(o) {
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, camera, sky, hemi, sun, terrain, bank, trees, fol, cover, boat, rod, line, spray, precip, lureFor, lures, ring, cross, water, sc, shoreZ, bedDepth, time: 0, fishMesh: null, fishSp: null, fitKey: '', toLake };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, camera, sky, hemi, sun, terrain, bank, trees, fol, cover, boat, rod, line, spray, precip, lureFor, lures, ring, cross, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fishMesh: null, fishSp: null, fitKey: '', toLake };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 function terrainUniforms() {
@@ -273,13 +273,13 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high) {
   const uniforms = {
     ...terrainUniforms(), bedTex: { value: bedTex }, refl: { value: rt ? rt.texture : null }, useRefl: { value: rt ? 1 : 0 }, texMat: { value: new THREE.Matrix4() },
     vis: { value: vis }, body: { value: new THREE.Color().setRGB(...body, THREE.SRGBColorSpace) }, wind: { value: 0.5 }, rain: { value: 0 },
-    rip: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -10, 0)) }, current: { value: sc.current ? 1 : 0 }, gen: { value: 0 },
+    rip: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -10, 0)) }, ripTime: { value: 0 }, reduced: { value: 0 }, current: { value: sc.current ? 1 : 0 }, gen: { value: 0 },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms, transparent: true, depthWrite: false,
     vertexShader: `uniform mat4 texMat; varying vec3 vW; varying vec4 vR; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vR = texMat * w; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: `
-      uniform sampler2D bedTex, refl; uniform float useRefl, vis, wind, rain, time, sunI, ambI, fogD, current, gen; uniform vec3 body, sunDir, sunCol, ambCol, fogCol, zen, hor; uniform vec4 rip[8];
+      uniform sampler2D bedTex, refl; uniform float useRefl, vis, wind, rain, time, ripTime, reduced, sunI, ambI, fogD, current, gen; uniform vec3 body, sunDir, sunCol, ambCol, fogCol, zen, hor; uniform vec4 rip[8];
       varying vec3 vW; varying vec4 vR;
       float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
       float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x), mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x), f.y); }
@@ -295,10 +295,19 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high) {
         vec2 flow = vec2(0.0, current * (0.4 + gen * 1.6) * time);
         vec2 g = gn(vW.xz * 0.55 + vec2(time * 0.25, time * 0.17) - flow) * 0.6 + gn(vW.xz * 1.6 - vec2(time * 0.4, -time * 0.3) - flow * 2.0) * 0.35 + gn(vW.xz * 4.5 + time * 0.7) * 0.15 * fade;
         g *= (0.25 + wind) * (0.35 + 0.65 * fade);
-        // expanding rings from splashes and jumps
-        for (int i = 0; i < 8; i++) { vec4 r = rip[i]; float age = time - r.z; if (age < 0.0 || age > 3.0) continue;
-          vec2 d = vW.xz - r.xy; float l = length(d); float wv = sin((l - age * 2.2) * 9.0) * exp(-abs(l - age * 2.2) * 2.5) * exp(-age * 1.2) * r.w;
-          g += d / max(l, 0.01) * wv * 0.9; }
+        // expanding rings from splashes and jumps (driven by animTime so reduced-motion collars still fade cleanly)
+        float ripFoam = 0.0;
+        for (int i = 0; i < 8; i++) { vec4 r = rip[i]; float age = ripTime - r.z; if (age < 0.0 || age > 3.0) continue;
+          vec2 d = vW.xz - r.xy; float l = length(d);
+          if (reduced > 0.5) {
+            if (age > 0.65) continue;
+            float ringR = 0.22 + (1.0 - exp(-age * 4.5)) * (0.65 + r.w * 0.25);
+            float collar = exp(-abs(l - ringR) * 7.5) * (1.0 - age / 0.65) * clamp(r.w, 0.4, 1.4);
+            ripFoam = max(ripFoam, collar * 0.7);
+          } else {
+            float wv = sin((l - age * 2.2) * 9.0) * exp(-abs(l - age * 2.2) * 2.5) * exp(-age * 1.2) * r.w;
+            g += d / max(l, 0.01) * wv * 0.9;
+          } }
         // rain rings
         if (rain > 0.0) { vec2 c = floor(vW.xz * 1.6); vec2 f = fract(vW.xz * 1.6) - 0.5; float ph = fract(h2(c) + time * 1.3); float rr = length(f - (vec2(h2(c+3.1), h2(c+7.7)) - 0.5) * 0.6);
           g += normalize(f + 1e-4) * sin((rr - ph * 0.45) * 46.0) * (1.0 - ph) * (1.0 - ph) * smoothstep(0.3, 0.0, rr) * 0.09 * rain * fade * fade; }
@@ -321,6 +330,7 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high) {
         float shoreM = bd.g * 255.0 / 3.0; float edge = inside * smoothstep(0.7, 0.0, shoreM) * step(bd.b, 0.5);
         col = mix(col, vec3(0.45, 0.47, 0.43), edge * (0.2 + 0.25 * n2(vW.xz * 3.0 + time)));
         a = max(a, edge);
+        if (ripFoam > 0.001) { col = mix(col, vec3(0.92, 0.94, 0.92) * max(lightCol, vec3(0.25)), ripFoam); a = max(a, ripFoam); }
         float f = 1.0 - exp(-dist * fogD);
         gl_FragColor = vec4(mix(col, fogCol, f), mix(a, 1.0, f));
         #include <tonemapping_fragment>
@@ -355,7 +365,10 @@ export function renderSpot3D(o) {
   const key = `${o.lakeId}|${o.spotId}|${o.month}|${o.weather && o.weather.clarity}|${GFX.tier}`;
   if (!S3 || S3.key !== key) { if (S3) disposeTree(S3.scene); o.key = key; S3 = build(o); }
   const s = S3, r = GFX.renderer, F = o.fish;
-  if (!o.reduced) s.time += o.dt;
+  s.animTime += o.dt;
+  if (!o.reduced) s.envTime += o.dt;
+  if (o.reduced && !s.reduced) s.spray.clear();
+  s.reduced = !!o.reduced;
   // camera over the bow, composed into the view rect
   const fk = `${o.W}x${o.H}|${o.R.x},${o.R.y},${o.R.w},${o.R.h}`;
   if (s.fitKey !== fk) {
@@ -377,13 +390,13 @@ export function renderSpot3D(o) {
     if (fi && s.zoom > 0.001) { const [X, Z] = toW(fi.x, fi.y); tgt = s.look0.clone().lerp(V.a.set(X, 0.8, Z), 0.75 * s.zoom); }
     cam.lookAt(tgt); const f = s.fov0 * (1 - 0.55 * s.zoom); if (Math.abs(cam.fov - f) > 0.01) { cam.fov = f; cam.updateProjectionMatrix(); } cam.updateMatrixWorld(); }
   const lt = lightFor(o.clock, o.month, o.weather, { mist: (o.month <= 3 || o.month >= 10) && o.clock < 9 * 60 });
-  if (s.terrain) { applyLight(s.terrain.material, lt, s.time); s.terrain.material.uniforms.fogD.value = 0.00045 * lt.fogDensity; }
-  for (const m of [s.bank.material, s.water.mesh.material]) applyLight(m, lt, s.time);
+  if (s.terrain) { applyLight(s.terrain.material, lt, s.envTime); s.terrain.material.uniforms.fogD.value = 0.00045 * lt.fogDensity; }
+  for (const m of [s.bank.material, s.water.mesh.material]) applyLight(m, lt, s.envTime);
   s.bank.material.uniforms.fogD.value = 0.00045 * lt.fogDensity; s.water.mesh.material.uniforms.fogD.value = 0.00045 * lt.fogDensity;
-  s.sky.update(lt, s.time); s.sky.position.copy(s.camera.position);
+  s.sky.update(lt, s.envTime); s.sky.position.copy(s.camera.position);
   s.hemi.intensity = 0.6 + lt.ambI * 1.1; setC(s.hemi.color, lt.zen.map((v) => v * 0.6 + 0.35)); setC(s.hemi.groundColor, [0.25, 0.27, 0.18]);
   s.sun.position.set(lt.sun.v[0] * 200, Math.max(0.05, lt.sun.v[1]) * 200, lt.sun.v[2] * 200); setC(s.sun.color, lt.sunCol); s.sun.intensity = lt.sunI * 1.1 + lt.moon * 0.15;
-  if (s.fol.userData.sh) { s.fol.userData.sh.uniforms.time.value = s.time; s.fol.userData.sh.uniforms.wind.value = 0.3 + ((o.weather && o.weather.wind) || 6) / 14; }
+  if (s.fol.userData.sh) { s.fol.userData.sh.uniforms.time.value = s.envTime; s.fol.userData.sh.uniforms.wind.value = 0.3 + ((o.weather && o.weather.wind) || 6) / 14; }
   const wu = s.water.uniforms; wu.wind.value = 0.25 + ((o.weather && o.weather.wind) || 6) / 22; wu.rain.value = /rain|storm/.test(lt.sky) ? 1 : 0; wu.gen.value = o.gen ? 1 : 0;
   r.setClearColor(V.clear.setRGB(...lt.fog, THREE.SRGBColorSpace));
   r.toneMappingExposure = 1.1 + (1 - lt.day) * 0.25 + lt.cloud * 0.12;
@@ -403,15 +416,15 @@ export function renderSpot3D(o) {
     }
     if (F.phase === 'flight' && F.flight) {
       const fl = F.flight, u = clamp(fl.t / fl.dur, 0, 1); const [X0, Z0] = toW(fl.x0, fl.y0), [X1, Z1] = toW(fl.x1, fl.y1);
-      const tip = s.rod.pose(rodButt, rodDir, 2.1, V.c.set(0, 0, 0), 0);
+      const tip = s.rod.pose(rodButt, rodDir, 2.1, V.c.set(0, 0, 0), 0, s.animTime);
       const p = V.c.set(lerp(tip.x, X1, u), lerp(tip.y, 0.05, u) + Math.sin(u * Math.PI) * (2 + Math.hypot(X1 - X0, Z1 - Z0) * 0.12), lerp(tip.z, Z1, u));
       const lm = s.lureFor(lureType, F.color); lm.visible = true; lm.position.copy(p); target = p.clone(); sag = 0.15;
     }
     if ((F.phase === 'retrieve' || F.phase === 'bite' || F.phase === 'snag' || F.phase === 'back') && F.lureP) {
       const [X, Z] = toW(F.lureP.x, F.lureP.y); const dm = (F.lureP.depth || 0) * 0.3048;
       const lm = s.lureFor(lureType, F.color); lm.visible = true; lm.position.set(X, -dm + (dm < 0.05 ? 0.02 : 0), Z);
-      if (F.phase === 'bite') { lm.position.x += Math.sin(s.time * 60) * 0.05; }
-      lm.rotation.y = Math.atan2(-X, -Z) + Math.PI / 2; if (lm.userData.blade) lm.userData.blade.rotation.x = s.time * 30;
+      if (F.phase === 'bite' && !o.reduced) { lm.position.x += Math.sin(s.animTime * 60) * 0.05; }
+      lm.rotation.y = Math.atan2(-X, -Z) + Math.PI / 2; if (lm.userData.blade) lm.userData.blade.rotation.x = s.envTime * 30;
       target = V.c.set(X, Math.min(0, -dm), Z).clone(); sag = F.reel ? 0.08 : 0.45; tension = F.reel ? 0.3 : 0;
     }
     if (F.phase === 'fight' && F.fight) {
@@ -421,8 +434,8 @@ export function renderSpot3D(o) {
       const yy = jumping ? Math.sin(u * Math.PI) * (0.8 + Math.sqrt(fi.w) * 0.35) : -0.35 - (1 - fi.stamina) * 0.1;
       fm.position.set(X, yy, Z); if (jumping) fm.scale.multiplyScalar(1.35); fm.rotation.set(0, Math.atan2(fi.heading >= 0 ? 1 : -1, 0) * 0 + (fi.heading >= 0 ? 0 : Math.PI), jumping ? (u - 0.5) * 1.4 : 0);
       fm.material.uniforms.swim.value = jumping ? 2.5 : 1 + (fi.surge > 0 ? 1.5 : 0); fm.material.uniforms.murk.value = jumping ? 0 : 0.55;
-      if (jumping && !s.wasJump) { s.spray.burst(X, 0.05, Z, 70, 2.2, 3.5, 0.09); addRipple(s, X, Z, 1.6); }
-      if (!jumping && s.wasJump) { s.spray.burst(X, 0.05, Z, 90, 2.6, 2.8, 0.1); addRipple(s, X, Z, 2); }
+      if (jumping && !s.wasJump) { if (!o.reduced) s.spray.burst(X, 0.05, Z, 70, 2.2, 3.5, 0.09); addRipple(s, X, Z, 1.6); }
+      if (!jumping && s.wasJump) { if (!o.reduced) s.spray.burst(X, 0.05, Z, 90, 2.6, 2.8, 0.1); addRipple(s, X, Z, 2); }
       s.wasJump = jumping;
       if (!jumping && !o.reduced && Math.random() < 0.15) addRipple(s, X, Z, 0.5 + (fi.surge > 0 ? 0.7 : 0));
       target = V.c.set(X, yy + 0.2, Z).clone(); sag = clamp(0.5 - tension * 0.6, 0, 0.5);
@@ -442,18 +455,18 @@ export function renderSpot3D(o) {
   if (target) {
     const tipRest = V.a.clone().addScaledVector(rodDir, 2.1); const pull = target.clone().sub(tipRest).normalize();
     pull.addScaledVector(rodDir, -pull.dot(rodDir)); // keep only the part across the rod: that's what loads it into a curve
-    const surge = F && F.fight && F.fight.surge > 0 && !o.reduced ? Math.sin(s.time * 31) * 0.06 : 0;
+    const surge = F && F.fight && F.fight.surge > 0 && !o.reduced ? Math.sin(s.animTime * 31) * 0.06 : 0;
     bend = pull.normalize().multiplyScalar(0.08 + tension * (0.85 + 0.35 * s.rodUp) + surge); bend.y -= tension * 0.35;
   }
-  const tip = s.rod.pose(V.a.clone(), rodDir.clone(), 2.1, bend, F && F.reel ? s.time * 14 : 0);
+  const tip = s.rod.pose(V.a.clone(), rodDir.clone(), 2.1, bend, F && F.reel ? s.animTime * 14 : 0, s.animTime);
   if (target) { s.line.visible = true; s.line.set(tip, target, sag); s.line.material.uniforms.res.value.set(o.W, o.H); s.line.material.uniforms.width.value = 1.5; s.line.material.uniforms.col.value.set(tension > 0.85 ? 0xff6a5a : 0xf5e9a8); }
   else s.line.visible = false;
   // ripples and spray
   const wet = /rain|storm/.test(lt.sky), snow = lt.sky === 'snow';
   s.precip.visible = (wet || snow) && !o.reduced; s.precip.position.set(cam.position.x, 0, cam.position.z);
-  s.precip.material.uniforms.time.value = s.time; s.precip.material.uniforms.snow.value = snow ? 1 : 0; s.precip.material.uniforms.amount.value = lt.sky === 'storm' ? 1 : 0.7; s.precip.material.uniforms.light.value = 0.5 + lt.day * 0.5;
-  s.spray.step(o.reduced ? 0 : o.dt); s.spray.material.uniforms.light.value = 0.45 + lt.day * 0.55; s.spray.material.uniforms.scale.value = o.H * 0.9;
-  wu.time.value = s.time;
+  s.precip.material.uniforms.time.value = s.envTime; s.precip.material.uniforms.snow.value = snow ? 1 : 0; s.precip.material.uniforms.amount.value = lt.sky === 'storm' ? 1 : 0.7; s.precip.material.uniforms.light.value = 0.5 + lt.day * 0.5;
+  s.spray.step(o.dt); s.spray.material.uniforms.light.value = 0.45 + lt.day * 0.55; s.spray.material.uniforms.scale.value = o.H * 0.9;
+  wu.time.value = s.envTime; wu.ripTime.value = s.animTime; wu.reduced.value = o.reduced ? 1 : 0;
   // render: reflection pass, then the scene
   s.water.renderRefl(r, s.scene, cam);
   r.render(s.scene, cam);
@@ -491,8 +504,14 @@ function renderUnderwater(s, r, o, F, lt) {
   return rect;
 }
 export const underwaterRect = () => (S3 && S3.uw) || null;
-function addRipple(s, X, Z, k = 1) { const u = s.water.uniforms.rip.value; u[s.water.ripN++ % 8].set(X, Z, s.time, k); }
-export function splash3D(x, y, big) { if (!S3) return; const [X, Z] = toW(x, y); addRipple(S3, X, Z, big ? 1.6 : 0.8); S3.spray.burst(X, 0.05, Z, big ? 60 : 26, big ? 2 : 1.2, big ? 3 : 1.8, big ? 0.08 : 0.05); }
+function addRipple(s, X, Z, k = 1) { const u = s.water.uniforms.rip.value; u[s.water.ripN++ % 8].set(X, Z, s.animTime, k); }
+export function splash3D(x, y, big, reduced) {
+  if (!S3) return;
+  const [X, Z] = toW(x, y);
+  addRipple(S3, X, Z, big ? 1.6 : 0.8);
+  if (!(reduced != null ? reduced : S3.reduced)) S3.spray.burst(X, 0.05, Z, big ? 60 : 26, big ? 2 : 1.2, big ? 3 : 1.8, big ? 0.08 : 0.05);
+}
+export function clearSpotSpray() { if (S3) S3.spray.clear(); }
 function fishFor(s, sp, w) {
   if (s.fishMesh && s.fishSp === sp) { const k = fishLen(sp, w); s.fishMesh.scale.setScalar(k); return s.fishMesh; }
   if (s.fishMesh) { s.scene.remove(s.fishMesh); s.fishMesh.geometry.dispose(); s.fishMesh.material.dispose(); }
@@ -516,7 +535,26 @@ export function screenToSpot(px, py) {
 export const spot3DFor = (lakeId, spotId) => !!(S3 && S3.lakeId === lakeId && S3.spotId === spotId);
 export function spotBusy() { return !!(S3 && S3.spray.busy()); }
 export function dropSpot() { if (S3) { disposeTree(S3.scene); if (S3.water.rt) S3.water.rt.dispose(); S3 = null; } }
-export function spotDebug() { if (!S3) return null; const p = S3.line.geometry.attributes.position.array; return { vis: S3.line.visible, a: [p[0], p[1], p[2]], b: [p[p.length - 3], p[p.length - 2], p[p.length - 1]], cam: S3.camera.position.toArray() }; }
+export function spotDebug() {
+  if (!S3) return null;
+  const p = S3.line.geometry.attributes.position.array;
+  const rip = S3.water.uniforms.rip.value;
+  const maxAge = S3.reduced ? 0.65 : 3.0;
+  let activeRipples = 0;
+  for (let i = 0; i < rip.length; i++) { const age = S3.animTime - rip[i].z; if (age >= 0 && age <= maxAge) activeRipples++; }
+  return {
+    vis: S3.line.visible,
+    a: [p[0], p[1], p[2]],
+    b: [p[p.length - 3], p[p.length - 2], p[p.length - 1]],
+    cam: S3.camera.position.toArray(),
+    envTime: S3.envTime,
+    animTime: S3.animTime,
+    sprayActive: S3.spray.activeCount(),
+    sprayBusy: S3.spray.busy(),
+    activeRipples,
+    rodNormals: S3.rod.userData.normalsCount || 0,
+  };
+}
 export function fishDebug() { const m = S3 && S3.fishMesh; if (!m) return null; m.geometry.computeBoundingBox(); const bb = m.geometry.boundingBox; m.updateMatrixWorld();
   const pr = (x, y, z) => { const v = new THREE.Vector3(x, y, z).applyMatrix4(m.matrixWorld).project(S3.camera); return [Math.round((v.x + 1) / 2 * innerWidth), Math.round((1 - v.y) / 2 * innerHeight)]; };
   return { vis: m.visible, pos: m.position.toArray().map((v) => Math.round(v * 100) / 100), scale: m.scale.x, rot: m.rotation.toArray().slice(0, 3), min: pr(bb.min.x, bb.min.y, 0), max: pr(bb.max.x, bb.max.y, 0), bb: [bb.min.toArray(), bb.max.toArray()] }; }

@@ -12,7 +12,7 @@ import { phaseOf, biteTable, fieldBag, isNight, waterTempBase, genAt, sunTimes, 
 import * as ui from './ui.js';
 import { GFX, initGL, glActive, resizeGL, frameTiming } from './gfx/gl.js';
 import { renderMap3D, projectMap, mapHeight, mapScalePx, mapReady, mapDebug } from './gfx/map3d.js';
-import { renderSpot3D, spotToScreen, screenToSpot, splash3D, spotBusy, spotDebug, underwaterRect, fishDebug } from './gfx/spot3d.js';
+import { renderSpot3D, spotToScreen, screenToSpot, splash3D, clearSpotSpray, spotBusy, spotDebug, underwaterRect, fishDebug } from './gfx/spot3d.js';
 import { loadPlates, PLATE_STATE } from './gfx/plates.js';
 
 const TICK = 1 / 60;
@@ -39,7 +39,9 @@ setTimeout(() => { initGL().then(() => { resize(); kick(); }); loadPlates().then
 
 function applySettings() {
   const s = G.S.settings;
+  const wasReduced = G.S.ui.reduced;
   G.S.ui.reduced = s.motion === 'reduced' || (s.motion === 'auto' && !!(mq && mq.matches));
+  if (G.S.ui.reduced && !wasReduced) clearSpotSpray();
   G.S.ui.theme = s.theme === 'auto' ? (mqDark && mqDark.matches ? 'dark' : 'light') : s.theme;
   setAudio(s.sound, s.volume);
 }
@@ -353,7 +355,7 @@ game.bus.on((type, d) => {
   const S = G.S;
   switch (type) {
     case 'cast': sfx.cast(); break;
-    case 'splash': sfx.plop(); addRipple(d.x, d.y); splash3D(d.x, d.y, false); break;
+    case 'splash': sfx.plop(); addRipple(d.x, d.y); splash3D(d.x, d.y, false, S.ui.reduced); break;
     case 'bite': sfx.bite(); ui.announce('Bite! Set the hook.'); if (navigator.vibrate) try { navigator.vibrate(40); } catch (e) { /* ignore */ } break;
     case 'hooked': sfx.hook(); ui.announce(`Fish on! Keep the tension in the good zone.`); break;
     case 'jump': sfx.splash(); { const F = S.fish; if (F && F.fight) { addRipple(F.fight.x, F.fight.y, true); const [x, y] = [L.R.x + F.fight.x * L.R.w, L.R.y + F.fight.y * L.R.h]; if (!S.ui.reduced) for (let i = 0; i < 14; i++) FX.drops.push({ x, y, vx: (Math.random() - 0.5) * 220, vy: -Math.random() * 260, t: 0 }); } ui.announce('It jumped! Ease off but stay tight.'); } break;

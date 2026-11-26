@@ -115,15 +115,21 @@ export function makeRod() {
   const g = new THREE.Group(); g.add(mesh, reel, grip); g.userData = { mesh, reel, grip, handle };
   const P = [], tmp = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   for (let i = 0; i <= seg; i++) P.push(new THREE.Vector3());
-  // butt, rest direction (unit), length, bend vector (world offset of the tip), reel spin
-  g.pose = (butt, dir, len, bend, spin) => {
+  // butt, rest direction (unit), length, bend vector (world offset of the tip), reel spin, animTime (s)
+  g.pose = (butt, dir, len, bend, spin, animTime) => {
     for (let i = 0; i <= seg; i++) { const t = i / seg; P[i].copy(butt).addScaledVector(dir, len * t).addScaledVector(bend, t * t * (1.6 - 0.6 * t)); }
     for (let i = 0; i <= seg; i++) {
       const t = i / seg; const r = 0.012 * (1 - t) + 0.0022 * t; const a = P[Math.max(0, i - 1)], b = P[Math.min(seg, i + 1)];
       tmp.subVectors(b, a).normalize(); const n1 = new THREE.Vector3().crossVectors(tmp, up).normalize(); const n2 = new THREE.Vector3().crossVectors(n1, tmp);
       for (let j = 0; j < rad; j++) { const th = j / rad * Math.PI * 2; const o = (i * rad + j) * 3; pos[o] = P[i].x + (n1.x * Math.cos(th) + n2.x * Math.sin(th)) * r; pos[o + 1] = P[i].y + (n1.y * Math.cos(th) + n2.y * Math.sin(th)) * r; pos[o + 2] = P[i].z + (n1.z * Math.cos(th) + n2.z * Math.sin(th)) * r; }
     }
-    geo.attributes.position.needsUpdate = true; if (!g.userData.normalsT || performance.now() - g.userData.normalsT > 120) { geo.computeVertexNormals(); g.userData.normalsT = performance.now(); }
+    geo.attributes.position.needsUpdate = true;
+    const tNow = animTime != null ? animTime : (g.userData.normalsT ?? 0) + 0.033;
+    if (g.userData.normalsT == null || tNow - g.userData.normalsT >= 0.033 || tNow < g.userData.normalsT) {
+      geo.computeVertexNormals();
+      g.userData.normalsT = tNow;
+      g.userData.normalsCount = (g.userData.normalsCount || 0) + 1;
+    }
     reel.position.copy(butt).addScaledVector(dir, 0.18).add(new THREE.Vector3(0, -0.05, 0)); reel.lookAt(P[4]); handle.rotation.x = spin;
     grip.position.copy(butt).addScaledVector(dir, 0.05); grip.quaternion.setFromUnitVectors(up, dir);
     return P[seg];
@@ -229,6 +235,7 @@ export function makeSpray(max = 400) {
   pts.burst = (x, y, z, n, speed, up, sz = 0.06) => { for (let i = 0; i < n; i++) { const k = head++ % max; const a = Math.random() * Math.PI * 2, s = speed * (0.4 + Math.random() * 0.8); pos.set([x, y, z], k * 3); vel.set([Math.cos(a) * s, up * (0.5 + Math.random() * 0.8), Math.sin(a) * s], k * 3); life[k] = 0.6 + Math.random() * 0.6; size[k] = sz * (0.6 + Math.random()); } geo.attributes.size.needsUpdate = true; };
   pts.step = (dt) => { let any = false; for (let k = 0; k < max; k++) { if (life[k] <= 0) continue; any = true; life[k] -= dt; vel[k * 3 + 1] -= 9.8 * dt; pos[k * 3] += vel[k * 3] * dt; pos[k * 3 + 1] += vel[k * 3 + 1] * dt; pos[k * 3 + 2] += vel[k * 3 + 2] * dt; if (pos[k * 3 + 1] < 0) life[k] = 0; } geo.attributes.position.needsUpdate = true; geo.attributes.life.needsUpdate = true; return any; };
   pts.busy = () => { for (let k = 0; k < max; k++) if (life[k] > 0) return true; return false; };
+  pts.activeCount = () => { let n = 0; for (let k = 0; k < max; k++) if (life[k] > 0) n++; return n; };
   pts.clear = () => { life.fill(0); geo.attributes.life.needsUpdate = true; };
   return pts;
 }
