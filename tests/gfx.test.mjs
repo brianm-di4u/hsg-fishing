@@ -295,4 +295,56 @@ export const tests = [
       t.expect(s.gfx.mem.textures <= memMap0.textures + 5, `final map GPU textures (${s.gfx.mem.textures}) bounded to baseline + ouachita lakeRes + largemouth fishTex (${memMap0.textures + 5})`);
     },
   },
+  {
+    name: '3D cover 1:1 parity: +Z laydowns, 11-14 ft boathouses, and emergent brush piles (W2-S3-01)',
+    async run(t) {
+      // 1. Laydowns (c-laydown cove): extend into water (+Z) matching fishing.js:sc.coverAt within <= 0.3 m
+      await quick(t, { lake: 'catherine', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await ready3d(t);
+      await fishAt(t, 'c-laydown');
+      await t.waitFrames(3);
+      let s = await t.state();
+      const ciLay = s.gfx.spot && s.gfx.spot.coverInfo;
+      t.expect(!!ciLay && ciLay.laydowns.length >= 2, `c-laydown has >= 2 laydowns (${ciLay && ciLay.laydowns.length})`);
+      for (const ld of ciLay.laydowns) {
+        t.expect(ld.tip3d[2] > ld.start3d[1] + 2, `laydown extends toward boat (+Z into water, not backwards into hillside: startZ=${ld.start3d[1].toFixed(2)}, tipZ=${ld.tip3d[2].toFixed(2)})`);
+        t.expect(ld.tipErrM <= 0.3, `laydown 3D tip matches fishing.js hitbox within <= 0.3 m (${ld.tipErrM.toFixed(3)} m)`);
+        t.expect(ld.pitchRad > 0 && ld.tip3d[1] < 0.05, `laydown pitches gently down into water (pitch=${ld.pitchRad}, tipY=${ld.tip3d[1].toFixed(2)})`);
+      }
+      varied(t, await t.shot('57a-laydowns-3d'), 'laydowns cove');
+
+      // 2. Boathouses (h-docks): 11-14 ft (3.35-4.27 m) synced width, exact outer edge (k.y1-1)*P, 11-14.5 ft flanking slips
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await ready3d(t);
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(3);
+      s = await t.state();
+      const scDock = await t.game('act', 'spotScene');
+      const ciDock = s.gfx.spot && s.gfx.spot.coverInfo;
+      t.expect(!!ciDock && ciDock.docks.length === 3, `h-docks has 3 playable boathouses (${ciDock && ciDock.docks.length})`);
+      for (let i = 0; i < ciDock.docks.length; i++) {
+        const d = ciDock.docks[i], simDock = scDock.cover.filter((c) => c.k === 'dock')[i];
+        t.expect(simDock.w >= 0.11 && simDock.w <= 0.14, `fishing.js dock width in 0.11..0.14 (${simDock.w.toFixed(3)})`);
+        t.expect(d.w3d >= 3.35 && d.w3d <= 4.27, `3D boathouse width in 3.35..4.27 m (11-14 ft): ${d.w3d.toFixed(2)} m`);
+        t.expect(Math.abs(d.w3d - d.wSim) < 0.01, `3D boathouse width matches fishing.js 1:1 (${d.w3d.toFixed(2)} vs ${d.wSim.toFixed(2)})`);
+        t.expect(Math.abs(d.zOuter3d - d.zOuterSim) < 0.01, `boathouse outer piling edge matches (k.y1-1)*P (${d.zOuter3d.toFixed(2)} vs ${d.zOuterSim.toFixed(2)})`);
+      }
+      t.expect(ciDock.flankingWidths.length === 8 && ciDock.flankingWidths.every((w) => w >= 3.35 && w <= 4.41), `all 8 flanking boathouses unified to 11-14.5 ft (${ciDock.flankingWidths.map((w) => w.toFixed(2)).join(', ')})`);
+      varied(t, await t.shot('57b-boathouses-3d'), 'boathouses docks');
+
+      // 3. Submerged brush piles (h-hatch): 2-3 emergent cedar tips (0.15-0.35 m) + dark subsurface bedTex halo
+      await t.game('act', 'leave');
+      await fishAt(t, 'h-hatch');
+      await t.waitFrames(3);
+      s = await t.state();
+      const ciBrush = s.gfx.spot && s.gfx.spot.coverInfo;
+      t.expect(!!ciBrush && ciBrush.brushes.length >= 2, `h-hatch has >= 2 brush piles (${ciBrush && ciBrush.brushes.length})`);
+      for (const b of ciBrush.brushes) {
+        t.expect(b.emergentTips >= 2 && b.emergentTips <= 3, `brush pile has 2-3 emergent cedar tips (${b.emergentTips})`);
+        t.expect(b.maxTipY >= 0.15 && b.maxTipY <= 0.35, `emergent cedar tips protrude 0.15-0.35 m above y=0 (${b.maxTipY.toFixed(2)} m)`);
+        t.expect(b.bedHaloPeak >= 0.65, `subsurface bedTex dark halo centered on brush pile (peak=${b.bedHaloPeak.toFixed(2)})`);
+      }
+      varied(t, await t.shot('57c-brush-emergent-3d'), 'emergent brush piles');
+    },
+  },
 ];

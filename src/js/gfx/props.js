@@ -84,7 +84,8 @@ function boathouseInner(len, w, rng) {
   const deckL = Math.min(len * 0.55, 9), walkL = len - deckL;
   const walk = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.12, walkL), wood); walk.position.set(0, 0.7, -walkL / 2); g.add(walk);
   const deck = new THREE.Mesh(new THREE.BoxGeometry(w, 0.16, deckL), wood); deck.position.set(0, 0.7, -walkL - deckL / 2); g.add(deck);
-  for (let z = 0; z <= len; z += 2.6) for (const x of z < walkL ? [-0.6, 0.6] : [-w / 2, w / 2]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 3.5, 5), dark); p.position.set(x, -1, -z); g.add(p); }
+  const zs = []; for (let z = 0; z < len - 0.5; z += 2.6) zs.push(z); zs.push(len - 0.12);
+  for (const z of zs) for (const x of z < walkL ? [-0.6, 0.6] : [-w / 2, w / 2]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 3.5, 5), dark); p.position.set(x, -1, -z); g.add(p); }
   const posts = [[-w / 2, -walkL - 0.3], [w / 2, -walkL - 0.3], [-w / 2, -len + 0.3], [w / 2, -len + 0.3]];
   for (const [x, z] of posts) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.6, 0.16), wood); p.position.set(x, 2.0, z); g.add(p); }
   const r1 = new THREE.Mesh(new THREE.BoxGeometry(w * 0.56, 0.08, deckL + 0.6), roof); r1.position.set(-w * 0.24, 3.55, -walkL - deckL / 2); r1.rotation.z = 0.32; g.add(r1);
@@ -93,11 +94,11 @@ function boathouseInner(len, w, rng) {
   return g;
 }
 
-// Fallen tree reaching from the bank into the water.
+// Fallen tree reaching from the bank into the water along +z (1:1 with fishing.js:sc.coverAt).
 export function laydown(len, rng) {
   const g = new THREE.Group(); const bark = new THREE.MeshLambertMaterial({ color: 0x5a4a3a });
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.32, len, 6), bark); trunk.rotation.x = Math.PI / 2; trunk.position.z = -len / 2; g.add(trunk);
-  for (let i = 0; i < 7; i++) { const t = 0.25 + i * 0.1, bl = rnd(rng, 1, 2.4); const b = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.08, bl, 4), bark); b.position.set((i % 2 ? 1 : -1) * bl * 0.4, rnd(rng, -0.2, 0.5), -len * t); b.rotation.z = (i % 2 ? -1 : 1) * rnd(rng, 0.7, 1.2); g.add(b); }
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.32, len, 6), bark); trunk.rotation.x = Math.PI / 2; trunk.position.z = len / 2; g.add(trunk);
+  for (let i = 0; i < 7; i++) { const t = 0.25 + i * 0.1, bl = rnd(rng, 1, 2.4); const b = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.08, bl, 4), bark); b.position.set((i % 2 ? 1 : -1) * bl * 0.4, rnd(rng, -0.2, 0.5), len * t); b.rotation.z = (i % 2 ? -1 : 1) * rnd(rng, 0.7, 1.2); g.add(b); }
   return g;
 }
 

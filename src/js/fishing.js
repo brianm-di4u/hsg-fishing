@@ -40,7 +40,7 @@ export function sceneFor(spot) {
     if (spot.type === 'cove') y -= 0.08 * Math.max(0, 1 - Math.abs(x - 0.5) / 0.4);
     return y;
   };
-  if (spot.type === 'docks') for (let i = 0; i < 3; i++) { const x = 0.18 + i * 0.3 + r.range(-0.05, 0.05); sc.cover.push({ k: 'dock', x, y0: 0, y1: 0.36 + r.range(0, 0.12), w: r.range(0.06, 0.09) }); }
+  if (spot.type === 'docks') for (let i = 0; i < 3; i++) { const x = 0.18 + i * 0.3 + r.range(-0.05, 0.05); sc.cover.push({ k: 'dock', x, y0: 0, y1: 0.36 + r.range(0, 0.12), w: r.range(0.11, 0.14) }); }
   if (spot.type === 'brush' || spot.type === 'island' || (spot.type === 'cove' && spot.id.includes('ccc'))) {
     const nb = spot.type === 'brush' ? 2 : 1;
     for (let i = 0; i < nb; i++) sc.cover.push({ k: 'brush', x: nb === 1 ? r.range(0.35, 0.65) : 0.32 + i * 0.36 + r.range(-0.05, 0.05), y: r.range(0.38, 0.55), r: r.range(0.08, 0.11) });
