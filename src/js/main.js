@@ -13,7 +13,7 @@ import * as ui from './ui.js';
 import { GFX, initGL, glActive, resizeGL, frameTiming, glMemory, applyGraphicsSetting, setContextHooks } from './gfx/gl.js';
 import { renderMap3D, projectMap, mapHeight, mapScalePx, mapReady, mapDebug, dropMap } from './gfx/map3d.js';
 import { renderSpot3D, spotToScreen, screenToSpot, screenToMaxArc, splash3D, clearSpotSpray, spotBusy, spotDebug, underwaterRect, fishDebug, dropSpot } from './gfx/spot3d.js';
-import { loadPlates, PLATE_STATE } from './gfx/plates.js';
+import { loadScenePlates, loadFishPlates, PLATE_STATE } from './gfx/plates.js';
 import { GPU_STATS } from './gfx/util3d.js';
 import { modelsDebug } from './gfx/modelpack.js';
 import { fishTexDebug } from './gfx/fishtex.js';
@@ -53,8 +53,36 @@ mq && mq.addEventListener && mq.addEventListener('change', () => { applySettings
 mqDark && mqDark.addEventListener && mqDark.addEventListener('change', () => { applySettings(); ui.renderScene(); });
 ui.renderScene();
 kick();
-// three.js and the 3D scenes load after first paint; the 2D renderer covers until (or unless) they're ready
-setTimeout(() => { initGL().then(() => { resize(); kick(); }); loadPlates().then(() => { if (['journal', 'weighin', 'results', 'campaign'].includes(G.S.scene)) { ui.renderScene(); if (G.S.scene === 'journal') ui.paintJournal(); } kick(); }); }, 0);
+// three.js and scene backdrops load after first paint; the 1.38 MB species plate pack defers until leaving Title or idle settle (W3-S4-03)
+let fishIdleTimer = 0;
+function ensureFishPlates() {
+  if (fishIdleTimer) { clearTimeout(fishIdleTimer); fishIdleTimer = 0; }
+  if (PLATE_STATE.fishReady || PLATE_STATE.fishLoading) return;
+  loadFishPlates().then(() => {
+    if (['journal', 'weighin', 'results', 'campaign'].includes(G.S.scene)) {
+      ui.renderScene();
+      if (G.S.scene === 'journal') ui.paintJournal();
+    }
+    kick();
+  });
+}
+setTimeout(() => {
+  const glP = initGL().then(() => { resize(); kick(); });
+  const scP = loadScenePlates().then(() => {
+    if (['weighin', 'results', 'campaign'].includes(G.S.scene)) ui.renderScene();
+    kick();
+  });
+  Promise.all([glP, scP]).then(() => {
+    if (PLATE_STATE.fishReady || PLATE_STATE.fishLoading) return;
+    fishIdleTimer = setTimeout(() => {
+      fishIdleTimer = 0;
+      if (PLATE_STATE.fishReady || PLATE_STATE.fishLoading) return;
+      const runIdle = () => { if (!PLATE_STATE.fishReady && !PLATE_STATE.fishLoading) ensureFishPlates(); };
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(runIdle, { timeout: 2000 });
+      else runIdle();
+    }, 5000);
+  });
+}, 0);
 
 function flushInputs() {
   st.ptr = null;
@@ -823,6 +851,7 @@ function goScene(name) {
   if (name !== 'fish') syncUwBtn(false, false);
   if (leaving) { flushInputs(); stopAllContinuous(); }
   if (leaving && (name === 'title' || name === 'campaign')) { dropMap(); st.glDrawn = ''; }
+  if (['campaign', 'setup', 'briefing', 'map', 'fish', 'journal', 'weighin', 'results'].includes(name)) ensureFishPlates();
   S.scene = name;
   if (name !== 'fish') stopDrag();
   if (name !== 'map') stopMotor();
@@ -1337,7 +1366,7 @@ function snapshot() {
   const S = G.S;
   const s = clone({ scene: S.scene, settings: S.settings, profile: S.profile, event: S.event, day: S.day, fish: S.fish, ui: S.ui, resume: !!S.resume });
   s.storage = G.storage; s.newerSave = G.newerSave; s.paused = G.paused; s.hidden = !!(document.hidden || st.hidden); s.rng = G.rng.state; s.looping = !!st.raf;
-  s.gfx = { mode: GFX.mode, ready: GFX.ready, loading: GFX.loading, plates: PLATE_STATE.ready, tier: GFX.tier, gpu: GFX.gpu, error: GFX.error, contextLost: !!GFX.contextLost, restores: GFX.restores || 0, map3d: !!(S.day && gl3d()), dbg: mapDebug(), spot: spotDebug(), fish3d: fishDebug(), mem: glMemory(), gpuStats: { ...GPU_STATS }, shared: { models: modelsDebug(), fishTex: fishTexDebug(), lakeRes: lakeResDebug(), shoreTex: shoreTexDebug() } };
+  s.gfx = { mode: GFX.mode, ready: GFX.ready, loading: GFX.loading, plates: PLATE_STATE.ready, scenesReady: PLATE_STATE.scenesReady, fishReady: PLATE_STATE.fishReady, tier: GFX.tier, gpu: GFX.gpu, error: GFX.error, contextLost: !!GFX.contextLost, restores: GFX.restores || 0, map3d: !!(S.day && gl3d()), dbg: mapDebug(), spot: spotDebug(), fish3d: fishDebug(), mem: glMemory(), gpuStats: { ...GPU_STATS }, shared: { models: modelsDebug(), fishTex: fishTexDebug(), lakeRes: lakeResDebug(), shoreTex: shoreTexDebug() } };
   s.audio = audioDebug();
   s.ui.card = ui.UI.cardFor; s.ui.sel = st.sel; s.ui.wi = ui.UI.wi; s.ui.catchPending = !!st.catchT;
   if (S.day && S.event) {
@@ -1381,7 +1410,7 @@ window.__game = {
     if (p.day && S.day) deepMerge(S.day, p.day);
     if (p.fish && S.fish) deepMerge(S.fish, p.fish);
     if (p.event && S.event) deepMerge(S.event, p.event);
-    if (p.scene) S.scene = p.scene;
+    if (p.scene) { S.scene = p.scene; if (['campaign', 'setup', 'briefing', 'map', 'fish', 'journal', 'weighin', 'results'].includes(p.scene)) ensureFishPlates(); }
     L.mapKey = ''; ui.renderScene(); statusHint(); kick();
     return true;
   },

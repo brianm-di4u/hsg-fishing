@@ -1,6 +1,6 @@
 // The 3D layer: lake, boat run, spot, cast, fight, jump, weather and dusk render with WebGL (headless runs use
 // SwiftShader), the 2D fallback still works, and the painted plates load.
-import { quick, fishAt, castTo, waitFor } from './helpers.mjs';
+import { quick, fishAt, castTo, waitFor, assetsReady, fishPlatesReady } from './helpers.mjs';
 
 async function ready3d(t) {
   const s = await waitFor(t, (q) => q.gfx && (q.gfx.ready || q.gfx.mode === '2d') && !q.gfx.loading, 20000, '3D ready');
@@ -173,8 +173,11 @@ export const tests = [
     name: 'painted species plates',
     async run(t) {
       await t.game('scene', 'journal');
+      await fishPlatesReady(t);
       const ok = await t.page.evaluate(() => new Promise((res) => { const end = Date.now() + 8000; const f = () => { if (window.__game.isIdle()) res(true); else if (Date.now() > end) res(false); else setTimeout(f, 100); }; f(); }));
       t.expect(ok, 'plates finish loading');
+      const sp = await t.state();
+      t.equal([sp.gfx.scenesReady, sp.gfx.fishReady, sp.gfx.plates], [true, true, true], 'journal triggers deferred fish plates and sets fishReady/plates');
       await quick(t, { lake: 'hamilton', month: 5 });
       await fishAt(t, 'h-garvan');
       await castTo(t); await t.game('act', 'forceBite', 'bluegill', 0.6); await t.game('act', 'setHook'); await t.game('act', 'land');
@@ -845,7 +848,7 @@ export const tests = [
     async run(t) {
       await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' } });
       await ready3d(t);
-      await waitFor(t, (q) => q.gfx && q.gfx.plates === true, 15000, 'painted plates loaded');
+      await fishPlatesReady(t);
       await fishAt(t, 'h-channel');
       await castTo(t, 0.5, 0.42);
       await t.game('pause');
@@ -1137,6 +1140,57 @@ export const tests = [
       t.expect(bow2dPx.navy >= 40 && bow2dPx.red === 0, `2D fallback spot bow uses Navy #1F3F8A stripe with zero red #C8452B (navy=${bow2dPx.navy}, red=${bow2dPx.red})`);
       varied(t, await t.shot('54c-fallback-navy-bow', { wait: false }), '2D fallback unified navy bow + jellyfish');
       await t.game('setState', { settings: { graphics: 'auto' } });
+    },
+  },
+  {
+    name: 'Deferred pack-fish.js Title cold load and tier-scaled fish textures (W3-S4-03)',
+    async run(t) {
+      // 1. Title boot awaits scenesReady only and does NOT download 1.38 MB pack-fish.js eagerly
+      await assetsReady(t);
+      let s = await t.state();
+      t.equal(s.scene, 'title', 'still on Title screen');
+      t.equal(s.gfx.scenesReady, true, 'Title loads pack-scenes.js and sets scenesReady=true');
+      t.equal(s.gfx.fishReady, false, 'Title defers 1.38 MB pack-fish.js (fishReady=false on Title cold load)');
+      t.equal(s.gfx.plates, false, 'combined plates flag stays false until deferred fish pack loads');
+      const fishScriptOnTitle = await t.page.evaluate(() => !!document.querySelector('script[src*="pack-fish.js"]'));
+      t.equal(fishScriptOnTitle, false, 'zero pack-fish.js script tag injected during Title cold load');
+
+      // 2. Entering Campaign / Map triggers loadFishPlates() immediately
+      await t.game('scene', 'campaign');
+      await fishPlatesReady(t);
+      s = await t.state();
+      t.equal([s.gfx.scenesReady, s.gfx.fishReady, s.gfx.plates], [true, true, true], 'leaving Title triggers loadFishPlates() and completes fishReady');
+      const fishScriptAfter = await t.page.evaluate(() => !!document.querySelector('script[src*="pack-fish.js"]'));
+      t.equal(fishScriptAfter, true, 'pack-fish.js loaded once player leaves Title');
+
+      // 3. Tier-scaled fishtex.js: 1024x512 aniso 4 on high tier, 512x256 aniso 1 on low tier (75% VRAM cut)
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' } });
+      await ready3d(t);
+      await t.game('setState', { settings: { graphics: 'high' } });
+      await fishAt(t, 'h-docks');
+      await castTo(t, 0.5, 0.40);
+      await t.game('pause');
+      await t.game('act', 'forceBite', 'largemouth', 4.5);
+      await t.game('act', 'setHook');
+      await t.waitFrames(3);
+      s = await t.state();
+      const ftHigh = s.gfx.shared.fishTex.entries.largemouth;
+      t.equal(s.gfx.tier, 'high', 'high tier active');
+      t.equal([ftHigh.w, ftHigh.h, ftHigh.aniso, ftHigh.painted, ftHigh.shared, ftHigh.own], [1024, 512, 4, true, true, false], 'high tier allocates 1024x512 aniso-4 shared fish texture');
+
+      // Switch live to low tier -> rescales cleanly to 512x256 aniso 1 and disposes superseded texture with 0 sharedDisposed
+      const supBefore = s.gfx.shared.fishTex.supersededDisposed || 0;
+      const sharedBefore = s.gfx.gpuStats.sharedDisposed || 0;
+      await t.game('setState', { settings: { graphics: 'low' } });
+      await t.waitFrames(3);
+      s = await t.state();
+      const ftLow = s.gfx.shared.fishTex.entries.largemouth;
+      t.equal(s.gfx.tier, 'low', 'low tier active');
+      t.equal([ftLow.w, ftLow.h, ftLow.aniso, ftLow.painted, ftLow.shared, ftLow.own], [512, 256, 1, true, true, false], 'low tier scales fish texture to 512x256 aniso-1 (75% VRAM cut)');
+      t.expect(s.gfx.shared.fishTex.supersededDisposed >= supBefore + 1, 'tier rescale disposed superseded high-res fish texture');
+      t.equal(s.gfx.gpuStats.sharedDisposed, sharedBefore, 'tier rescale disposed zero shared textures');
+      await t.game('setState', { settings: { graphics: 'auto' } });
+      await t.game('resume');
     },
   },
 ];
