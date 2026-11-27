@@ -10,10 +10,14 @@ import { drawBoat, drawTitle, drawWeighIn } from './art.js';
 import { sfx, setAudio, setDrag, stopDrag, startMotor, stopMotor, stopAllContinuous, suspendAudio, resumeAudio, audioDebug } from './audio.js';
 import { phaseOf, biteTable, fieldBag, isNight, waterTempBase, genAt, sunTimes, sampleWeight, makeWeather } from './sim.js';
 import * as ui from './ui.js';
-import { GFX, initGL, glActive, resizeGL, frameTiming } from './gfx/gl.js';
-import { renderMap3D, projectMap, mapHeight, mapScalePx, mapReady, mapDebug } from './gfx/map3d.js';
-import { renderSpot3D, spotToScreen, screenToSpot, splash3D, clearSpotSpray, spotBusy, spotDebug, underwaterRect, fishDebug } from './gfx/spot3d.js';
+import { GFX, initGL, glActive, resizeGL, frameTiming, glMemory } from './gfx/gl.js';
+import { renderMap3D, projectMap, mapHeight, mapScalePx, mapReady, mapDebug, dropMap } from './gfx/map3d.js';
+import { renderSpot3D, spotToScreen, screenToSpot, splash3D, clearSpotSpray, spotBusy, spotDebug, underwaterRect, fishDebug, dropSpot } from './gfx/spot3d.js';
 import { loadPlates, PLATE_STATE } from './gfx/plates.js';
+import { GPU_STATS } from './gfx/util3d.js';
+import { modelsDebug } from './gfx/modelpack.js';
+import { fishTexDebug } from './gfx/fishtex.js';
+import { lakeResDebug } from './gfx/lake3d.js';
 
 const TICK = 1 / 60;
 const cv = document.getElementById('cv');
@@ -374,9 +378,14 @@ function goScene(name) {
   if ((name === 'map' || name === 'fish' || name === 'briefing' || name === 'weighin' || name === 'results') && !S.event) name = 'title';
   if (name === 'fish' && !S.fish) name = 'map';
   if (['help', 'settings', 'journal'].includes(name) && !['help', 'settings', 'journal'].includes(S.scene)) st.back = S.scene;
-  const leaving = S.scene !== name;
-  if (leaving && !['help', 'settings', 'journal'].includes(name)) ui.clearToast();
+  const prev = S.scene;
+  const leaving = prev !== name;
+  if (leaving && !['help', 'settings', 'journal'].includes(name)) {
+    ui.clearToast();
+    if (name !== 'fish') dropSpot();
+  }
   if (leaving) { flushInputs(); stopAllContinuous(); }
+  if (leaving && (name === 'title' || name === 'campaign')) { dropMap(); st.glDrawn = ''; }
   S.scene = name;
   if (name !== 'fish') stopDrag();
   if (name !== 'map') stopMotor();
@@ -389,6 +398,7 @@ function newGame(o = {}) {
   const S = G.S;
   if (o.seed != null) G.rng.state = o.seed;
   clearCatchTimer();
+  dropSpot();
   ui.closeModal(false); S.fish = null; st.sel = null; ui.UI.cardFor = null; ui.UI.wi = null; S.resume = null;
   game.startEvent({ mode: o.mode, chapter: o.mode === 'campaign' ? (o.chapter || 'ch1') : o.chapter, lake: o.lake, month: o.month, tier: o.tier, seed: o.seed, weather: o.weather, hour: o.hour });
   if (o.start && !S.day.snow) launch(); else goScene('briefing');
@@ -406,6 +416,7 @@ function afterAction() {
 function doEndDay() {
   const S = G.S; if (!S.day || S.day.done) return;
   forceResolveLanded();
+  dropSpot();
   ui.closeModal(false); S.fish = null; S.day.run = null; flushInputs(); stopAllContinuous();
   game.endDay();
   ui.UI.wi = { step: 0, t: 0, done: false };
@@ -494,7 +505,7 @@ function doAct(a, ds = {}) {
     }
     case 'launch': launch(); break;
     case 'snowDelay': game.journalEvent('snow'); game.snowDelay(); goScene('briefing'); break;
-    case 'quit': clearCatchTimer(); S.event = null; S.day = null; S.fish = null; stopAllContinuous(); save(); goScene('title'); break;
+    case 'quit': clearCatchTimer(); dropSpot(); dropMap(); st.glDrawn = ''; S.event = null; S.day = null; S.fish = null; stopAllContinuous(); save(); goScene('title'); break;
     case 'runTo': if (game.beginRun(ds.id)) { startMotor(); ui.UI.cardFor = null; ui.renderCard(); kick(); } break;
     case 'fishHere': { if (S.scene !== 'map' || !S.day || S.day.done) break; const sp = getLake(S.day.lake).spot(S.day.boat.at); const c = game.canFish(sp.id); if (!c.ok) { ui.toast(c.why); break; } fishing.enterSpot(sp); FX.line.init = false; ui.UI.cardFor = null; st.sel = null; goScene('fish'); break; }
     case 'closeCard': selectPoint(null, false); try { cv.focus({ preventScroll: true }); } catch (e) { /* ignore */ } break;
@@ -632,7 +643,7 @@ function snapshot() {
   const S = G.S;
   const s = clone({ scene: S.scene, settings: S.settings, profile: S.profile, event: S.event, day: S.day, fish: S.fish, ui: S.ui, resume: !!S.resume });
   s.storage = G.storage; s.newerSave = G.newerSave; s.paused = G.paused; s.hidden = !!(document.hidden || st.hidden); s.rng = G.rng.state; s.looping = !!st.raf;
-  s.gfx = { mode: GFX.mode, ready: GFX.ready, loading: GFX.loading, plates: PLATE_STATE.ready, tier: GFX.tier, gpu: GFX.gpu, error: GFX.error, map3d: !!(S.day && gl3d()), dbg: mapDebug(), spot: spotDebug(), fish3d: fishDebug() };
+  s.gfx = { mode: GFX.mode, ready: GFX.ready, loading: GFX.loading, plates: PLATE_STATE.ready, tier: GFX.tier, gpu: GFX.gpu, error: GFX.error, map3d: !!(S.day && gl3d()), dbg: mapDebug(), spot: spotDebug(), fish3d: fishDebug(), mem: glMemory(), gpuStats: { ...GPU_STATS }, shared: { models: modelsDebug(), fishTex: fishTexDebug(), lakeRes: lakeResDebug() } };
   s.audio = audioDebug();
   s.ui.card = ui.UI.cardFor; s.ui.sel = st.sel; s.ui.wi = ui.UI.wi; s.ui.catchPending = !!st.catchT;
   if (S.day && S.event) {
@@ -742,7 +753,7 @@ window.__game = {
       case 'weather': { const r = makeRng(a[2] || 1); return makeWeather(r, a[0], LAKES[a[1] || 'hamilton']); }
       case 'spotScene': { const sc = fishing.sceneFor(getLake(S.day.lake).spot(a[0] || S.fish.spot)); return { cover: sc.cover, shore: sc.shore, ledgeY: sc.ledgeY ?? null, shoreMid: sc.shoreY(0.5), bottom: [0.2, 0.4, 0.6, 0.8].map((y) => Math.round(sc.bottom(0.5, y) * 10) / 10) }; }
       case 'revealAll': for (const id in S.day.spots) S.day.spots[id].revealed = true; return true;
-      case 'clear': clearCatchTimer(); st.hidden = false; st.hiddenAt = 0; try { localStorage.clear(); } catch (e) { /* ignore */ } G.newerSave = false; G.S = freshState(); applySettings(); goScene('title'); return true;
+      case 'clear': clearCatchTimer(); dropSpot(); dropMap(); st.glDrawn = ''; st.hidden = false; st.hiddenAt = 0; try { localStorage.clear(); } catch (e) { /* ignore */ } G.newerSave = false; G.S = freshState(); applySettings(); goScene('title'); return true;
       default: throw new Error('unknown act ' + name);
     }
   },

@@ -7,6 +7,7 @@
 import { getLake, demHeights, loadDem, landcover, unrle } from '../lakes.js';
 import { clamp, lerp } from '../util.js';
 import { LOOK } from './sky.js';
+import { markShared } from './util3d.js';
 
 const cache = {};
 export function lakeRes(id) {
@@ -30,12 +31,12 @@ export function lakeRes(id) {
   }
   // roads (National Transportation Dataset), filtered so they draw as soft lines
   const RD = L.geo.roads ? unrle(L.geo.roads, w * h) : new Uint8Array(w * h); for (let k = 0; k < RD.length; k++) RD[k] *= 255;
-  const roadTex = new THREE.DataTexture(RD, w, h, THREE.RedFormat, THREE.UnsignedByteType); roadTex.magFilter = THREE.LinearFilter; roadTex.minFilter = THREE.LinearFilter; roadTex.needsUpdate = true;
+  const roadTex = markShared(new THREE.DataTexture(RD, w, h, THREE.RedFormat, THREE.UnsignedByteType)); roadTex.magFilter = THREE.LinearFilter; roadTex.minFilter = THREE.LinearFilter; roadTex.needsUpdate = true;
   // half floats are filterable everywhere in WebGL2 (float32 linear filtering is an extension)
   const H16 = new Uint16Array(w * h); for (let k = 0; k < H16.length; k++) H16[k] = THREE.DataUtils.toHalfFloat(H[k]);
-  const heightTex = new THREE.DataTexture(H16, w, h, THREE.RedFormat, THREE.HalfFloatType);
+  const heightTex = markShared(new THREE.DataTexture(H16, w, h, THREE.RedFormat, THREE.HalfFloatType));
   heightTex.magFilter = THREE.LinearFilter; heightTex.minFilter = THREE.LinearFilter; heightTex.needsUpdate = true;
-  const maskTex = new THREE.DataTexture(M, w, h, THREE.RGBAFormat, THREE.UnsignedByteType);
+  const maskTex = markShared(new THREE.DataTexture(M, w, h, THREE.RGBAFormat, THREE.UnsignedByteType));
   maskTex.magFilter = THREE.LinearFilter; maskTex.minFilter = THREE.LinearFilter; maskTex.needsUpdate = true;
   // CPU height lookup in metres at lake coords (for placing objects and labels)
   const heightAt = (x, y) => {
@@ -47,9 +48,17 @@ export function lakeRes(id) {
   const lcd = landcover(id), lg = L.geo.landcover; let lcTex;
   if (lcd && lg) { lcTex = new THREE.DataTexture(lcd, lg.w, lg.h, THREE.RedFormat, THREE.UnsignedByteType); }
   else { lcTex = new THREE.DataTexture(new Uint8Array([2]), 1, 1, THREE.RedFormat, THREE.UnsignedByteType); }
-  lcTex.magFilter = THREE.NearestFilter; lcTex.minFilter = THREE.NearestFilter; lcTex.needsUpdate = true;
+  markShared(lcTex); lcTex.magFilter = THREE.NearestFilter; lcTex.minFilter = THREE.NearestFilter; lcTex.needsUpdate = true;
   let sum = 0, n = 0; for (let k = 0; k < H.length; k += 7) if (H[k] > 0) { sum += H[k]; n++; }
   return (cache[id] = { id, L, heightTex, maskTex, lcTex, roadTex, heightAt, W: w, H: h, mpu, Wm: 1000 * mpu, Hm: 625 * mpu, avgH: n ? sum / n : 20 });
+}
+export function lakeResDebug() {
+  const lakes = Object.keys(cache);
+  const allShared = lakes.every((id) => {
+    const r = cache[id];
+    return [r.roadTex, r.heightTex, r.maskTex, r.lcTex].every((t) => !!(t && t.userData && t.userData.shared === true && !t.userData.own));
+  });
+  return { lakes, allShared };
 }
 export const lakeResReady = (id) => !!demHeights(id);
 export const prepLake = (id) => loadDem(id);

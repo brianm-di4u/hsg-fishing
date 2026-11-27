@@ -182,4 +182,117 @@ export const tests = [
       await t.shot('55-catch-painted');
     },
   },
+  {
+    name: '3D GPU disposal: 6-spot and 2-lake switch shared buffer and texture survival',
+    url: 'index.html?q=high',
+    viewports: ['desktop'],
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await ready3d(t);
+      let s = await waitFor(t, (q) => q.gfx && q.gfx.map3d && q.gfx.mem, 15000, '3D map ready on high tier');
+      t.equal(s.gfx.tier, 'high', 'high tier active so 512x512 HalfFloat reflection RT is allocated');
+      const m0 = s.gfx.shared.models;
+      t.expect(m0.ready && m0.boat.meshes > 0 && m0.boat.sharedGeo === m0.boat.meshes && m0.boat.sharedMat === m0.boat.meshes, `MODELS.boat meshes all tagged shared (${m0.boat.sharedGeo}/${m0.boat.meshes} geo, ${m0.boat.sharedMat}/${m0.boat.meshes} mat)`);
+      for (const k of ['pine', 'oak', 'oak_bare', 'cedar', 'rock0', 'rock1', 'rock2']) {
+        t.expect(m0.geoms[k] === true, `MODELS.${k} geometry tagged shared and intact`);
+      }
+      t.expect(s.gfx.shared.lakeRes.allShared && s.gfx.shared.lakeRes.lakes.includes('hamilton'), 'lakeRes(hamilton) textures tagged shared');
+      const memMap0 = { ...s.gfx.mem };
+
+      // Spot 1: h-docks + hook largemouth so cached fishTexture('largemouth') is created and bound to ShaderMaterial.uniforms.map
+      await fishAt(t, 'h-docks');
+      await castTo(t, 0.45, 0.35);
+      await t.game('act', 'forceBite', 'largemouth', 4.2);
+      await t.game('act', 'setHook');
+      await t.waitFrames(3);
+      s = await t.state();
+      const ft0 = s.gfx.shared.fishTex.entries.largemouth;
+      t.expect(!!ft0 && ft0.shared === true && ft0.own === false, 'CD-WF6-04: cached fishTexture(largemouth) has userData.shared=true and NOT own=true');
+      t.expect(s.gfx.spot != null && s.gfx.fish3d && s.gfx.fish3d.vis, 'spot 1 and 3D fish card rendered');
+      const memSpot1 = { ...s.gfx.mem };
+      const statsBeforeRebuild = { ...s.gfx.gpuStats };
+
+      // Force an in-place spot3d key switch (clarity change) while still in scene-fish to exercise spot3d.js dropSpot()
+      const nextClarity = s.day.weather.clarity === 'muddy' ? 'clear' : 'muddy';
+      await t.game('setState', { day: { weather: { clarity: nextClarity } } });
+      await t.waitFrames(3);
+      s = await t.state();
+      t.expect(s.gfx.gpuStats.rtDisposed >= statsBeforeRebuild.rtDisposed + 1, `in-place spot rebuild disposed reflection RT (${s.gfx.gpuStats.rtDisposed})`);
+      t.expect(s.gfx.gpuStats.ownTexDisposed >= statsBeforeRebuild.ownTexDisposed + 2, `in-place spot rebuild disposed shTex & bedTex (${s.gfx.gpuStats.ownTexDisposed})`);
+      t.equal(s.gfx.gpuStats.sharedDisposed, 0, 'in-place spot rebuild disposed zero shared resources');
+
+      // Resolve catch and leave spot -> verify scene exit calls dropSpot()
+      await t.game('act', 'land');
+      await t.game('act', 'release');
+      const statsBeforeExit = { ...s.gfx.gpuStats };
+      await t.game('act', 'leave');
+      await t.waitFrames(2);
+      s = await t.state();
+      t.equal(s.gfx.spot, null, 'leaving scene-fish calls dropSpot() and clears S3');
+      t.expect(s.gfx.gpuStats.rtDisposed >= statsBeforeExit.rtDisposed + 1, 'scene exit disposed reflection RT');
+      t.expect(s.gfx.gpuStats.ownTexDisposed >= statsBeforeExit.ownTexDisposed + 2, 'scene exit disposed per-spot shTex and bedTex');
+      t.expect(s.gfx.mem.textures <= memMap0.textures + 1, `after exiting spot 1, GPU textures (${s.gfx.mem.textures}) returned to map baseline + cached fishTex (${memMap0.textures + 1})`);
+
+      // Spot 2 (concrete damFace ctex) & Spot 3 on Lake Hamilton
+      const statsBeforeDamC = { ...s.gfx.gpuStats };
+      await fishAt(t, 'h-riprap'); await t.waitFrames(3); await t.game('act', 'leave'); await t.waitFrames(2);
+      s = await t.state();
+      t.expect(s.gfx.gpuStats.ownTexDisposed >= statsBeforeDamC.ownTexDisposed + 3, `concrete dam spot disposed shTex, bedTex, and damFace ctex (${s.gfx.gpuStats.ownTexDisposed - statsBeforeDamC.ownTexDisposed})`);
+      await fishAt(t, 'h-garvan'); await t.waitFrames(3); await t.game('act', 'leave'); await t.waitFrames(2);
+
+      // Lake switch 1: Hamilton -> Ouachita (exercises map3d dropMap() -> disposeTree())
+      await quick(t, { lake: 'ouachita', month: 10, hour: 10 * 60, weather: { sky: 'clear' } });
+      await waitFor(t, (q) => q.gfx && q.gfx.map3d && q.gfx.shared.lakeRes.lakes.includes('ouachita'), 15000, 'Ouachita 3D map ready');
+      s = await t.state();
+      t.equal(s.gfx.gpuStats.sharedDisposed, 0, 'lake switch 1 (map3d dropMap) disposed zero shared resources');
+
+      // Spot 4 (earth damFace tex) & Spot 5 on Lake Ouachita
+      const statsBeforeDamE = { ...s.gfx.gpuStats };
+      await fishAt(t, 'o-dam'); await t.waitFrames(3); await t.game('act', 'leave'); await t.waitFrames(2);
+      s = await t.state();
+      t.expect(s.gfx.gpuStats.ownTexDisposed >= statsBeforeDamE.ownTexDisposed + 3, `earth dam spot disposed shTex, bedTex, and damFace riprap tex (${s.gfx.gpuStats.ownTexDisposed - statsBeforeDamE.ownTexDisposed})`);
+      await fishAt(t, 'o-upper'); await t.waitFrames(3); await t.game('act', 'leave'); await t.waitFrames(2);
+
+      // Lake switch 2: Ouachita -> Hamilton
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await waitFor(t, (q) => q.gfx && q.gfx.map3d, 15000, 'Hamilton 3D map re-entered');
+
+      // Spot 6: return to h-docks and re-hook largemouth -> verify buffers, textures, and rendered fish pixels survive
+      await fishAt(t, 'h-docks');
+      await castTo(t, 0.45, 0.35);
+      await t.game('act', 'forceBite', 'largemouth', 4.2);
+      await t.game('act', 'setHook');
+      await t.game('pause');
+      await t.game('setState', { fish: { fight: { tension: 0.55, dist: 38, x: 0.45, y: 0.42 } } });
+      await t.game('step', 1);
+      await t.waitFrames(3);
+      s = await t.state();
+
+      t.equal(s.gfx.gpuStats.sharedDisposed, 0, 'zero shared MODELS/lakeRes/fishTexture resources disposed across 6 spots + 2 lake switches');
+      t.expect(s.gfx.gpuStats.rtDisposed >= 6, `all reflection RTs disposed across switches (${s.gfx.gpuStats.rtDisposed})`);
+      t.expect(s.gfx.gpuStats.ownTexDisposed >= 14, `all per-spot owned textures disposed (${s.gfx.gpuStats.ownTexDisposed})`);
+      t.expect(s.gfx.shared.lakeRes.allShared, 'all cached lakeRes textures remain shared');
+      const ftEnd = s.gfx.shared.fishTex.entries.largemouth;
+      t.expect(!!ftEnd && ftEnd.shared === true && ftEnd.own === false, 'cached fishTexture(largemouth) survived all switches intact');
+      const mEnd = s.gfx.shared.models;
+      t.expect(mEnd.boat.sharedGeo === mEnd.boat.meshes && mEnd.boat.sharedMat === mEnd.boat.meshes, 'MODELS.boat buffers & materials intact after 6 spots + 2 lakes');
+      for (const k of ['pine', 'oak', 'oak_bare', 'cedar', 'rock0', 'rock1', 'rock2']) {
+        t.expect(mEnd.geoms[k] === true, `MODELS.${k} survived all switches intact`);
+      }
+      // GPU memory invariance: +4 max textures for the second cached lakeRes(ouachita), zero monotonic leak
+      t.log(`GPU mem: map0=${JSON.stringify(memMap0)}, spot1=${JSON.stringify(memSpot1)}, spot6=${JSON.stringify(s.gfx.mem)}, stats=${JSON.stringify(s.gfx.gpuStats)}`);
+      t.expect(s.gfx.mem.textures <= memSpot1.textures + 4, `GPU texture count bounded across 6 spots + 2 lakes (${s.gfx.mem.textures} <= ${memSpot1.textures + 4})`);
+      t.expect(s.gfx.mem.geometries <= memSpot1.geometries + 2, `GPU geometry count bounded across 6 spots + 2 lakes (${s.gfx.mem.geometries} <= ${memSpot1.geometries + 2})`);
+
+      varied(t, await t.shot('56-gpu-survival', { wait: false }), 'spot 6 fight after 6-spot + 2-lake switches');
+      await t.game('resume');
+      await t.game('act', 'land');
+      await t.game('act', 'release');
+      await t.game('act', 'leave');
+      await t.waitFrames(2);
+      s = await t.state();
+      t.equal(s.gfx.spot, null, 'final exit clears S3');
+      t.expect(s.gfx.mem.textures <= memMap0.textures + 5, `final map GPU textures (${s.gfx.mem.textures}) bounded to baseline + ouachita lakeRes + largemouth fishTex (${memMap0.textures + 5})`);
+    },
+  },
 ];

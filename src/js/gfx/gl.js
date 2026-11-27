@@ -66,6 +66,10 @@ export function resizeGL() {
 }
 export function setTier(t) { GFX.tier = t; resizeGL(); }
 export const glActive = () => GFX.mode === '3d' && GFX.ready;
+export function glMemory() {
+  const m = GFX.renderer && GFX.renderer.info && GFX.renderer.info.memory;
+  return m ? { geometries: m.geometries, textures: m.textures } : null;
+}
 // Frame-time watchdog: on a sustained slow tier drop from high to low (the 2D fallback stays a Settings choice).
 export function frameTiming(dtMs) {
   if (!glActive() || window.__TEST__) return;

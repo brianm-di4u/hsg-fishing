@@ -6,6 +6,7 @@ import { GFX } from './gl.js';
 import { lakeRes, terrainMaterial, waterMaterial, seasonColors, applyLight } from './lake3d.js';
 import { lightFor, makeSky, setC, LOOK } from './sky.js';
 import { makeBoat, makeWake } from './models.js';
+import { disposeTree } from './util3d.js';
 import { getLake, damLines, pathPoint, LW, LH } from '../lakes.js';
 import { LAKES } from '../data.js';
 import { clamp, lerp } from '../util.js';
@@ -79,7 +80,7 @@ function build(lakeId, month) {
   for (let j = 0; j < h; j += 2) for (let i = 0; i < w; i += 2) if (L.mask[j * w + i]) { const x = i * cell, z = j * cell; x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
   for (const p of [...L.allPoints(), ...LAKES[lakeId].landmarks]) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.y); z1 = Math.max(z1, p.y); }
   const pad = 22; const box = [clamp(x0 - pad, 0, LW), clamp(z0 - pad, 0, LH), clamp(x1 + pad, 0, LW), clamp(z1 + pad, 0, LH)];
-  return { lakeId, month, res, L, scene, camera, terrain, water, sky, dams, bridges, boat, wake, lights, vScale, box, fitKey: '', time: 0, follow: 0, lastRun: null };
+  return { lakeId, month, tier: GFX.tier, res, L, scene, camera, terrain, water, sky, dams, bridges, boat, wake, lights, vScale, box, fitKey: '', time: 0, follow: 0, lastRun: null };
 }
 
 // Fit the camera so the framing box fills the map rectangle (tilted perspective, north up; portrait: north right).
@@ -107,7 +108,7 @@ function fit(m, rect, portrait, W, H) {
 
 // opts: { lakeId, month, clock, weather, rect, portrait, W, H, dt, reduced, boat:{x,y,ang}, run }
 export function renderMap3D(o) {
-  if (!M || M.lakeId !== o.lakeId || M.month !== o.month) { if (M) dispose(M); M = build(o.lakeId, o.month); if (!M) return false; }
+  if (!M || M.lakeId !== o.lakeId || M.month !== o.month || M.tier !== GFX.tier) { if (M) dropMap(); M = build(o.lakeId, o.month); if (!M) return false; }
   const m = M, r = GFX.renderer;
   const key = `${o.W}x${o.H}|${o.portrait}|${o.rect.x},${o.rect.y},${o.rect.w},${o.rect.h}`;
   if (m.fitKey !== key) { fit(m, o.rect, o.portrait, o.W, o.H); m.fitKey = key; }
@@ -170,6 +171,5 @@ export function mapScalePx() {
   if (!M || !M.base) return 1; const t = M.base.target;
   const a = projectMap(t.x, t.z), b = projectMap(t.x + 50, t.z); return Math.hypot(b[0] - a[0], b[1] - a[1]) / 50;
 }
-function dispose(m) { m.scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { (Array.isArray(o.material) ? o.material : [o.material]).forEach((x) => x.dispose()); } }); }
-export function dropMap() { if (M) { dispose(M); M = null; } }
+export function dropMap() { if (M) { disposeTree(M.scene); M = null; } }
 export function mapDebug() { return M && { pos: M.camera.position.toArray().map(Math.round), base: M.base && { d: Math.round(M.base.d), off: [M.base.offX, M.base.offY] }, box: M.box, p: projectMap(500, 300), light: M.lastLight || null }; }

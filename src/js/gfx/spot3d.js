@@ -9,7 +9,7 @@ import { lightFor, makeSky, setC, LOOK } from './sky.js';
 import { makeBoat } from './models.js';
 import { foliageMaterial, pineGeo, hardwoodGeo, cedarGeo, rockGeo, bushGeo, houseGeo, makePrecip, scatter, boathouse, laydown, makeRod, makeLine, makeLure, makeSpray, fishGeo, fishMaterial } from './props.js';
 import { fishTexture } from './fishtex.js';
-import { disposeTree, geoFromScene } from './util3d.js';
+import { disposeTree, geoFromScene, GPU_STATS } from './util3d.js';
 import { MODELS } from './modelpack.js';
 import { getLake, landcover } from '../lakes.js';
 import { LAKES, LURES, SPECIES } from '../data.js';
@@ -374,7 +374,7 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
     const back = sc.shore ? shoreZ(X) - Z : -999; const d = back > 0 ? 0 : bedDepth(X, Z);
     D[k] = clamp(Math.round(d / 30 * 255), 0, 255); D[k + 1] = clamp(Math.round(-back * 3), 0, 255); D[k + 2] = back > 0 ? 255 : 0; D[k + 3] = 255;
   }
-  const bedTex = new THREE.DataTexture(D, N, N, THREE.RGBAFormat); bedTex.magFilter = THREE.LinearFilter; bedTex.minFilter = THREE.LinearFilter; bedTex.needsUpdate = true;
+  const bedTex = new THREE.DataTexture(D, N, N, THREE.RGBAFormat); bedTex.magFilter = THREE.LinearFilter; bedTex.minFilter = THREE.LinearFilter; bedTex.needsUpdate = true; bedTex.userData.own = true;
   const rt = high ? new THREE.WebGLRenderTarget(512, 512, { type: THREE.HalfFloatType }) : null;
   const clarity = (o.weather && o.weather.clarity) || 'stained';
   const vis = { clear: 4.2, stained: 1.6, muddy: 0.55 }[clarity];
@@ -488,7 +488,7 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
 // o: { lakeId, spotId, month, clock, weather, R (view rect), W, H, portrait, dt, reduced, fish (S.fish), gen }
 export function renderSpot3D(o) {
   const key = `${o.lakeId}|${o.spotId}|${o.month}|${o.weather && o.weather.clarity}|${GFX.tier}`;
-  if (!S3 || S3.key !== key) { if (S3) disposeTree(S3.scene); o.key = key; S3 = build(o); }
+  if (!S3 || S3.key !== key) { if (S3) dropSpot(); o.key = key; S3 = build(o); }
   const s = S3, r = GFX.renderer, F = o.fish;
   s.animTime += o.dt;
   if (!o.reduced) s.envTime += o.dt;
@@ -696,7 +696,13 @@ export function screenToSpot(px, py) {
 }
 export const spot3DFor = (lakeId, spotId) => !!(S3 && S3.lakeId === lakeId && S3.spotId === spotId);
 export function spotBusy() { return !!(S3 && S3.spray.busy()); }
-export function dropSpot() { if (S3) { disposeTree(S3.scene); if (S3.water.rt) S3.water.rt.dispose(); S3 = null; } }
+export function dropSpot() {
+  if (S3) {
+    disposeTree(S3.scene);
+    if (S3.water && S3.water.rt) { S3.water.rt.dispose(); GPU_STATS.rtDisposed++; }
+    S3 = null;
+  }
+}
 export function spotDebug() {
   if (!S3) return null;
   const p = S3.line.geometry.attributes.position.array;
