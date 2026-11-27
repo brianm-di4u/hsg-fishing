@@ -476,23 +476,32 @@ function placeLabels(list, pins, exclusions = []) {
   ];
   const placedOut = [];
   const hit = (b, own) => boxes.some((o) => (!own || o.pin !== own) && b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0);
+  const areaHit = (b, own) => boxes.reduce((acc, o) => {
+    if (own && o.pin === own) return acc;
+    const ox = Math.max(0, Math.min(b.x1, o.x1) - Math.max(b.x0, o.x0));
+    const oy = Math.max(0, Math.min(b.y1, o.y1) - Math.max(b.y0, o.y0));
+    return acc + ox * oy;
+  }, 0);
   list.sort((a, b) => b.pri - a.pri);
   for (const l of list) {
     const w = ctx.measureText(l.text).width + 10; const own = pins.find((p) => Math.abs(p.x - l.x) < 0.5 && Math.abs(p.y - l.y) < 0.5);
-    const slots = [[0, l.dy], [0, -l.dy], [w / 2 + 16, 0], [-w / 2 - 16, 0]];
-    let chosen = null;
+    const slots = [
+      [0, l.dy], [0, -l.dy], [w / 2 + 16, 0], [-w / 2 - 16, 0],
+      [0, -l.dy - 14], [0, l.dy + 14],
+      [w / 2 + 14, -l.dy], [-w / 2 - 14, -l.dy], [w / 2 + 14, l.dy], [-w / 2 - 14, l.dy],
+    ];
+    let chosen = null, bestFall = null, bestOv = 1e9;
     for (const [dx, dy] of slots) {
       const cx = clamp(l.x + dx, w / 2 + 2, L.W - w / 2 - 2);
       const cy = clamp(l.y + dy, L.hud + 11, L.H - 11);
       const b = { x0: cx - w / 2, y0: cy - 9, x1: cx + w / 2, y1: cy + 9 };
       if (!hit(b, own)) { chosen = { cx, cy, b }; break; }
+      if (l.pri >= 9) {
+        const ov = areaHit(b, own);
+        if (ov < bestOv) { bestOv = ov; bestFall = { cx, cy, b }; }
+      }
     }
-    if (!chosen && l.pri >= 9) {
-      const [dx, dy] = slots[0];
-      const cx = clamp(l.x + dx, w / 2 + 2, L.W - w / 2 - 2);
-      const cy = clamp(l.y + dy, L.hud + 11, L.H - 11);
-      chosen = { cx, cy, b: { x0: cx - w / 2, y0: cy - 9, x1: cx + w / 2, y1: cy + 9 } };
-    }
+    if (!chosen && l.pri >= 9) chosen = bestFall;
     if (chosen) {
       boxes.push(chosen.b);
       placedOut.push({ text: l.text, pri: l.pri, ...chosen.b });

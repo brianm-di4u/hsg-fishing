@@ -119,13 +119,13 @@ export const tests = [
       const ex = mo.exclusions;
       t.expect(!!ex && !!ex.boat && !!ex.compass && !!ex.scale && !!ex.mapbar && !!ex.card, 'all exclusion rects registered in placeLabels()');
       for (const lbl of mo.labels) {
-        if (lbl.pri >= 9) continue; // forced fallback only if all 4 slots blocked
         t.expect(!overlap(lbl, ex.boat), `label "${lbl.text}" does not overlap boat icon`);
+        if (ex.routePill) t.expect(!overlap(lbl, ex.routePill), `label "${lbl.text}" does not overlap mid-path minute pill`);
+        if (lbl.pri >= 9) continue; // forced fallback only if all slots blocked
         t.expect(!overlap(lbl, ex.compass), `label "${lbl.text}" does not overlap compass`);
         t.expect(!overlap(lbl, ex.scale), `label "${lbl.text}" does not overlap scale bar`);
         t.expect(!overlap(lbl, ex.mapbar), `label "${lbl.text}" does not overlap #mapbar`);
         t.expect(!overlap(lbl, ex.card), `label "${lbl.text}" does not overlap active #card`);
-        if (ex.routePill) t.expect(!overlap(lbl, ex.routePill), `label "${lbl.text}" does not overlap mid-path minute pill`);
         for (const mb of ex.markers) t.expect(!overlap(lbl, mb), `label "${lbl.text}" does not overlap island marker`);
       }
 
