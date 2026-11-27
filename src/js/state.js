@@ -13,7 +13,7 @@ export function defaultSettings() {
 export function defaultProfile() {
   return {
     money: 300, upgrades: { whetstone: false, reel: false, sonar: false, motor: false },
-    lures: START_LURES.slice(), stocking: null,
+    lures: START_LURES.slice(), stocking: null, onboarded: false,
     campaign: { unlocked: ['ch1'], passed: {}, best: {}, champion: false },
     journal: { species: {}, events: {}, notes: {}, landmarks: {} },
     history: [],
@@ -80,6 +80,9 @@ export function load() {
           S.profile.campaign = { ...defaultProfile().campaign, ...(d.profile && d.profile.campaign) };
           S.profile.journal = { ...defaultProfile().journal, ...(d.profile && d.profile.journal) };
           if (!S.profile.journal.landmarks) S.profile.journal.landmarks = {};
+          if (d.profile && d.profile.onboarded == null && (Object.keys(S.profile.campaign.passed).length || S.profile.history.length)) {
+            S.profile.onboarded = true;
+          }
           if (validResume(d.resume)) S.resume = d.resume;
         }
       } catch (e) { /* damaged JSON: leave fresh state with G.storage = true so it repairs cleanly */ }

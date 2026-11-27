@@ -257,6 +257,7 @@ function drawMapScene(dt) {
   };
   const mapbarBox = domBox('#mapbar'); if (mapbarBox) exclusions.push(mapbarBox);
   const cardBox = domBox('#card'); if (cardBox) exclusions.push(cardBox);
+  const statusBox = domBox('#status'); if (statusBox) exclusions.push(statusBox);
   const sp = (p) => v.toS(p.x, p.y);
   // boat screen position (computed early so labels and route preview stay clear of it)
   let bx = D.boat.x, by = D.boat.y, ang = D.boat.ang || 0;
@@ -269,7 +270,7 @@ function drawMapScene(dt) {
   const compassBox = { x0: L.W - 58, y0: L.hud + 10, x1: L.W - 10, y1: L.hud + 58 };
   exclusions.push(compassBox);
   const mi = 1000 / Lk.miles * v.s;
-  const scaleSx = 16, scaleSy = L.H - (L.wide ? 76 : 78);
+  const scaleSx = 16, scaleSy = !L.wide && mapbarBox ? Math.min(L.H - 78, Math.round(mapbarBox.y0 - 12)) : L.H - (L.wide ? 76 : 78);
   const scaleBox = { x0: scaleSx - 4, y0: scaleSy - 22, x1: scaleSx + Math.max(mi, 52) + 6, y1: scaleSy + 8 };
   exclusions.push(scaleBox);
   // selection A* route preview (drawn under pins/boat; mid-path run-minute pill reserved in exclusions)
@@ -428,9 +429,7 @@ function drawMapScene(dt) {
     const lmVisited = !!(S.profile.journal.landmarks && S.profile.journal.landmarks[`${D.lake}:${lm.id}`]);
     drawLandmarkBadge(ctx, lm.kind, x, y, size, isHero, lmVisited);
     const pri = st.sel === 'lm:' + lm.id ? 9 : isHero ? 5 : 1;
-    if (L.wide || isHero || st.sel === 'lm:' + lm.id) {
-      labels.push({ text: lm.label, x, y, dy: isHero ? 20 : 18, fg: '#EDE3C8', bg: isHero ? 'rgba(46,38,28,0.92)' : 'rgba(62,53,40,0.85)', pri });
-    }
+    labels.push({ text: lm.label, x, y, dy: isHero ? 20 : 18, fg: '#EDE3C8', bg: isHero ? 'rgba(46,38,28,0.92)' : 'rgba(62,53,40,0.85)', pri, kind: 'landmark' });
     landmarkMeta.push({
       id: lm.id, label: lm.label, kind: lm.kind, hero: isHero, size, pri, visited: lmVisited,
       x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10,
@@ -452,7 +451,7 @@ function drawMapScene(dt) {
     const pressured = !!(spSt && spSt.pressure > 0.3);
     const fished = !!(spSt && (spSt.fished || spSt.pressure > 0));
     const scanned = !!(spSt && spSt.scan && D.clock < spSt.scan.until);
-    const partnerPick = !!(S.event && S.event.chapter === 'ch1' && p.id === 'c-bluff' && !fished);
+    const partnerPick = !!(S.event && S.event.chapter === 'ch1' && !S.profile.onboarded && p.id === 'c-bluff' && !fished);
     const pinR = sel ? 14 : 12;
     const fill = isRamp ? '#9C7A55' : closed ? '#9A2A1C' : p.hidden ? '#5C7A3A' : pressured ? '#BD8842' : '#D89A48';
     pinStates.push({ id: p.id, x: Math.round(x), y: Math.round(y), fill, pressured, fished, scanned, scanBand: scanned ? spSt.scan.depthBand : null, partnerPick, closed, hidden: !!p.hidden, ramp: isRamp });
@@ -513,14 +512,13 @@ function drawMapScene(dt) {
       ctx.restore();
     }
     if (sel) { ctx.strokeStyle = '#F6F3EC'; ctx.lineWidth = 3; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.arc(x, y, 20, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
-    if (L.wide || sel || isRamp || partnerPick) {
-      const txt = partnerPick ? `${p.name} · Partner pick` : isRamp ? Lk.ramp.name : p.name;
-      labels.push({ text: txt, x, y, dy: L.portrait ? -24 : 24, fg: '#F6F3EC', bg: 'rgba(14,34,51,0.86)', pri: sel ? 10 : partnerPick ? 8 : isRamp ? 4 : 3 });
-    }
+    const txt = partnerPick ? `${p.name} · Partner pick` : isRamp ? Lk.ramp.name : p.name;
+    const spotPri = sel ? 10 : partnerPick ? 8 : (closed || (D.eagle && D.eagle.spot === p.id)) ? 6 : isRamp ? 4 : (scanned || fished) ? 3.5 : 3;
+    labels.push({ text: txt, x, y, dy: L.portrait ? -24 : 24, fg: '#F6F3EC', bg: 'rgba(14,34,51,0.86)', pri: spotPri, kind: isRamp ? 'ramp' : 'spot' });
   }
   st.mapPins = pinStates;
-  st.mapLabels = placeLabels(labels, pts, exclusions);
-  st.mapExclusions = { boat: boatBox, compass: compassBox, scale: scaleBox, mapbar: mapbarBox, card: cardBox, markers: markerBoxes, routePill: routePill ? routePill.box : null };
+  st.mapLabels = placeLabels(labels, pts, exclusions, mapbarBox);
+  st.mapExclusions = { boat: boatBox, compass: compassBox, scale: scaleBox, mapbar: mapbarBox, card: cardBox, status: statusBox, markers: markerBoxes, routePill: routePill ? routePill.box : null };
   // mid-path route preview pill (drawn on top of pins/lines)
   if (routePill) {
     ctx.save();
@@ -649,13 +647,15 @@ function roundPill(c, x, y, w, h, r) {
   c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
 }
 // Greedy label placement: highest priority first; each label tries below, above, right and left of its pin and avoids
-// pins, placed labels, boat icon, island markers, compass, scale bar, #mapbar, active #card and route pill.
-function placeLabels(list, pins, exclusions = []) {
-  ctx.font = '600 12px system-ui, sans-serif';
+// pins, placed labels, boat icon, island markers, compass, scale bar, #mapbar, active #card, #status and route pill.
+function placeLabels(list, pins, exclusions = [], mapbarBox = null) {
+  const fontSz = L.wide ? 12 : 11;
+  ctx.font = `600 ${fontSz}px system-ui, sans-serif`;
   const boxes = [
     ...pins.map((p) => ({ x0: p.x - 11, y0: p.y - 11, x1: p.x + 11, y1: p.y + 11, pin: p })),
     ...exclusions,
   ];
+  const maxY = !L.wide && mapbarBox ? Math.max(L.hud + 24, mapbarBox.y0 - 11) : L.H - 11;
   const placedOut = [];
   const hit = (b, own) => boxes.some((o) => (!own || o.pin !== own) && b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0);
   const areaHit = (b, own) => boxes.reduce((acc, o) => {
@@ -677,7 +677,7 @@ function placeLabels(list, pins, exclusions = []) {
     let chosen = null, bestFall = null, bestOv = 1e9;
     for (const [dx, dy] of slots) {
       const cx = clamp(l.x + dx, w / 2 + 2, L.W - w / 2 - 2);
-      const cy = clamp(l.y + dy, L.hud + 11, L.H - 11);
+      const cy = clamp(l.y + dy, L.hud + 11, maxY);
       const b = { x0: cx - w / 2, y0: cy - 9, x1: cx + w / 2, y1: cy + 9 };
       if (!hit(b, own)) { chosen = { cx, cy, b }; break; }
       if (l.pri >= 9) {
@@ -688,14 +688,14 @@ function placeLabels(list, pins, exclusions = []) {
     if (!chosen && l.pri >= 9) chosen = bestFall;
     if (chosen) {
       boxes.push(chosen.b);
-      placedOut.push({ text: l.text, pri: l.pri, ...chosen.b });
-      label(l.text, chosen.cx, chosen.cy, l.fg, l.bg);
+      placedOut.push({ text: l.text, pri: l.pri, kind: l.kind || 'spot', ...chosen.b });
+      label(l.text, chosen.cx, chosen.cy, l.fg, l.bg, fontSz);
     }
   }
   return placedOut;
 }
-function label(text, x, y, fg, bg) {
-  ctx.font = '600 12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+function label(text, x, y, fg, bg, fontSz = 12) {
+  ctx.font = `600 ${fontSz}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   const w = ctx.measureText(text).width + 10; x = clamp(x, w / 2 + 2, L.W - w / 2 - 2);
   ctx.fillStyle = bg; ctx.fillRect(x - w / 2, y - 9, w, 18); ctx.fillStyle = fg; ctx.fillText(text, x, y + 0.5);
 }
@@ -712,7 +712,7 @@ function eagleIcon(x, y) { ctx.save(); ctx.translate(x, y); ctx.scale(1.6, 1.6);
 
 function selectPoint(id, open = true) {
   if (open && id && id.startsWith('lm:') && G.S.day) game.visitLandmark(G.S.day.lake, id.slice(3));
-  st.sel = id; ui.UI.cardFor = open ? id : null; ui.renderCard(); kick();
+  st.sel = id; ui.UI.cardFor = open ? id : null; ui.renderCard(); statusHint(); kick();
   if (open) setTimeout(() => { const b = document.querySelector('#card .btn.primary, #card .btn'); if (b && document.activeElement !== cv) try { b.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }, 0);
 }
 function mapPick(sx, sy) {
@@ -777,7 +777,7 @@ function launch() { const S = G.S; S.scene = 'map'; st.sel = null; ui.UI.cardFor
 
 function afterAction() {
   const S = G.S;
-  if (S.scene === 'map') { ui.renderCard(); ui.renderHUD(); ui.renderMapbar(); }
+  if (S.scene === 'map') { ui.renderCard(); ui.renderHUD(); ui.renderMapbar(); statusHint(); }
   if (game.timeUp() && S.day && !S.day.done && !TIERS[S.event.tier].free) { ui.toast('Check-in time! Running back to the ramp.'); doEndDay(); }
   else if (game.timeUp() && S.day && !S.day.done) { ui.toast('Dark: time to call it a day.'); doEndDay(); }
 }
@@ -900,13 +900,68 @@ function retrieveHint(F) {
   if (lure.kind === 'spinner') return `Hold for a steady thump; slow runs deeper. ${tap} flashes the blades.`;
   return `Hold to reel; let go to pause. ${tap} twitches the lure.`;
 }
+const onboardingActive = () => !!(G.S && G.S.event && G.S.event.chapter === 'ch1' && G.S.profile && !G.S.profile.onboarded);
 function statusHint() {
   const S = G.S, F = S.fish;
+  if (S.scene === 'map' && S.day) {
+    if (onboardingActive() && !S.ui.modal) {
+      const pn = S.event.partner ? S.event.partner.name.split(' ')[0] : 'Partner';
+      const at = S.day.boat.at;
+      const Lk = getLake(S.day.lake);
+      const bluff = Lk.spot('c-bluff');
+      const bMin = bluff ? game.runMinutes(S.day.boat, bluff) : 10;
+      const msg = at === 'ramp'
+        ? (st.sel === 'c-bluff'
+          ? `${pn}: "Bluff Bank Bend is a ${bMin}-min run — tap Run here!"`
+          : `${pn}: "Try Bluff Bank Bend (★ Partner pick) — ${bMin}-min run, snag-safe rock point."`)
+        : at === 'c-bluff'
+          ? `${pn}: "On Bluff Bank Bend — tap Fish here to drop a line!"`
+          : `${pn}: "Tap Fish here to cast, or open Spots below."`;
+      ui.status(msg, { skip: true });
+    } else {
+      ui.status('');
+    }
+    return;
+  }
   if (S.scene !== 'fish' || !F) { ui.status(''); return; }
   if (F.msg) { ui.status(F.msg); return; }
   const touch = isTouchModality();
-  if (F.phase === 'fight' && F.fight) { const f = F.fight; const dirH = (f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading; ui.status(f.jump > 0 ? 'JUMP! Ease off but stay tight.' : f.jumpWindup > 0 ? 'Rising to jump! Get ready to ease off.' : f.lastRun && f.surge > 0 ? 'Boat-side last run! Ease off the reel!' : f.lastRun && f.surgeWindup > 0 ? `Boat-side last run! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.` : f.surge > 0 ? "It's running! Ease off the reel." : f.surgeWindup > 0 ? `Surging! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.` : f.dist >= fishing.SPOOL_WARN ? (touch ? 'Low line! Steer against the fish.' : 'Low line! Steer against the fish before it spools you.') : f.tension > 0.85 ? 'Too much tension: let go of the reel!' : f.tension < 0.15 ? 'Slack line: reel!' : `Pull the rod ${dirH >= 0 ? 'left' : 'right'}, against the fish.`); return; }
+  const onboard = onboardingActive() && !S.ui.modal;
+  if (F.phase === 'fight' && F.fight) {
+    const f = F.fight; const dirH = (f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading;
+    const urgentCue = f.jump > 0 ? 'JUMP! Ease off but stay tight.'
+      : f.jumpWindup > 0 ? 'Rising to jump! Get ready to ease off.'
+      : f.lastRun && f.surge > 0 ? 'Boat-side last run! Ease off the reel!'
+      : f.lastRun && f.surgeWindup > 0 ? `Boat-side last run! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.`
+      : f.surge > 0 ? "It's running! Ease off the reel."
+      : f.surgeWindup > 0 ? `Surging! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.`
+      : f.dist >= fishing.SPOOL_WARN ? (touch ? 'Low line! Steer against the fish.' : 'Low line! Steer against the fish before it spools you.')
+      : f.tension > 0.85 ? 'Too much tension: let go of the reel!'
+      : f.tension < 0.15 ? 'Slack line: reel!'
+      : null;
+    if (urgentCue) { ui.status(urgentCue); return; }
+    if (onboard) {
+      ui.status(touch ? '4/4 Fight: Stay in GOOD; Pull Left/Right opposite the fish.' : '4/4 Fight: Stay in GOOD; pull rod opposite the fish.', { skip: true });
+      return;
+    }
+    ui.status(`Pull the rod ${dirH >= 0 ? 'left' : 'right'}, against the fish.`);
+    return;
+  }
   if (F.phase === 'retrieve' && !F.reel && !F.fouled && LURES[F.lure].kind !== 'bait' && (F.stillT || 0) > 3.5) { ui.status(touch ? 'Lure sitting still — hop or twitch it.' : 'Lure sitting still — hop or twitch it to draw a bite.'); return; }
+  if (onboard) {
+    if (F.phase === 'aim' || F.phase === 'flight') {
+      ui.status(touch ? '1/4 Cast: Hold water, release on the tight ring.' : '1/4 Cast: Hold water (or Space), release on the tight ring.', { skip: true });
+      return;
+    }
+    if (F.phase === 'retrieve') {
+      ui.status(touch ? '2/4 Work it: Hold to reel, pause to sink. Tap twitches.' : '2/4 Work it: Hold to reel, pause to sink. Tap or Enter twitches.', { skip: true });
+      return;
+    }
+    if (F.phase === 'bite') {
+      ui.status(touch ? '3/4 Bite! Tap anywhere on “!” to set the hook!' : '3/4 Bite! Tap or press Space on “!” to set the hook!');
+      return;
+    }
+  }
   const t = { aim: touch ? 'Hold on the water, release on the tight ring.' : 'Press and hold on the water, release when the ring is tightest.', flight: '', retrieve: retrieveHint(F), bite: 'BITE! Tap to set the hook!', fight: 'Keep tension in GOOD. Follow the PULL cue.', landed: '', lost: '', snag: '', back: '' }[F.phase];
   ui.status(t || '');
 }
@@ -959,15 +1014,36 @@ function doAct(a, ds = {}) {
       afterAction();
       break;
     }
-    case 'endDay': ui.closeModal(false); doEndDay(); break;
+    case 'endDay':
+      if (game.needsEarlyWeighConfirm()) { ui.confirmEndDayModal(); break; }
+      ui.closeModal(false); doEndDay(); break;
+    case 'confirmEndDay': ui.closeModal(false); doEndDay(); break;
+    case 'spotList': if (catchLocked() || S.scene !== 'map') break; ui.spotListDrawer(); break;
+    case 'pickSpotFromList': if (ds.id) { ui.closeModal(false); selectPoint(ds.id); } break;
+    case 'skipTips': S.profile.onboarded = true; save(); statusHint(); if (S.scene === 'map') ui.renderCard(); kick(); break;
     case 'leave': if (S.fish && ['aim', 'back'].includes(S.fish.phase)) { S.fish = null; goScene('map'); afterAction(); } break;
     case 'toggleUw': st.uwExpanded = !st.uwExpanded; kick(); break;
     case 'speed': if (S.fish) { S.fish.speed = ds.v; ui.renderFishbar(); } break;
     case 'lureMenu': if (catchLocked() || !fishing.canSwapLure()) break; ui.lureMenu(); break;
     case 'livewell': if (catchLocked()) break; ui.livewellDrawer(); break;
     case 'pickLure': if (fishing.setLure(ds.id, ds.c)) { ui.lureMenu(); ui.renderFishbar(); } break;
-    case 'closeModal': if (S.ui.modal === 'catch') break; ui.closeModal(); kick(); break;
-    case 'keep': case 'release': { clearCatchTimer(); const r = fishing.resolveCatch(a === 'keep'); ui.closeModal(); ui.renderFishbar(); statusHint(); if (r && r.cull) ui.toast(`Culled a ${fmtW(r.cull.w, S.settings.units)} fish.`); kick(); afterAction(); break; }
+    case 'closeModal': if (S.ui.modal === 'catch') break; ui.closeModal(); statusHint(); kick(); break;
+    case 'keep': case 'release': {
+      clearCatchTimer();
+      const wasOnboarding = onboardingActive();
+      const r = fishing.resolveCatch(a === 'keep');
+      ui.closeModal();
+      if (wasOnboarding) {
+        S.profile.onboarded = true;
+        save();
+        const pn = S.event && S.event.partner ? S.event.partner.name : 'Partner';
+        ui.toast(`${pn}: "Nice fish! Tap the livewell up top for cut pace, and be in by ${fmtClock(S.day.end)}."`, 4200);
+      }
+      ui.renderFishbar(); statusHint();
+      if (r && r.cull) ui.toast(`Culled a ${fmtW(r.cull.w, S.settings.units)} fish.`);
+      kick(); afterAction();
+      break;
+    }
     case 'skipWeigh': finishWeigh(); break;
     case 'nextDay': game.nextDay(); ui.UI.wi = null; goScene('briefing'); break;
     case 'finish': { const o = game.finishEvent(); goScene('results'); if (o.champion || o.rank === 1) sfx.cheer(); if (o.stockChoice) stockModal(); break; }
@@ -1137,7 +1213,7 @@ function buttonDeferSpace() {
 window.addEventListener('keydown', (e) => {
   const S = G.S; const k = e.key;
   if (k === 'Escape') {
-    if (S.ui.modal) { if (S.ui.modal !== 'catch') { ui.closeModal(); kick(); } return; }
+    if (S.ui.modal) { if (S.ui.modal !== 'catch') { ui.closeModal(); statusHint(); kick(); } return; }
     if (catchLocked()) return;
     if (S.scene === 'map' && ui.UI.cardFor) { selectPoint(null, false); return; }
     if (S.scene === 'fish' && S.fish && ['aim', 'back'].includes(S.fish.phase)) { doAct('leave'); return; }

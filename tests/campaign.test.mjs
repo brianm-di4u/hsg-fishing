@@ -161,4 +161,130 @@ export const tests = [
       await t.shot('34b-derby');
     },
   },
+  {
+    name: 'Remmel Rally onboarding funnel, above-fold briefing, mobile map labels, spot list, and 0-lb weigh-in guard (W2-S4-01)',
+    async run(t) {
+      // 1. Attempt-1 Ch. 1 Carpenter Dam generation grace window >= 6:45 PM (1125 min) across seeds, while staying active before 8:00 PM
+      await t.game('act', 'clear');
+      for (const sd of [1, 7, 12, 23, 42]) {
+        await t.game('newGame', { mode: 'campaign', chapter: 'ch1', seed: sd });
+        const s0 = await t.state();
+        t.expect(s0.day.gen.length >= 1, `seed ${sd}: Ch. 1 has Carpenter Dam generation schedule`);
+        const [gStart] = s0.day.gen[0];
+        t.expect(gStart >= 18 * 60 + 45 && gStart < 20 * 60, `seed ${sd}: attempt-1 Ch. 1 generation starts >= 6:45 PM and < 8:00 PM (got ${gStart} min)`);
+      }
+
+      // 2. Condensed 3-card Briefing keeps Launch strictly above the fold on 390x844 mobile with collapsible Lake Facts drawer
+      await t.game('newGame', { mode: 'campaign', chapter: 'ch1', seed: 12 });
+      t.equal(await t.page.locator('#scene-briefing .brief-cards > .card').count(), 3, 'briefing renders 3 crisp dockside cards');
+      const factsOpen0 = await t.page.locator('#scene-briefing details.facts-drawer').evaluate((el) => el.open);
+      t.equal(factsOpen0, false, 'Lake Facts drawer starts collapsed below Launch');
+      const launchRect = await t.page.locator('#scene-briefing [data-act="launch"]').evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { top: Math.round(r.top), bottom: Math.round(r.bottom), vh: window.innerHeight };
+      });
+      t.expect(launchRect.top >= 0 && launchRect.bottom <= launchRect.vh, `Launch button is above the fold with 0 scroll (${launchRect.top}..${launchRect.bottom} in ${launchRect.vh}px)`);
+      await t.shot('04b-briefing-above-fold');
+      await t.checkLayout({ allowScrollY: true });
+      await t.page.locator('#scene-briefing details.facts-drawer summary').click();
+      t.equal(await t.page.locator('#scene-briefing details.facts-drawer').evaluate((el) => el.open), true, 'Lake Facts drawer expands on tap');
+
+      // 3. Partner-led map #status funnel recommending Bluff Bank Bend (c-bluff) + 4 auto-advancing spot beats + additive profile.onboarded persistence
+      await t.page.locator('#scene-briefing [data-act="launch"]').click();
+      await waitFor(t, (q) => q.scene === 'map', 2000, 'launched to Ch. 1 map');
+      const mapStVis = await t.page.locator('#status').evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { hidden: el.hidden, display: cs.display, text: el.textContent.trim() };
+      });
+      t.expect(!mapStVis.hidden && mapStVis.display !== 'none' && /Bluff Bank Bend/.test(mapStVis.text), `map #status visible and recommends Bluff Bank Bend (${JSON.stringify(mapStVis)})`);
+      const skipBox = await t.page.locator('#status .skip-tips').evaluate((el) => { const r = el.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height) }; });
+      t.expect(skipBox.w >= 44 && skipBox.h >= 44, `Skip tips chip meets >= 44 px touch target (${skipBox.w}x${skipBox.h})`);
+      await t.game('act', 'select', 'c-bluff');
+      t.expect(/Partner pick/.test(await t.page.locator('#card').innerText()), 'Bluff Bank Bend card displays Partner pick callout');
+      t.expect(/Run here/i.test(await t.page.locator('#status').innerText()), 'map #status advances to Run here prompt when c-bluff is selected');
+      await t.shot('06k-map-onboarding-ch1');
+
+      // 4. Early 0-lb Weigh-In confirmation when livewell is empty with > 30 min remaining (CD-WF2-07)
+      await t.page.locator('#mapbar [data-act="endDay"]').click();
+      let s = await waitFor(t, (q) => q.ui.modal === 'confirm', 2000, 'early 0-lb weigh-in confirm modal');
+      t.equal(s.scene, 'map', 'clicking Weigh in now with 0 lb and >30 min remaining holds on map behind confirm modal');
+      t.expect(/Weigh in with 0 lb\?/.test(await t.page.locator('#modal').innerText()), 'confirm modal explains 0-lb early weigh-in');
+      t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.dataset.act), 'closeModal', 'safe Keep fishing button is autofocused');
+      await t.shot('06j-early-weighin-confirm');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+      await waitFor(t, (q) => q.ui.modal === null, 2000, 'confirm modal dismissed via Keep fishing');
+
+      // Run to Bluff Bank Bend and step through the 4 auto-advancing contextual spot beats
+      await t.game('act', 'runTo', 'c-bluff');
+      await t.game('act', 'finishAnim');
+      t.expect(/Fish here/i.test(await t.page.locator('#status').innerText()), 'arriving at c-bluff prompts Fish here');
+      await t.game('act', 'fishHere');
+      await waitFor(t, (q) => q.scene === 'fish', 2000, 'entered c-bluff');
+      t.expect(/1\/4 Cast/.test(await t.page.locator('#status').innerText()), 'Beat 1/4 Cast shown on first spot entry');
+      await t.game('act', 'cast', 0.5, 0.35);
+      await t.game('act', 'finishAnim');
+      t.expect(/2\/4 Work it/.test(await t.page.locator('#status').innerText()), 'Beat 2/4 Work it shown on retrieve');
+      await t.game('act', 'forceBite', 'largemouth', 2.5);
+      t.expect(/3\/4 Bite!/.test(await t.page.locator('#status').innerText()), 'Beat 3/4 Bite! shown on bite');
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { tension: 0.5, surge: 0, surgeWindup: 0, jump: 0, jumpWindup: 0, dist: 45, surgeT: 99, jumpT: 99 } } });
+      t.expect(/4\/4 Fight/.test(await t.page.locator('#status').innerText()), 'Beat 4/4 Fight shown on fight');
+      await t.game('act', 'land');
+      await waitFor(t, (q) => q.ui.modal === 'catch', 3000, 'first catch card open');
+      await t.page.locator('#modal [data-act="keep"]').click();
+      await waitFor(t, (q) => q.ui.modal === null, 2000, 'first catch resolved');
+      s = await t.state();
+      t.equal(s.profile.onboarded, true, 'resolving first Ch. 1 catch marks profile.onboarded = true');
+      t.expect(/livewell/i.test(await t.page.locator('#toast').innerText()), 'partner toast points to livewell pace and check-in');
+      t.expect(!/1\/4 Cast/.test(await t.page.locator('#status').innerText()), 'standard hints resume after onboarding completes');
+
+      // Reload verifies profile.onboarded persisted in save
+      await t.reload();
+      s = await t.state();
+      t.equal(s.profile.onboarded, true, 'profile.onboarded persists across reload');
+
+      // 5. 1-tap Skip tips chip sets profile.onboarded = true, hides map #status, and clears Partner pick highlight
+      await t.game('setState', { profile: { onboarded: false } });
+      await t.game('newGame', { mode: 'campaign', chapter: 'ch1', seed: 14, start: true });
+      await t.page.locator('#status .skip-tips').click();
+      s = await t.state();
+      t.equal(s.profile.onboarded, true, '1-tap Skip tips sets profile.onboarded = true');
+      t.equal(await t.page.locator('#status').evaluate((el) => el.hidden), true, 'Skip tips immediately hides map #status');
+      const layAfterSkip = await t.game('act', 'layout');
+      const bluffPin = layAfterSkip.mapOverlay.pins.find((p) => p.id === 'c-bluff');
+      t.equal(bluffPin && bluffPin.partnerPick, false, 'Skip tips clears Partner pick highlight');
+
+      // Confirming early 0-lb weigh-in proceeds to weighin; <=30 min remaining skips confirm
+      await t.page.locator('#mapbar [data-act="endDay"]').click();
+      await waitFor(t, (q) => q.ui.modal === 'confirm', 2000, 'early weigh-in confirm open');
+      await t.page.locator('#modal [data-act="confirmEndDay"]').click();
+      s = await waitFor(t, (q) => q.scene === 'weighin', 2000, 'confirming 0-lb weigh-in enters weigh-in');
+      t.equal(s.scene, 'weighin', 'confirmed 0-lb weigh-in reached weigh-in');
+
+      await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 18 });
+      s = await t.state();
+      await t.game('setState', { day: { clock: s.day.end - 20 } });
+      await t.page.locator('#mapbar [data-act="endDay"]').click();
+      s = await waitFor(t, (q) => q.scene === 'weighin', 2000, '<=30 min remaining skips confirm modal');
+      t.equal(s.scene, 'weighin', '<=30 min remaining proceeds directly to weigh-in');
+
+      // 6. Portrait mobile & desktop map labels via placeLabels() (no L.wide gate) + 1-tap #mapbar Spot List & Legend drawer
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await waitFor(t, (q) => q.gfx && q.gfx.map3d && !q.gfx.loading, 15000, 'Hamilton 3D map ready');
+      await t.waitFrames(2);
+      const layHam = await t.game('act', 'layout');
+      const spotLbls = layHam.mapOverlay.labels.filter((l) => l.kind === 'spot');
+      const lmLbls = layHam.mapOverlay.labels.filter((l) => l.kind === 'landmark');
+      t.expect(spotLbls.length >= 2, `${t.viewport}: renders multiple non-ramp spot labels via placeLabels() (got ${spotLbls.length})`);
+      t.expect(lmLbls.length >= 1, `${t.viewport}: renders Hero Dam/landmark labels via placeLabels() (got ${lmLbls.length})`);
+      await t.page.locator('#mapbar [data-act="spotList"]').click();
+      await waitFor(t, (q) => q.ui.modal === 'spotlist', 2000, 'spot list & legend drawer open');
+      const slTxt = await t.page.locator('#modal').innerText();
+      t.expect(/Lake Hamilton spots & legend/.test(slTxt) && /Garvan Point/.test(slTxt) && /Map legend/.test(slTxt), 'Spot List & Legend drawer lists spots and legend');
+      await t.shot('06i-spot-list-drawer');
+      await t.page.locator('#modal [data-act="pickSpotFromList"][data-id="h-garvan"]').click();
+      s = await waitFor(t, (q) => q.ui.modal === null && q.ui.card === 'h-garvan', 2000, 'picking spot from drawer opens its spot card');
+      t.equal(s.ui.card, 'h-garvan', 'Spot List drawer opens selected spot card cleanly');
+    },
+  },
 ];

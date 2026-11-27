@@ -429,7 +429,7 @@ export const tests = [
       await waitFor(t, (q) => q.audio.state === 'running', 2000, 'audio resumes on focus');
       // Return to map and verify boat-run motor cleanup across pagehide, goScene exit, doEndDay, and quit
       await t.game('act', 'land');
-      await t.game('act', 'release');
+      await t.game('act', 'keep');
       await t.game('act', 'leave');
       await waitFor(t, (q) => q.scene === 'map', 2000, 'returned to map');
       const startRunTo = async (spotId) => {

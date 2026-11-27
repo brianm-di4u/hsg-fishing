@@ -47,10 +47,11 @@ export function startDay() {
   let start = T.start, end = T.end;
   if (T.free) { start = Math.max(5 * 60, sun.rise - 15); end = 21 * 60; }
   if (E.hour != null) start = E.hour;
+  const ch1Attempt1 = E.kind === 'campaign' && E.chapter === 'ch1' && !S.profile.campaign.best.ch1 && !S.profile.campaign.passed.ch1;
   S.day = {
     lake: E.lake, month: E.month, clock: start, start, end, weather, sun, snow: weather.sky === 'snow',
     boat: { x: L.ramp.x, y: L.ramp.y, at: 'ramp', ang: 0 }, run: null, spots: {}, livewell: [], culled: [], caught: 0, casts: 0,
-    gen: E.lake === 'catherine' ? genSchedule(dr, start, end) : [], eagle: null, piles: {}, jelly: null, jellyRem: 0, lightsSeen: false,
+    gen: E.lake === 'catherine' ? genSchedule(dr, start, end, ch1Attempt1 ? 18 * 60 + 45 : null) : [], eagle: null, piles: {}, jelly: null, jellyRem: 0, lightsSeen: false,
     fishMin: 0, partnerNextFishMin: 45, late: 0, dq: false, done: false, log: [], seed: dr.state, warned: false, middayDone: false, finalHourDone: false, finalHalfDone: false, eventsSeen: {},
   };
   for (const sp of L.spots) S.day.spots[sp.id] = { pressure: 0, revealed: !sp.hidden };
@@ -282,6 +283,13 @@ export function visitLandmark(lakeId, lmId) {
 }
 
 // ---------- end of day ----------
+export function needsEarlyWeighConfirm() {
+  const S = G.S, D = S && S.day, E = S && S.event;
+  if (!D || !E || D.done) return false;
+  const T = TIERS[E.tier];
+  if (!T || T.free) return false;
+  return playerBag().fish.length === 0 && D.clock < D.end - 30;
+}
 export function endDay() {
   const S = G.S, D = S.day, E = S.event; if (D.done) return;
   const home = runHome();

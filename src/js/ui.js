@@ -147,40 +147,60 @@ function monthHint(lake, m) {
 R.briefing = () => {
   const S = G.S, E = S.event, D = S.day, L = LAKES[E.lake], T = TIERS[E.tier];
   const w = D.weather; const sky = SKY[w.sky];
-  const lines = [];
-  if (T.free) lines.push(`Fish from ${fmtClock(D.start)} until ${fmtClock(D.end)}. Statewide limits: 10 black bass (no more than 4 smallmouth), 30 crappie.`);
-  else {
-    lines.push(`${fmtClock(D.start)} launch, check in by <b>${fmtClock(D.end)}</b> at ${esc(getLake(E.lake).ramp.name)}.`);
-    lines.push(T.derby ? 'One fish wins: your single heaviest game fish.' : `${T.limit}-bass limit; cull as you go. ${T.pairs ? `Pairs: you and ${esc(E.partner.name)} of ${esc(E.partner.town)} share a livewell.` : 'Individual.'}`);
-    lines.push(`${T.field} ${T.pairs ? 'teams' : 'boats'}${E.days > 1 ? `, two days: day ${E.day} of ${E.days}` : ''}. Late check-in costs 1 lb a minute; more than 15 minutes late is a DQ (fictional tournament rules).`);
-  }
-  const ev = [];
   const pace = tournamentPace();
+  const formatLines = [];
+  if (T.free) {
+    formatLines.push(`Fish ${fmtClock(D.start)}–${fmtClock(D.end)} from ${esc(getLake(E.lake).ramp.name)}.`);
+    formatLines.push('Statewide limits: 10 black bass (max 4 smallmouth), 30 crappie.');
+  } else {
+    formatLines.push(`${fmtClock(D.start)} launch · Check in by <b>${fmtClock(D.end)}</b> at ${esc(getLake(E.lake).ramp.name)}.`);
+    formatLines.push(T.derby
+      ? `One fish wins: heaviest game fish · ${T.field} boats.`
+      : `${T.limit}-bass limit, cull as you go · ${T.field} ${T.pairs ? 'teams' : 'boats'}${E.days > 1 ? ` · Day ${E.day} of ${E.days}` : ''}.${T.pairs ? ` Pairs: you and ${esc(E.partner.name)} of ${esc(E.partner.town)} share a livewell.` : ''}`);
+    formatLines.push(`Late: −1 lb/min (>15 min DQ).${pace && !pace.isDay2 ? ` Projected top-${pace.cutRank} cut: ~<b>${W(pace.cutTarget)}</b>.` : ''}`);
+  }
+  const hooks = [];
   if (pace && pace.isDay2) {
     const gapTxt = pace.day1Deficit > 0 ? `${W(pace.day1Deficit)} behind 1st (${W(pace.day1Leader)})` : `leading by ${W(pace.day1Lead)}`;
-    ev.push(['day2', `Day 1 standing: ${ord(pace.day1Rank)} of ${pace.fieldSize} (${W(pace.day1Total)}) — ${gapTxt}. Projected top-${pace.cutRank} cut: ~${W(pace.cutTarget)}.`]);
+    hooks.push(['day2', `Day 1 standing: ${ord(pace.day1Rank)} of ${pace.fieldSize} (${W(pace.day1Total)}) — ${gapTxt}. Projected top-${pace.cutRank} cut: ~${W(pace.cutTarget)}.`]);
   }
-  if (D.snow) ev.push(['snow', EVENT_TEXT.snow]);
-  if (w.clarity === 'muddy') ev.push(['mud', EVENT_TEXT.mud]);
-  if (w.hi >= 90) ev.push(['heat', EVENT_TEXT.heat]);
-  if (kickerActive(E.lake, E.month)) ev.push(['kicker', EVENT_TEXT.kicker]);
-  if (E.lake === 'ouachita') ev.push(['slow', EVENT_TEXT.slow]);
-  if (D.eagle) ev.push(['eagle', 'Eagle season: watch for a bald eagle circling over baitfish.']);
-  if (E.lake === 'catherine') ev.push(['gen', `Carpenter Dam generation board (fictional times): ${D.gen.map(([a, b]) => `${fmtClock(a)}–${fmtClock(b)}`).join(', ')}. The tailrace closes while it runs.${troutSeason(E.month) ? ' Trout are in season (stocked November–April).' : ' Trout are out of season.'}`]);
+  if (D.snow) hooks.push(['snow', EVENT_TEXT.snow]);
+  if (E.lake === 'catherine') {
+    hooks.push(['gen', `Carpenter Dam generation board: ${D.gen.map(([a, b]) => `${fmtClock(a)}–${fmtClock(b)}`).join(', ')} (tailrace closes while running).${troutSeason(E.month) ? ' Trout stocked Nov–Apr.' : ''}`]);
+  }
+  if (E.chapter === 'ch1' && !S.profile.onboarded) {
+    const pn = E.partner ? E.partner.name.split(' ')[0] : 'Partner';
+    const Lk = getLake(E.lake);
+    const bluff = Lk.spot('c-bluff');
+    const bMin = bluff ? runMinutes(Lk.ramp, bluff) : 10;
+    hooks.push(['partner', `${pn}'s pick: start at Bluff Bank Bend — ${bMin}-min run, 14 ft prespawn rock point, snag-safe.`]);
+  }
+  if (w.clarity === 'muddy') hooks.push(['mud', EVENT_TEXT.mud]);
+  if (w.hi >= 90) hooks.push(['heat', EVENT_TEXT.heat]);
+  if (kickerActive(E.lake, E.month)) hooks.push(['kicker', EVENT_TEXT.kicker]);
+  if (E.lake === 'ouachita') hooks.push(['slow', EVENT_TEXT.slow]);
+  if (D.eagle) hooks.push(['eagle', 'Eagle season: watch for a bald eagle circling over baitfish.']);
+  if (!hooks.length) {
+    const ph = phaseOf('largemouth', w.water, E.month);
+    hooks.push(['season', `Bass pattern: ${ph} (${Math.round(w.water)}°F est.). Sunrise ${fmtClock(D.sun.rise)}, sunset ${fmtClock(D.sun.set)}.`]);
+  }
   const n = nextNote();
   return `<div class="page brief">
     <header class="page-h"><button class="btn ghost back" data-act="quit">← Quit</button><h2>${esc(E.name)}</h2></header>
-    ${(() => { const art = ART_SCENES['dam-' + { catherine: 'remmel', hamilton: 'carpenter', ouachita: 'blakely', degray: 'degray' }[E.lake]]; return art ? `<div class="hero-banner" style="background-image:url('${art.src}')" role="img" aria-label="${esc(L.dam)}, painted"><span class="cap">${esc(L.name)} · ${esc(L.dam)} (${L.damYear})</span></div>` : ''; })()}
-    <div class="cols">
-      <section class="card"><h3>${esc(L.name)} · ${MONTHS[E.month - 1]}</h3><ul class="facts">${L.facts.map((f) => `<li>${esc(f)}</li>`).join('')}</ul></section>
-      <section class="card"><h3>Format</h3>${lines.map((l) => `<p>${l}</p>`).join('')}</section>
-      <section class="card wx"><h3>Weather</h3>
+    ${(() => { const art = ART_SCENES['dam-' + { catherine: 'remmel', hamilton: 'carpenter', ouachita: 'blakely', degray: 'degray' }[E.lake]]; return art ? `<div class="hero-banner" style="background-image:url('${art.src}')" role="img" aria-label="${esc(L.dam)}, painted"><span class="cap">${esc(L.name)} · ${esc(L.dam)} (${L.damYear}) · ${esc(L.acres)}</span></div>` : ''; })()}
+    <div class="cols brief-cards">
+      <section class="card"><h3>Format &amp; Target</h3>${formatLines.map((l) => `<p>${l}</p>`).join('')}</section>
+      <section class="card wx"><h3>Water &amp; Sky</h3>
         <p class="big"><span aria-hidden="true">${sky[0]}</span> ${sky[1]} · high ${w.hi}°F, low ${w.lo}°F · wind ${w.wind} mph</p>
-        <p>Water <b>${Math.round(w.water)}°F</b> <span class="est">game estimate</span> · ${w.clarity} water. Sunrise ${fmtClock(D.sun.rise)}, sunset ${fmtClock(D.sun.set)}.</p>
-        <p class="hint">Air temperatures follow Hot Springs' monthly normals. No lake water temperatures are published in our sources, so the game estimates them from air temperatures.</p></section>
+        <p>Water <b>${Math.round(w.water)}°F</b> <span class="est">game estimate</span> · ${w.clarity} water · Sunset ${fmtClock(D.sun.set)}.</p></section>
+      <section class="card hook-card"><h3>Today's Hook</h3>${hooks.map(([k, t]) => `<p class="hook-line ev-${k}">${esc(t)}</p>`).join('')}</section>
     </div>
-    ${ev.map(([k, t]) => `<p class="banner ev-${k}">${esc(t)}</p>`).join('')}
-    <div class="row center">${D.snow ? '<button class="btn primary" data-act="snowDelay">Wait a day</button>' : `<button class="btn primary" data-act="launch" autofocus>Launch from ${esc(getLake(E.lake).ramp.name)}</button>`}</div>
+    <div class="row center brief-cta">${D.snow ? '<button class="btn primary" data-act="snowDelay">Wait a day</button>' : `<button class="btn primary" data-act="launch" autofocus>Launch from ${esc(getLake(E.lake).ramp.name)}</button>`}</div>
+    <details class="card facts-drawer">
+      <summary>Lake facts &amp; water notes · ${esc(L.name)} (${esc(L.acres)})</summary>
+      <ul class="facts">${L.facts.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>
+      <p class="hint">Air temperatures follow Hot Springs' monthly normals; water temperatures and generation times are game estimates.</p>
+    </details>
     ${noteHTML(n)}
   </div>`;
 };
@@ -225,9 +245,13 @@ export function renderMapbar() {
   const atRamp = D.boat.at === 'ramp';
   const slack = D.end - D.clock - runHome();
   const urgent = !T.free && slack <= 15;
+  const revealedN = getLake(D.lake).spots.filter((sp) => D.spots[sp.id] && D.spots[sp.id].revealed).length;
   $('#mapbar').innerHTML = `<span class="lakename">${esc(LAKES[D.lake].name)}${E.days > 1 ? ` · day ${E.day}/${E.days}` : ''}</span>
-    <button class="btn" data-act="scan" title="Sonar scan here (10 min)">Scan <small>10 min</small></button>
-    <button class="btn ${urgent ? 'urgent' : D.clock >= D.end ? 'primary' : ''}" data-act="endDay">${T.free ? 'Call it a day' : atRamp ? 'Weigh in now' : 'Head in'} <small>${atRamp ? 'at ramp' : runHome() + ' min'}</small></button>`;
+    <div class="mapbar-btns">
+      <button type="button" class="btn" data-act="spotList" aria-haspopup="dialog" title="Browse spots and map legend">Spots <small>${revealedN} open</small></button>
+      <button type="button" class="btn" data-act="scan" title="Sonar scan here (10 min)">Scan <small>10 min</small></button>
+      <button type="button" class="btn ${urgent ? 'urgent' : D.clock >= D.end ? 'primary' : ''}" data-act="endDay">${T.free ? 'Call it a day' : atRamp ? 'Weigh in now' : 'Head in'} <small>${atRamp ? 'at ramp' : runHome() + ' min'}</small></button>
+    </div>`;
 }
 export function renderCard() {
   const S = G.S, D = S.day; const el = $('#card');
@@ -275,6 +299,9 @@ export function renderCard() {
     .map((o) => o.lm);
   if (sp.id === 'ramp') extra.push(`${esc(L.ramp.name)} (fictional ramp). Weigh-in is here.`);
   else {
+    if (S.event && S.event.chapter === 'ch1' && !S.profile.onboarded && sp.id === 'c-bluff') {
+      extra.push('<span class="partner-note"><span class="badge partner">Partner pick</span> Prespawn rock point, snag-safe and clear of dam closure.</span>');
+    }
     extra.push(`${esc(ty.label)} · about ${sp.depth} ft · cover: ${esc(ty.cover.join(', ') || 'open water')}.`);
     if (sp.note) extra.push(esc(sp.note));
     if (sp.marker) extra.push(`Cedar brush pile near Island Marker ${sp.marker}.`);
@@ -366,7 +393,21 @@ export function renderFishbar() {
   els.leave.classList.toggle('urgent', urgent);
   if (els.leave.getAttribute('aria-label') !== mapLabel) els.leave.setAttribute('aria-label', mapLabel);
 }
-export function status(text) { const el = $('#status'); if (el.textContent !== text) el.textContent = text || ''; el.hidden = !text; }
+export function status(text, opts = {}) {
+  const el = $('#status');
+  const skip = !!(text && opts && opts.skip);
+  const key = (skip ? '1:' : '0:') + (text || '');
+  if (el.dataset.stKey !== key) {
+    el.dataset.stKey = key;
+    if (skip) {
+      el.innerHTML = `<span class="st-txt">${esc(text)}</span><button type="button" class="skip-tips" data-act="skipTips">Skip tips</button>`;
+    } else {
+      el.textContent = text || '';
+    }
+    el.classList.toggle('has-skip', skip);
+  }
+  el.hidden = !text;
+}
 export function announce(text) { const el = $('#live'); el.textContent = ''; setTimeout(() => { el.textContent = text; }, 30); }
 let toastT = null;
 let toastUrgentUntil = 0;
@@ -387,7 +428,7 @@ export function toast(text, ms = 2600, opts = {}) {
 }
 
 // ---------- modals ----------
-const INERT_SELS = ['#stage', '#hud', '#scenes', '#card', '#mapbar', '#fishbar', '#btn-uw'];
+const INERT_SELS = ['#stage', '#hud', '#scenes', '#card', '#mapbar', '#fishbar', '#btn-uw', '#status'];
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 let priorFocus = null;
 let onModalOpen = null;
@@ -546,6 +587,75 @@ export function livewellDrawer() {
     : `<p class="sm">Livewell is empty. ${T.free ? 'Catch and keep legal bass or crappie.' : T.derby ? 'Land your heaviest game fish.' : `Keep your best ${T.limit} black bass.`}</p>`;
   const cullFoot = cullIdx >= 0 ? `<p class="sm">Beat <b>${W(lw[cullIdx].w)}</b> to upgrade your bag.${D.culled.length ? ` Culled today: ${D.culled.length}.` : ''}</p>` : (D.culled.length ? `<p class="sm">Culled today: ${D.culled.length}.</p>` : '');
   showModal(`<h2>${T.free ? 'Livewell' : 'Livewell &amp; pace'}</h2>${paceHtml}${rowsHtml}${cullFoot}<div class="row center"><button class="btn primary" data-act="closeModal" autofocus>Close</button></div>`, 'livewell');
+}
+
+export function spotListDrawer() {
+  if (isCatchLocked()) return;
+  const S = G.S, D = S.day, E = S.event; if (!D || !E) return;
+  const L = getLake(D.lake);
+  const onboarding = !!(E.chapter === 'ch1' && !S.profile.onboarded);
+  const items = L.spots
+    .filter((sp) => D.spots[sp.id] && D.spots[sp.id].revealed)
+    .map((sp) => {
+      const st = D.spots[sp.id] || {};
+      const here = D.boat.at === sp.id;
+      const min = here ? 0 : runMinutes(D.boat, sp);
+      const partnerPick = onboarding && sp.id === 'c-bluff' && !(st.fished || st.pressure > 0);
+      return { sp, st, here, min, partnerPick };
+    })
+    .sort((a, b) => (b.partnerPick - a.partnerPick) || (b.here - a.here) || (a.min - b.min));
+  const spotRows = items.map(({ sp, st, here, min, partnerPick }) => {
+    const ty = SPOT_TYPES[sp.type];
+    const closed = sp.type === 'tailrace' && generating();
+    const eagle = !!(D.eagle && D.eagle.spot === sp.id);
+    const scanned = !!(st.scan && D.clock < st.scan.until);
+    const fished = !!(st.fished || st.pressure > 0);
+    const pressured = st.pressure > 0.3;
+    const tags = [
+      partnerPick ? '<span class="badge partner">★ Partner pick</span>' : '',
+      here ? '<span class="badge pace-ok">Here</span>' : '',
+      closed ? '<span class="badge pace-need">Closed</span>' : '',
+      eagle ? '<span class="badge">Eagle</span>' : '',
+      scanned ? `<span class="badge pace-ok">Scan ${st.scan.depthBand[0]}–${st.scan.depthBand[1]} ft</span>` : '',
+      pressured ? '<span class="badge">Pressured</span>' : fished ? '<span class="sm">Fished</span>' : '',
+    ].filter(Boolean).join(' ');
+    return `<li><button type="button" class="btn sl-row" data-act="pickSpotFromList" data-id="${sp.id}">
+      <span class="sl-main"><b>${esc(sp.name)}</b> <span class="sl-tags">${tags}</span></span>
+      <small>${esc(ty.label)} · ~${sp.depth} ft · ${here ? 'Boat here' : `${min} min run`}</small>
+    </button></li>`;
+  }).join('');
+  const visMap = S.profile.journal.landmarks || {};
+  const lmChips = L.def.landmarks.map((lm) => {
+    const got = !!visMap[`${D.lake}:${lm.id}`];
+    return `<button type="button" class="chip sl-lm" data-act="pickSpotFromList" data-id="lm:${lm.id}">${lmSvg(lm.kind, 16)}<span>${esc(lm.label)}${got ? ' ✓' : ''}</span></button>`;
+  }).join('');
+  const legend = `<div class="sl-legend"><h3>Map legend</h3><ul>
+    <li><b>Ochre pin + icon:</b> Open spot (shape shows cover)</li>
+    <li><b>Outer tick ring:</b> Pressured spot</li>
+    <li><b>Top-right ✓ pip:</b> Fished today</li>
+    <li><b>Lower-right wave pip:</b> Live 45-min sonar intel</li>
+    <li><b>Green pin:</b> Revealed cedar brush pile</li>
+    <li><b>Crimson pin:</b> Closed tailrace (generating)</li>
+    <li><b>Double white ring + ★:</b> Ch. 1 Partner pick</li>
+    <li><b>Framed square badge:</b> Historic landmark (✓ visited)</li>
+  </ul></div>`;
+  showModal(`<h2>${esc(L.def.name)} spots &amp; legend</h2>
+    <ul class="sl-list">${spotRows}</ul>
+    <h3 class="sl-sub">Landmarks</h3><div class="chips sl-lms">${lmChips}</div>
+    ${legend}
+    <div class="row center"><button type="button" class="btn primary" data-act="closeModal" autofocus>Close</button></div>`, 'spotlist');
+}
+
+export function confirmEndDayModal() {
+  if (isCatchLocked()) return;
+  const S = G.S, D = S.day; if (!D) return;
+  const left = Math.max(0, D.end - D.clock);
+  showModal(`<h2>Weigh in with 0 lb?</h2>
+    <p>Your livewell is empty and you still have <b>${left} minutes</b> before ${fmtClock(D.end)} check-in. Weighing in early records 0 lb for today.</p>
+    <div class="row center">
+      <button type="button" class="btn primary" data-act="closeModal" autofocus>Keep fishing</button>
+      <button type="button" class="btn" data-act="confirmEndDay">Weigh in with 0 lb</button>
+    </div>`, 'confirm');
 }
 
 export function lureMenu() {

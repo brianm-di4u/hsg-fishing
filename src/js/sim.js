@@ -327,12 +327,18 @@ function pickW(rng, pairs) {
 export { pickW };
 
 // Carpenter Dam generation blocks for a day (fictional times). Returns [[start, end], ...] in minutes.
-export function genSchedule(rng, start, end) {
+// Optional minStart enforces an attempt-1 Ch. 1 grace window (>= 6:45 PM) while keeping generation active before 8:00 PM (CD-WF6-01).
+export function genSchedule(rng, start, end, minStart = null) {
   const blocks = [];
   const span = end - start;
   const n = span > 300 ? 2 : 1;
   for (let i = 0; i < n; i++) {
-    const s0 = start + 30 + Math.round(rng.range(0, Math.max(30, span / n - 120))) + i * Math.round(span / n);
+    let s0 = start + 30 + Math.round(rng.range(0, Math.max(30, span / n - 120))) + i * Math.round(span / n);
+    if (i === 0 && minStart != null) {
+      const lo = Math.min(end - 30, Math.max(start + 30, minStart));
+      const hi = Math.max(lo, end - 45);
+      s0 = Math.round(rng.range(lo, hi));
+    }
     blocks.push([s0, s0 + 60 + Math.round(rng.range(0, 40))]);
   }
   return blocks;
