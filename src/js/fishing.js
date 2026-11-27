@@ -310,7 +310,8 @@ function fight(dt) {
   const dragCap = up.reel ? 0.76 : 0.82;
   let target, excessSlip = 0;
   if (F.reel) {
-    target = clamp(pull * 0.75 + 0.3 + side, 0, 1.4);
+    const reelBase = f.surge > 0 ? pull * 0.75 + 0.3 : 0.28 + 0.56 * (1 - Math.exp(-pull * 1.75));
+    target = clamp(reelBase + side, 0, 1.4);
   } else {
     const rawDrag = Math.max(0, pull * 0.45 + 0.05 + side);
     const dragKnee = 0.45;

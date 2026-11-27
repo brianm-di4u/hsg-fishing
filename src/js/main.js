@@ -753,6 +753,58 @@ window.__game = {
       case 'weights': { const o = a[0]; const r = makeRng(o.seed || 5); let sum = 0, big = 0; for (let i = 0; i < o.n; i++) { const w = sampleWeight(r, o.sp, o.opts || {}); sum += w; if (w >= (o.big || 6.5)) big++; } return { mean: sum / o.n, bigShare: big / o.n }; }
       case 'weather': { const r = makeRng(a[2] || 1); return makeWeather(r, a[0], LAKES[a[1] || 'hamilton']); }
       case 'spotScene': { const sc = fishing.sceneFor(getLake(S.day.lake).spot(a[0] || S.fish.spot)); return { cover: sc.cover, shore: sc.shore, ledgeY: sc.ledgeY ?? null, shoreMid: sc.shoreY(0.5), bottom: [0.2, 0.4, 0.6, 0.8].map((y) => Math.round(sc.bottom(0.5, y) * 10) / 10) }; }
+      case 'simFight': {
+        const o = a[0] || {};
+        const seeds = o.seeds || 500;
+        const sp = o.sp || 'hybrid';
+        const w = o.w || 16;
+        const startDist = o.dist ?? 85;
+        const reactSteps = o.reactSteps ?? 12;
+        const saved = { fish: clone(S.fish), day: clone(S.day), prof: clone(S.profile), rng: G.rng.state };
+        const fns = game.bus.fns.splice(0);
+        const out = { landed: 0, snap: 0, spooled: 0, thrown: 0, pulled: 0, timeout: 0, maxDist: 0, maxNonReelT: 0, maxNonSurgeReelT: 0 };
+        try {
+          if (o.reelUp != null) S.profile.upgrades.reel = !!o.reelUp;
+          for (let sd = 1; sd <= seeds; sd++) {
+            G.rng.state = (sd * 1009 + Math.round(w * 13)) >>> 0;
+            S.day.clock = S.day.start;
+            S.fish.phase = 'aim'; S.fish.fight = null; S.fish.bite = null; S.fish.lureP = null; S.fish.catch = null; S.fish.lost = null; S.fish.reel = false; S.fish.rod = 0;
+            fishing.cast(0.5, 0.15, 1);
+            S.fish.flight.t = S.fish.flight.dur;
+            fishing.tickFish(0);
+            fishing.forceBite(sp, w);
+            fishing.setHook();
+            S.fish.fight.dist = startDist;
+            let res = 'timeout';
+            for (let step = 0; step < 60 * 120; step++) {
+              const F = S.fish;
+              if (F.phase !== 'fight') { res = F.phase === 'landed' ? 'landed' : (F.lost && F.lost.why) || 'lost'; break; }
+              const f = F.fight;
+              if (step % reactSteps === 0) {
+                F.reel = f.surge <= 0 && !(f.surgeWindup > 0) && f.jump <= 0 && !(f.jumpWindup > 0) && f.tension < 0.84;
+                const h = (f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading;
+                fishing.setRod(h >= 0 ? -1 : 1);
+              }
+              fishing.tickFish(TICK);
+              if (S.fish.phase === 'fight' && S.fish.fight) {
+                const ff = S.fish.fight;
+                if (ff.dist > out.maxDist) out.maxDist = ff.dist;
+                if (!S.fish.reel && ff.tension > out.maxNonReelT) out.maxNonReelT = ff.tension;
+                if (S.fish.reel && ff.surge <= 0 && ff.tension > out.maxNonSurgeReelT) out.maxNonSurgeReelT = ff.tension;
+              }
+            }
+            out[res] = (out[res] || 0) + 1;
+          }
+        } finally {
+          game.bus.fns.push(...fns);
+          S.fish = saved.fish; S.day = saved.day; S.profile = saved.prof; G.rng.state = saved.rng;
+          clearCatchTimer();
+        }
+        out.maxDist = Math.round(out.maxDist * 10) / 10;
+        out.maxNonReelT = Math.round(out.maxNonReelT * 1000) / 1000;
+        out.maxNonSurgeReelT = Math.round(out.maxNonSurgeReelT * 1000) / 1000;
+        return out;
+      }
       case 'revealAll': for (const id in S.day.spots) S.day.spots[id].revealed = true; return true;
       case 'clear': clearCatchTimer(); dropSpot(); dropMap(); st.glDrawn = ''; st.hidden = false; st.hiddenAt = 0; try { localStorage.clear(); } catch (e) { /* ignore */ } G.newerSave = false; G.S = freshState(); applySettings(); goScene('title'); return true;
       default: throw new Error('unknown act ' + name);

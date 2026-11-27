@@ -347,4 +347,39 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'non-surge trophy reeling and 500-seed fight fairness',
+    viewports: ['desktop'],
+    async run(t) {
+      await quick(t, { lake: 'degray', month: 1, tier: 'derby', seed: 23 });
+      await fishAt(t, 'd-flats');
+      await t.game('pause');
+      // 1. Non-surge baseline reeling on 16-38 lb trophies settles inside 0.70-0.84 GOOD with zero snaps
+      for (const [sp, w] of [['hybrid', 16], ['striper', 25], ['muskie', 34], ['striper', 38]]) {
+        await hookFish(t, sp, w);
+        await t.game('setState', { profile: { upgrades: { reel: false } }, fish: { fight: { dist: 85, stamina: 1, heading: 1, surge: 0, surgeT: 99, jumpT: 99 } } });
+        await t.game('act', 'reel', true);
+        await t.game('act', 'rod', 0);
+        let peak = 0;
+        for (let i = 0; i < 12; i++) {
+          await t.game('step', 5);
+          const q = await t.state();
+          t.equal(q.fish.phase, 'fight', `${w} lb ${sp} does not snap on non-surge baseline reeling`);
+          peak = Math.max(peak, q.fish.fight.tension);
+        }
+        t.expect(peak >= 0.68 && peak <= 0.845, `${w} lb ${sp} non-surge reeling sits in 0.70-0.84 GOOD (${peak.toFixed(3)})`);
+        await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null } });
+      }
+      // 2. 500-seed disciplined fight fairness across 16 lb hybrid, 25 lb striper, and 34 lb muskie on Tier-1 gear
+      for (const [sp, w] of [['hybrid', 16], ['striper', 25], ['muskie', 34]]) {
+        const res = await t.game('act', 'simFight', { sp, w, seeds: 500, reelUp: false, dist: 85, reactSteps: 1 });
+        t.log(`500-seed ${w} lb ${sp}: ${JSON.stringify(res)}`);
+        t.equal(res.snap, 0, `${w} lb ${sp}: 0 unavoidable snaps over 500 seeds`);
+        t.expect(res.landed >= 475, `${w} lb ${sp}: >=95% disciplined landing rate (${res.landed}/500)`);
+        t.expect(res.maxNonReelT <= 0.845, `${w} lb ${sp}: slipping drag stays below 0.85 (${res.maxNonReelT})`);
+        t.expect(res.maxNonSurgeReelT <= 0.845, `${w} lb ${sp}: non-surge reeling stays below 0.85 (${res.maxNonSurgeReelT})`);
+      }
+      await t.game('resume');
+    },
+  },
 ];
