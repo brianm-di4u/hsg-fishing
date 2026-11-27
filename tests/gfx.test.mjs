@@ -347,4 +347,44 @@ export const tests = [
       varied(t, await t.shot('57c-brush-emergent-3d'), 'emergent brush piles');
     },
   },
+  {
+    name: '3D DEM grounding, 4m house skirts, and scenic >=25% sky-clearing dams (W2-S3-02)',
+    async run(t) {
+      // 1. Non-shore brush spot (h-hatch, exact 13-snag.png repro): zero floating DEM pines, 4m concrete house foundation skirts
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await ready3d(t);
+      await fishAt(t, 'h-hatch');
+      await t.waitFrames(3);
+      let s = await t.state();
+      const g = s.gfx.spot && s.gfx.spot.grounding;
+      t.expect(!!g && g.demTrees > 0, `h-hatch rendered DEM trees grounded (${g && g.demTrees})`);
+      t.expect(g.maxTreeFloat <= -1.75, `DEM trees embedded -1.8 m into actual rendered terrain mesh (maxTreeFloat=${g.maxTreeFloat.toFixed(2)} m)`);
+      t.expect(g.houseSkirtMinY <= -3.95, `houseGeo() includes 4.0 m foundation skirt below y=0 (minY=${g.houseSkirtMinY} m)`);
+      if (g.demHouses > 0) t.expect(g.maxHouseFloat <= 0.05, `DEM houses grounded on rendered terrain mesh (maxHouseFloat=${g.maxHouseFloat.toFixed(2)} m)`);
+      varied(t, await t.shot('58a-grounded-hatch'), 'grounded h-hatch trees and houses');
+
+      // 2. All 4 dam types: >= 25% top-of-frame sky clearance on both desktop (1280x800) & portrait mobile (390x844), centered earth spillways
+      const dams = [
+        ['ouachita', 5, 'o-dam', 'earth', '58b-dam-blakely'],
+        ['degray', 5, 'd-dam', 'earth', '58c-dam-degray'],
+        ['hamilton', 5, 'h-riprap', 'gravity', '58d-dam-carpenter'],
+        ['catherine', 5, 'c-riprap', 'buttress', '58e-dam-remmel'],
+        ['catherine', 3, 'c-tail', 'tailrace', '58f-dam-tailrace'],
+      ];
+      for (const [lake, month, spotId, kind, shotName] of dams) {
+        await quick(t, { lake, month, hour: 10 * 60, weather: { sky: 'clear' } });
+        await ready3d(t);
+        await fishAt(t, spotId);
+        await t.waitFrames(3);
+        s = await t.state();
+        const dm = s.gfx.spot && s.gfx.spot.dam;
+        t.expect(!!dm && dm.kind === kind, `${spotId} exposes dam telemetry (${dm && dm.kind})`);
+        t.expect(dm.skyClearanceRect >= 0.25, `${spotId} clears >= 25% top-of-frame sky (${(dm.skyClearanceRect * 100).toFixed(1)}% rect, ${(dm.skyClearanceFull * 100).toFixed(1)}% full)`);
+        if (kind === 'earth') {
+          t.expect(dm.spillwayXRange && dm.spillwayXRange[0] >= -28 && dm.spillwayXRange[1] <= 28, `${spotId} spillway & intake tower centered inside X in [-28,+28] (${JSON.stringify(dm.spillwayXRange)})`);
+        }
+        varied(t, await t.shot(shotName), `${spotId} scenic dam`);
+      }
+    },
+  },
 ];

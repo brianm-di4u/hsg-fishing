@@ -49,12 +49,15 @@ export function cedarGeo() {
 }
 // Understory bush: a squashed cluster of blobs.
 export function bushGeo() { return mergeGeo([blob(0.9, 0, 0.6, 0), blob(0.6, 0.6, 0.45, 0.2), blob(0.55, -0.5, 0.4, -0.2)]); }
-// A lake house: walls, a gable roof (vertex colours: walls white for instance tint, roof dark), facing +z.
+// A lake house: 4.0 m stone/concrete foundation skirt below y=0, walls, gable roof, deck with grounded piers, facing +z.
 export function houseGeo() {
+  const skirt = tint(new THREE.BoxGeometry(8.9, 4.1, 6.9).translate(0, -1.95, 0), C(0x88837a));
+  const pierL = tint(new THREE.BoxGeometry(0.45, 5.2, 0.45).translate(-3.1, -1.4, 5.9), C(0x6e6961));
+  const pierR = tint(new THREE.BoxGeometry(0.45, 5.2, 0.45).translate(3.1, -1.4, 5.9), C(0x6e6961));
   const walls = tint(new THREE.BoxGeometry(9, 4.5, 7).translate(0, 2.25, 0), C(0xffffff));
   const roof = new THREE.CylinderGeometry(0.01, 6.2, 3, 4, 1).rotateY(Math.PI / 4).scale(1.05, 1, 0.82).translate(0, 5.9, 0); tint(roof, C(0x5a4a42));
   const deck = tint(new THREE.BoxGeometry(7, 0.3, 3).translate(0, 1.2, 4.8), C(0x8a6a48));
-  return mergeGeo([walls, roof, deck]);
+  return mergeGeo([skirt, pierL, pierR, walls, roof, deck]);
 }
 // Novaculite and sandstone rocks.
 export function rockGeo(seed = 1) {
