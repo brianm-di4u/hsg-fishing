@@ -825,4 +825,103 @@ export const tests = [
       t.equal([repaired.v, repaired.settings.units], [1, 'lb'], 'damaged save repairs cleanly on next write');
     },
   },
+  {
+    name: 'visibility-hidden pauses map run, fish fight, and cast charge',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      // Unlock AudioContext via user click
+      await t.page.locator('#mapbar [data-act="scan"]').click();
+      await waitFor(t, (q) => q.audio && q.audio.created && q.audio.state === 'running', 3000, 'AudioContext running');
+
+      // 1. Active boat run on map pauses completely while document.hidden is true and resumes cleanly on visible
+      await t.game('act', 'select', 'h-upper');
+      await t.page.locator('#card [data-act="runTo"][data-id="h-upper"]').click();
+      let s = await waitFor(t, (q) => q.day.run && q.day.run.t > 0.05 && q.audio.motorActive === true && q.looping === true, 3000, 'boat run active');
+      await t.page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      s = await waitFor(t, (q) => q.audio.state === 'suspended', 2000, 'audio suspended on hidden during run');
+      const runT0 = s.day.run.t;
+      t.equal([s.hidden, s.looping, s.audio.motorActive, s.audio.suspended], [true, false, false, true], 'hidden tab stops loop and motor during boat run');
+      await t.waitFrames(6);
+      s = await t.state();
+      t.equal([s.hidden, s.looping, s.day.run.t], [true, false, runT0], 'boat run progress stays frozen across frames while hidden');
+      await t.page.evaluate(() => {
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      s = await waitFor(t, (q) => q.hidden === false && q.audio.state === 'running' && (!q.day.run || q.day.run.t > runT0), 3000, 'boat run resumes on visible');
+      await t.game('act', 'finishAnim');
+
+      // 2. Held cast charge is released/cancelled while hidden instead of advancing wall-clock charge timer
+      await fishAt(t, 'h-upper');
+      await t.page.focus('#cv');
+      await t.page.keyboard.down(' ');
+      s = await waitFor(t, (q) => q.fish && q.fish.phase === 'aim' && q.fish.charge != null && q.fish.charge > 0, 2000, 'cast charge active');
+      await t.page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      s = await waitFor(t, (q) => q.audio.state === 'suspended', 2000, 'audio suspended on hidden during charge');
+      t.equal([s.hidden, s.looping, s.fish.phase, s.fish.charge], [true, false, 'aim', null], 'hidden tab cancels active cast charge and stops loop');
+      await t.waitFrames(6);
+      s = await t.state();
+      t.equal([s.fish.phase, s.fish.charge], ['aim', null], 'cast charge stays cleared while hidden');
+      await t.page.keyboard.up(' ');
+      await t.page.evaluate(() => {
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      s = await waitFor(t, (q) => q.hidden === false && q.audio.state === 'running', 2000, 'audio resumes after charge hide');
+      t.equal(s.fish.phase, 'aim', 'returning to tab does not trigger an unintended cast');
+
+      // 3. Active fish fight pauses completely while hidden (no slack-line loss or timer drift) and resumes cleanly
+      await castTo(t, 0.5, 0.28);
+      await t.game('act', 'forceBite', 'largemouth', 4.0);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { dist: 70, stamina: 1, surgeT: 99, jumpT: 99 } } });
+      await t.page.focus('#cv');
+      await t.page.keyboard.down(' ');
+      await t.page.keyboard.down('ArrowLeft');
+      s = await waitFor(t, (q) => q.fish.phase === 'fight' && q.fish.reel === true && q.fish.rod < 0 && q.fish.fight.t > 0.05 && q.audio.dragActive === true, 3000, 'fish fight active with holds');
+      await t.page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      s = await waitFor(t, (q) => q.audio.state === 'suspended', 2000, 'audio suspended on hidden during fight');
+      const fishT0 = s.fish.t;
+      const fightT0 = s.fish.fight.t;
+      const slackT0 = s.fish.fight.slackT;
+      t.equal([s.hidden, s.looping, s.fish.reel, s.fish.rod, s.audio.dragActive], [true, false, false, 0, false], 'hidden tab releases holds, stops drag, and pauses fight loop');
+      await t.waitFrames(6);
+      s = await t.state();
+      t.equal([s.fish.phase, s.looping, s.fish.t, s.fish.fight.t, s.fish.fight.slackT], ['fight', false, fishT0, fightT0, slackT0], 'fish fight timers and slackT stay frozen across frames while hidden');
+      await t.page.keyboard.up('ArrowLeft');
+      await t.page.keyboard.up(' ');
+      await t.page.evaluate(() => {
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      s = await waitFor(t, (q) => q.hidden === false && q.audio.state === 'running' && q.looping === true && q.fish.t > fishT0, 3000, 'fish fight resumes on visible');
+      await t.game('act', 'land');
+      await t.game('act', 'release');
+      await t.game('act', 'leave');
+
+      // 4. pagehide pauses boat run immediately and pageshow resumes it cleanly
+      await t.game('act', 'select', 'h-garvan');
+      await t.page.locator('#card [data-act="runTo"][data-id="h-garvan"]').click();
+      s = await waitFor(t, (q) => q.day.run && q.day.run.t > 0.05 && q.audio.motorActive === true && q.looping === true, 3000, 'boat run active before pagehide');
+      await t.page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+      s = await waitFor(t, (q) => q.audio.state === 'suspended', 2000, 'audio suspended immediately on pagehide');
+      const hideRunT0 = s.day.run.t;
+      t.equal([s.hidden, s.looping, s.audio.motorActive], [true, false, false], 'pagehide pauses loop and stops motor');
+      await t.waitFrames(6);
+      s = await t.state();
+      t.equal([s.looping, s.day.run.t], [false, hideRunT0], 'boat run stays frozen after pagehide');
+      await t.page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+      s = await waitFor(t, (q) => q.hidden === false && q.audio.state === 'running' && (!q.day.run || q.day.run.t > hideRunT0), 3000, 'pageshow resumes boat run');
+      await t.game('act', 'finishAnim');
+    },
+  },
 ];

@@ -19,7 +19,7 @@ const TICK = 1 / 60;
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 const L = { W: 0, H: 0, dpr: 1, portrait: false, wide: true, hud: 56, view: null, map: null, mapKey: '', R: null, SR: null, pts: [] };
-const st = { raf: 0, last: 0, acc: 0, paused: false, t: 0, sel: null, keys: {}, ptr: null, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false };
+const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false };
 G.paused = false;
 
 // ---------- boot ----------
@@ -31,12 +31,13 @@ ui.setOnModalOpen(flushInputs);
 applySettings();
 resize();
 window.addEventListener('resize', () => { resize(); resizeGL(); ui.renderScene(); kick(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) onBackground(false); else onForeground(); });
-window.addEventListener('pagehide', () => onBackground(true));
-window.addEventListener('blur', () => onBackground(false));
+document.addEventListener('visibilitychange', () => { if (document.hidden) onBackground(false, true); else onForeground(); });
+window.addEventListener('pagehide', () => onBackground(true, true));
+window.addEventListener('pageshow', () => onForeground());
+window.addEventListener('blur', () => onBackground(false, false));
 window.addEventListener('focus', () => onForeground());
-document.addEventListener('pointerdown', () => { st.kbdFocus = false; if (!document.hidden) resumeAudio(); }, true);
-window.addEventListener('keydown', (e) => { if (e.key === 'Tab') st.kbdFocus = true; if (!document.hidden) resumeAudio(); }, true);
+document.addEventListener('pointerdown', () => { st.kbdFocus = false; if (!document.hidden) { if (st.hidden) onForeground(); else resumeAudio(); } }, true);
+window.addEventListener('keydown', (e) => { if (e.key === 'Tab') st.kbdFocus = true; if (!document.hidden) { if (st.hidden) onForeground(); else resumeAudio(); } }, true);
 mq && mq.addEventListener && mq.addEventListener('change', () => { applySettings(); ui.renderScene(); kick(); });
 mqDark && mqDark.addEventListener && mqDark.addEventListener('change', () => { applySettings(); ui.renderScene(); });
 ui.renderScene();
@@ -59,12 +60,25 @@ function flushInputs() {
     if (had && G.S.scene === 'fish' && !G.S.ui.modal) { ui.renderFishbar(); statusHint(); }
   }
 }
-function onBackground(immediate = false) {
+function onBackground(immediate = false, pauseSim = false) {
+  if (pauseSim && !st.hidden) {
+    st.hidden = true;
+    st.hiddenAt = performance.now();
+    st.acc = 0;
+    if (st.raf) { cancelAnimationFrame(st.raf); st.raf = 0; }
+  }
   flushInputs();
   suspendAudio(immediate);
 }
 function onForeground() {
   if (document.hidden) return;
+  if (st.hidden) {
+    if (fishing.CHARGE.start != null && st.hiddenAt) fishing.CHARGE.start += performance.now() - st.hiddenAt;
+    st.hidden = false;
+    st.hiddenAt = 0;
+    st.acc = 0;
+    st.last = performance.now();
+  }
   resumeAudio();
   kick();
 }
@@ -93,8 +107,9 @@ function resize() {
 }
 
 // ---------- loop ----------
-function kick() { if (!st.raf) { st.last = performance.now(); st.raf = requestAnimationFrame(frame); } }
+function kick() { if (!st.raf && !document.hidden && !st.hidden) { st.last = performance.now(); st.raf = requestAnimationFrame(frame); } }
 function wantsFrames() {
+  if (document.hidden || st.hidden) return false;
   const S = G.S, sc = S.scene, red = S.ui.reduced;
   if (sc === 'fish') return true;
   if (sc === 'title') return !red;
@@ -105,6 +120,7 @@ function wantsFrames() {
 }
 function frame(now) {
   st.raf = 0;
+  if (document.hidden || st.hidden) return;
   let dt = Math.max(0, Math.min(0.25, (now - st.last) / 1000)); st.last = now; // rAF stamps can precede the kick time
   if (st.frozen != null) dt = 0;
   if (!G.paused) {
@@ -615,7 +631,7 @@ window.addEventListener('keyup', (e) => {
 function snapshot() {
   const S = G.S;
   const s = clone({ scene: S.scene, settings: S.settings, profile: S.profile, event: S.event, day: S.day, fish: S.fish, ui: S.ui, resume: !!S.resume });
-  s.storage = G.storage; s.newerSave = G.newerSave; s.paused = G.paused; s.rng = G.rng.state; s.looping = !!st.raf;
+  s.storage = G.storage; s.newerSave = G.newerSave; s.paused = G.paused; s.hidden = !!(document.hidden || st.hidden); s.rng = G.rng.state; s.looping = !!st.raf;
   s.gfx = { mode: GFX.mode, ready: GFX.ready, loading: GFX.loading, plates: PLATE_STATE.ready, tier: GFX.tier, gpu: GFX.gpu, error: GFX.error, map3d: !!(S.day && gl3d()), dbg: mapDebug(), spot: spotDebug(), fish3d: fishDebug() };
   s.audio = audioDebug();
   s.ui.card = ui.UI.cardFor; s.ui.sel = st.sel; s.ui.wi = ui.UI.wi; s.ui.catchPending = !!st.catchT;
@@ -726,7 +742,7 @@ window.__game = {
       case 'weather': { const r = makeRng(a[2] || 1); return makeWeather(r, a[0], LAKES[a[1] || 'hamilton']); }
       case 'spotScene': { const sc = fishing.sceneFor(getLake(S.day.lake).spot(a[0] || S.fish.spot)); return { cover: sc.cover, shore: sc.shore, ledgeY: sc.ledgeY ?? null, shoreMid: sc.shoreY(0.5), bottom: [0.2, 0.4, 0.6, 0.8].map((y) => Math.round(sc.bottom(0.5, y) * 10) / 10) }; }
       case 'revealAll': for (const id in S.day.spots) S.day.spots[id].revealed = true; return true;
-      case 'clear': clearCatchTimer(); try { localStorage.clear(); } catch (e) { /* ignore */ } G.newerSave = false; G.S = freshState(); applySettings(); goScene('title'); return true;
+      case 'clear': clearCatchTimer(); st.hidden = false; st.hiddenAt = 0; try { localStorage.clear(); } catch (e) { /* ignore */ } G.newerSave = false; G.S = freshState(); applySettings(); goScene('title'); return true;
       default: throw new Error('unknown act ' + name);
     }
   },
