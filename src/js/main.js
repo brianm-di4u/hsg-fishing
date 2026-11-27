@@ -147,6 +147,9 @@ function frame(now) {
 
 function tick(dt) {
   const S = G.S;
+  if (S.day && S.day.jellyRem > 0 && (S.scene === 'fish' || S.scene === 'map') && !S.ui.modal) {
+    S.day.jellyRem = Math.max(0, S.day.jellyRem - dt);
+  }
   if (S.scene === 'map' && S.day && S.day.run) {
     const r = S.day.run; r.t += dt / (S.ui.reduced ? 0.15 : r.dur);
     if (r.t >= 1) { r.t = 1; game.finishRun(); stopMotor(); afterAction(); }
@@ -199,7 +202,7 @@ function render(dt) {
       : { x: L.R.x + 14, y: L.R.y + L.R.h - 190, w: 270, h: 176 };
     const uw = uwAllowed && (!uwCollapse || st.uwExpanded) ? uwRect : null;
     syncUwBtn(uwAllowed && uwCollapse, st.uwExpanded);
-    renderSpot3D({ lakeId: D.lake, spotId: S.fish.spot, month: D.month, clock: D.clock, weather: D.weather, R: L.R, W: L.W, H: L.H, dt, reduced: S.ui.reduced, fish: S.fish, gen: game.generating(), underwater: uw });
+    renderSpot3D({ lakeId: D.lake, spotId: S.fish.spot, month: D.month, clock: D.clock, weather: D.weather, R: L.R, W: L.W, H: L.H, dt, reduced: S.ui.reduced, fish: S.fish, gen: game.generating(), eagle: !!(D.eagle && D.eagle.spot === S.fish.spot), jellyActive: (D.jellyRem || 0) > 0, underwater: uw });
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
     drawSpot(ctx, L.R, L.SR, dt, { dpr: L.dpr, reduced: S.ui.reduced, overlay: { project: spotToScreen, underwater: underwaterRect() } });
   }

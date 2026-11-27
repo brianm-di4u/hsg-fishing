@@ -387,4 +387,73 @@ export const tests = [
       }
     },
   },
+  {
+    name: '3D world-first cues: eagle, breaking shad schools, channel-ledge seam, brush tips, and jellyfish (W2-S5-01)',
+    async run(t) {
+      // 1. DeGray January open-water hump (d-flats) with active eagle: 3D eagle in sky + breaking shad school ripples & flashes
+      await quick(t, { lake: 'degray', month: 1, tier: 'derby', hour: 10 * 60, weather: { sky: 'clear' } });
+      await ready3d(t);
+      await t.game('setState', { day: { eagle: { spot: 'd-flats', until: 13 * 60 } } });
+      await fishAt(t, 'd-flats');
+      await t.waitFrames(3);
+      let s = await t.state();
+      const c1 = s.gfx.spot && s.gfx.spot.cues;
+      t.expect(!!c1 && c1.eagleVis === true, 'active eagle spot shows 3D soaring bald eagle');
+      t.expect(c1.eagleScreen && c1.eagleScreen[0] > 0 && c1.eagleScreen[0] < t.vp.width && c1.eagleScreen[1] > 40 && c1.eagleScreen[1] < t.vp.height * 0.55, `3D eagle frames inside upper sky (${JSON.stringify(c1.eagleScreen)})`);
+      t.equal(c1.schoolPresent, true, 'open-water hump builds breaking shad school');
+      t.expect(c1.schoolCycle >= 0 && s.gfx.spot.activeRipples >= 1, `breaking shad school emits surface splash rings (cycle=${c1.schoolCycle}, ripples=${s.gfx.spot.activeRipples})`);
+      t.equal(c1.schoolVis, true, 'breaking shad school silver minnow flashes visible during boil');
+      varied(t, await t.shot('59a-eagle-school-3d'), 'DeGray eagle + breaking shad school');
+
+      // Reduced motion freezes eagle/school animation while keeping calm cues legible
+      await t.game('setState', { settings: { motion: 'reduced' } });
+      await t.waitFrames(2);
+      const sRed1 = await t.state();
+      await t.waitFrames(2);
+      const sRed2 = await t.state();
+      t.equal(sRed1.gfx.spot.cues.eagleVis, true, 'eagle stays visible in reduced motion');
+      t.equal(sRed1.gfx.spot.cues.eaglePos, sRed2.gfx.spot.cues.eaglePos, 'eagle position stays still in reduced motion');
+      t.equal(sRed1.gfx.spot.cues.schoolVis, true, 'reduced-motion school keeps static surface hint');
+      await t.game('setState', { settings: { motion: 'full' } });
+
+      // 2. Channel ledge (h-channel): water shader activates ledge seam synced to sc.ledgeY
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await ready3d(t);
+      await fishAt(t, 'h-channel');
+      await t.waitFrames(3);
+      s = await t.state();
+      const scCh = await t.game('act', 'spotScene');
+      const expectedLedgeZ = Math.round(((scCh.ledgeY - 1) * 30.48) * 100) / 100;
+      t.equal(s.gfx.spot.cues.hasLedge, true, 'channel spot enables 3D water ledge seam');
+      t.expect(Math.abs(s.gfx.spot.cues.ledgeZ - expectedLedgeZ) < 0.05, `3D water ledgeZ (${s.gfx.spot.cues.ledgeZ}) matches sc.ledgeY (${expectedLedgeZ})`);
+      t.equal(s.gfx.spot.cues.eagleVis, false, 'non-eagle spot hides 3D eagle');
+      varied(t, await t.shot('59b-channel-ledge-3d'), 'Hamilton channel ledge seam');
+
+      // 3. Lake Ouachita July freshwater jellyfish sighting: triggers 18 s visual beside boat & inside underwater inset, then expires cleanly
+      await quick(t, { lake: 'ouachita', month: 7, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' } });
+      await ready3d(t);
+      await fishAt(t, 'o-geo');
+      s = await t.state();
+      await t.game('setState', { day: { jelly: s.day.clock + 2 } });
+      await t.game('act', 'spend', 5, 'test');
+      s = await t.state();
+      t.expect(s.day.jellyRem >= 17.5 && s.day.jellyRem <= 18, `Ouachita jellyfish sighting arms 18 s duration (${s.day.jellyRem})`);
+      t.expect(s.profile.journal.events.jelly >= 1, 'jellyfish sighting logged in journal');
+      await castTo(t, 0.5, 0.42);
+      await t.waitFrames(3);
+      s = await t.state();
+      t.equal(s.gfx.spot.cues.jellyVis, true, '3D translucent jellyfish visible beside boat');
+      t.expect(s.gfx.spot.cues.jellyCount >= 3 && s.gfx.spot.cues.jellyCount <= 4, `renders 3-4 freshwater jellyfish (${s.gfx.spot.cues.jellyCount})`);
+      t.equal(s.gfx.spot.cues.jellyInUw, true, 'freshwater jellyfish visible inside underwater camera inset');
+      varied(t, await t.shot('59c-ouachita-jellyfish-3d', { wait: false }), 'Ouachita freshwater jellyfish + underwater inset');
+      // Tick past 18 s -> jellyfish clears cleanly
+      await t.game('pause');
+      await t.game('step', 60 * 19);
+      await t.game('resume');
+      await t.waitFrames(2);
+      s = await t.state();
+      t.equal(s.day.jellyRem, 0, 'jellyfish timer expires after 18 s');
+      t.equal(s.gfx.spot.cues.jellyVis, false, '3D jellyfish hides cleanly after 18 s');
+    },
+  },
 ];

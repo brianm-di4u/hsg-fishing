@@ -354,13 +354,90 @@ function build(o) {
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 48), new THREE.MeshBasicMaterial({ color: 0xf6f3ec, transparent: true, opacity: 0.85, depthWrite: false })); ring.rotation.x = -Math.PI / 2; ring.renderOrder = 4; scene.add(ring);
   const cross = new THREE.Mesh(new THREE.RingGeometry(0.0, 0.12, 16), new THREE.MeshBasicMaterial({ color: 0xf6f3ec, transparent: true, opacity: 0.9, depthWrite: false })); cross.rotation.x = -Math.PI / 2; cross.renderOrder = 4; scene.add(cross);
   const rangeArc = makeRangeArc(sc, shoreZ); scene.add(rangeArc);
-  scene.userData.noRefl = [line, spray, precip, ring, cross, rangeArc]; // the fish mesh joins this list when it is created
+  const school = sc.school ? makeSchool3D() : null;
+  if (school) scene.add(school);
+  scene.userData.noRefl = [line, spray, precip, ring, cross, rangeArc, ...(school ? [school] : [])]; // eagle, jelly, and fishMesh join when created
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, camera, sky, hemi, sun, terrain, bank, trees, fol, cover, coverInfo, groundingInfo, damInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, fishMesh: null, fishSp: null, fitKey: '', toLake, lastLight: null, lastRect: null, lastW: 0, lastH: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, camera, sky, hemi, sun, terrain, bank, trees, fol, cover, coverInfo, groundingInfo, damInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, fishMesh: null, fishSp: null, fitKey: '', toLake, lastLight: null, lastRect: null, lastW: 0, lastH: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
+// Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
+function makeEagle3D() {
+  const g = new THREE.Group();
+  const darkM = new THREE.MeshLambertMaterial({ color: 0x24201c, emissive: 0x0b0908 });
+  const whiteM = new THREE.MeshLambertMaterial({ color: 0xf6f3ec, emissive: 0x302e2a });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 1.35), darkM);
+  g.add(body);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.26, 0.42), whiteM);
+  head.position.set(0, 0.04, 0.82); g.add(head);
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.08, 0.56), whiteM);
+  tail.position.set(0, 0.02, -0.88); g.add(tail);
+  const wingGeo = new THREE.BoxGeometry(1.45, 0.08, 0.58);
+  const wingL = new THREE.Group();
+  const mL = new THREE.Mesh(wingGeo, darkM); mL.position.set(-0.78, 0, 0.04); mL.rotation.y = 0.14; wingL.add(mL);
+  const wingR = new THREE.Group();
+  const mR = new THREE.Mesh(wingGeo, darkM); mR.position.set(0.78, 0, 0.04); mR.rotation.y = -0.14; wingR.add(mR);
+  g.add(wingL, wingR);
+  g.scale.setScalar(1.35);
+  g.userData.wingL = wingL;
+  g.userData.wingR = wingR;
+  return g;
+}
+// Breaking shad school flecks (1 InstancedMesh draw call) on sc.school open-water humps.
+function makeSchool3D() {
+  const count = 8;
+  const geo = new THREE.BoxGeometry(0.28, 0.07, 0.08);
+  const mat = new THREE.MeshBasicMaterial({ color: 0xeef6fa, transparent: true, opacity: 0.92 });
+  const im = new THREE.InstancedMesh(geo, mat, count);
+  im.frustumCulled = false;
+  im.renderOrder = 4;
+  im.visible = false;
+  im.userData.dummy = new THREE.Object3D();
+  im.userData.offsets = [
+    [-2.1, -0.7, 0.0], [-1.3, 0.6, 0.15], [-0.4, -0.3, 0.3], [0.5, 0.8, 0.45],
+    [1.4, -0.5, 0.6], [2.2, 0.4, 0.72], [-0.8, 1.1, 0.22], [1.0, -1.0, 0.52],
+  ];
+  return im;
+}
+// 4 translucent pulsing freshwater jellyfish (Lake Ouachita Craspedacusta sowerbii sighting).
+function makeJellyfish3D() {
+  const grp = new THREE.Group();
+  const bellGeo = new THREE.SphereGeometry(0.11, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58);
+  const coreGeo = new THREE.SphereGeometry(0.055, 8, 6);
+  const tentGeo = new THREE.CylinderGeometry(0.004, 0.001, 0.17, 4);
+  const bellMat = new THREE.MeshLambertMaterial({ color: 0xe2f4fa, emissive: 0x3b6e80, emissiveIntensity: 0.45, transparent: true, opacity: 0.58, side: THREE.DoubleSide, depthWrite: false });
+  const coreMat = new THREE.MeshBasicMaterial({ color: 0xf6f3ec, transparent: true, opacity: 0.52, depthWrite: false });
+  const basePos = [
+    [-1.45, -0.22, -2.65],
+    [-0.45, -0.30, -3.55],
+    [0.85, -0.20, -2.35],
+    [1.65, -0.34, -3.20],
+  ];
+  const bells = [];
+  for (let i = 0; i < basePos.length; i++) {
+    const j = new THREE.Group();
+    const bell = new THREE.Mesh(bellGeo, bellMat);
+    const core = new THREE.Mesh(coreGeo, coreMat);
+    core.position.y = 0.025;
+    j.add(bell, core);
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2 + i * 0.4;
+      const t = new THREE.Mesh(tentGeo, coreMat);
+      t.position.set(Math.cos(a) * 0.055, -0.075, Math.sin(a) * 0.055);
+      j.add(t);
+    }
+    j.position.set(...basePos[i]);
+    j.scale.setScalar(0.95 + (i % 2) * 0.22);
+    j.renderOrder = 4;
+    grp.add(j);
+    bells.push({ node: j, base: basePos[i], phase: i * 1.55 });
+  }
+  grp.userData.bells = bells;
+  grp.visible = false;
+  return grp;
+}
 function makeRangeArc(sc, shoreZ) {
   const [rx, rz] = toW(ROD.x, ROD.y);
   const rad = MAX_CAST_D * P;
@@ -549,13 +626,14 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
     ...terrainUniforms(), bedTex: { value: bedTex }, refl: { value: rt ? rt.texture : null }, useRefl: { value: rt ? 1 : 0 }, texMat: { value: new THREE.Matrix4() },
     vis: { value: vis }, body: { value: new THREE.Color().setRGB(...body, THREE.SRGBColorSpace) }, wind: { value: 0.5 }, rain: { value: 0 },
     rip: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -10, 0)) }, ripTime: { value: 0 }, reduced: { value: 0 }, current: { value: sc.current ? 1 : 0 }, gen: { value: 0 },
+    hasLedge: { value: sc.ledgeY != null ? 1 : 0 }, ledgeZ: { value: sc.ledgeY != null ? (sc.ledgeY - 1) * P : -9999 },
     lightPool: { value: lightPool }, poolCol: { value: new THREE.Color().setRGB(...LOOK.twilight.lampCol, THREE.SRGBColorSpace) }, poolI: { value: 0 },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms, transparent: true, depthWrite: false,
     vertexShader: `uniform mat4 texMat; varying vec3 vW; varying vec4 vR; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vR = texMat * w; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: `
-      uniform sampler2D bedTex, refl; uniform float useRefl, vis, wind, rain, time, ripTime, reduced, sunI, ambI, fogD, current, gen, poolI; uniform vec3 body, sunDir, sunCol, ambCol, fogCol, zen, hor, poolCol; uniform vec4 rip[8], lightPool[4];
+      uniform sampler2D bedTex, refl; uniform float useRefl, vis, wind, rain, time, ripTime, reduced, sunI, ambI, fogD, current, gen, poolI, hasLedge, ledgeZ; uniform vec3 body, sunDir, sunCol, ambCol, fogCol, zen, hor, poolCol; uniform vec4 rip[8], lightPool[4];
       varying vec3 vW; varying vec4 vR;
       float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
       float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x), mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x), f.y); }
@@ -598,10 +676,20 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
         vec3 lightCol = ambCol * ambI * 0.75 + sunCol * sunI * 0.35 * max(sunDir.y, 0.0);
         float brushHalo = inside * bd.a * step(bd.b, 0.5);
         vec3 deepC = body * lightCol * (1.0 - brushHalo * 0.48);
+        if (hasLedge > 0.5) {
+          float ledgeT = smoothstep(ledgeZ - 2.8, ledgeZ + 2.8, vW.z);
+          deepC *= mix(vec3(1.12, 1.15, 1.05), vec3(0.70, 0.80, 0.98), ledgeT);
+        }
         float a = 1.0 - exp(-depth / vis);                       // how much of the bed the water hides
         a = max(a, fres);
         vec3 col = mix(deepC, rc, fres);
         col = mix(col, deepC * 0.62, brushHalo * 0.36);
+        if (hasLedge > 0.5) {
+          float seamDist = abs(vW.z - ledgeZ + sin(vW.x * 0.22) * 0.85);
+          float seamBand = smoothstep(1.65, 0.0, seamDist) * inside;
+          float seamNoise = 0.45 + 0.55 * n2(vW.xz * 0.85 + vec2(time * 0.18, 0.0));
+          col = mix(col, vec3(0.76, 0.86, 0.90) * max(lightCol, vec3(0.32)), seamBand * seamNoise * 0.32);
+        }
         vec3 H = normalize(normalize(sunDir) + V);
         col += sunCol * sunI * pow(max(dot(N, H), 0.0), 380.0) * 2.5;
         // wet edge and a little foam against the bank / rocks
@@ -813,7 +901,78 @@ export function renderSpot3D(o) {
   const tip = s.rod.pose(V.a.clone(), rodDir.clone(), 2.1, bend, F && F.reel ? s.animTime * 14 : 0, s.animTime);
   if (target) { s.line.visible = true; s.line.set(tip, target, sag); s.line.material.uniforms.res.value.set(o.W, o.H); s.line.material.uniforms.width.value = 1.5; s.line.material.uniforms.col.value.set(tension > 0.85 ? 0xff6a5a : 0xf5e9a8); }
   else s.line.visible = false;
-  // ripples and spray
+  // ripples, spray, and world-first ecological sightlines (W2-S5-01: eagle, breaking shad schools, freshwater jellyfish)
+  if (o.eagle) {
+    if (!s.eagle) { s.eagle = makeEagle3D(); s.scene.add(s.eagle); s.scene.userData.noRefl.push(s.eagle); }
+    s.eagle.visible = true;
+    const ea = o.reduced ? 0.35 : s.envTime * 0.38;
+    const ex = Math.cos(ea) * 11.5, ez = -52 + Math.sin(ea) * 7.5;
+    const ey = 12.2 + (o.reduced ? 0 : Math.sin(ea * 2) * 0.7);
+    s.eagle.position.set(ex, ey, ez);
+    s.eagle.rotation.set(0, Math.atan2(-Math.sin(ea) * 11.5, Math.cos(ea) * 7.5), o.reduced ? 0.08 : 0.22);
+    const flap = o.reduced ? 0.12 : 0.12 + Math.sin(s.envTime * 3.4) * 0.14;
+    s.eagle.userData.wingL.rotation.z = -flap;
+    s.eagle.userData.wingR.rotation.z = flap;
+  } else if (s.eagle) {
+    s.eagle.visible = false;
+  }
+  if (s.school) {
+    const cx = -1.2, cz = -18.5;
+    const d = s.school.userData.dummy;
+    const offs = s.school.userData.offsets;
+    if (o.reduced) {
+      s.school.visible = true;
+      for (let i = 0; i < offs.length; i++) {
+        const [ox2, oz2] = offs[i];
+        d.position.set(cx + ox2, i < 4 ? 0.03 : -10, cz + oz2);
+        d.rotation.set(0, i * 0.8, 0);
+        d.scale.setScalar(i < 4 ? 1 : 0.001);
+        d.updateMatrix();
+        s.school.setMatrixAt(i, d.matrix);
+      }
+      s.school.instanceMatrix.needsUpdate = true;
+    } else {
+      const PERIOD = 3.8;
+      const cyc = Math.floor(s.envTime / PERIOD);
+      const ph = (s.envTime % PERIOD) / PERIOD;
+      if (cyc !== s.schoolCycle) {
+        s.schoolCycle = cyc;
+        addRipple(s, cx - 1.1, cz - 0.3, 0.65);
+        addRipple(s, cx + 0.9, cz + 0.4, 0.72);
+      }
+      if (ph < 0.34) {
+        s.school.visible = true;
+        const u = ph / 0.34;
+        for (let i = 0; i < offs.length; i++) {
+          const [ox2, oz2, lag] = offs[i];
+          const lu = clamp((u - lag * 0.35) / 0.65, 0, 1);
+          const hop = lu > 0 && lu < 1 ? Math.sin(lu * Math.PI) * 0.28 : -1;
+          d.position.set(cx + ox2 + lu * 0.55, hop, cz + oz2);
+          d.rotation.set(0, lu * 1.2 + i, (lu - 0.5) * 0.8);
+          d.scale.setScalar(hop > -0.02 ? 1.15 : 0.001);
+          d.updateMatrix();
+          s.school.setMatrixAt(i, d.matrix);
+        }
+        s.school.instanceMatrix.needsUpdate = true;
+      } else {
+        s.school.visible = false;
+      }
+    }
+  }
+  s.jellyInUw = false;
+  if (o.jellyActive) {
+    if (!s.jelly) { s.jelly = makeJellyfish3D(); s.scene.add(s.jelly); s.scene.userData.noRefl.push(s.jelly); }
+    s.jelly.visible = true;
+    const jt = o.reduced ? 0 : s.envTime;
+    for (const jb of s.jelly.userData.bells) {
+      const [bx0, by0, bz0] = jb.base;
+      const pulse = o.reduced ? 0 : Math.sin(jt * 2.6 + jb.phase);
+      jb.node.position.set(bx0 + Math.sin(jt * 0.25 + jb.phase) * 0.35, by0 + Math.cos(jt * 0.7 + jb.phase) * 0.05, bz0 + Math.cos(jt * 0.2 + jb.phase) * 0.18);
+      jb.node.scale.set(1 + pulse * 0.14, 1 - pulse * 0.12, 1 + pulse * 0.14);
+    }
+  } else if (s.jelly) {
+    s.jelly.visible = false;
+  }
   const wet = /rain|storm/.test(lt.sky), snow = lt.sky === 'snow';
   s.precip.visible = (wet || snow) && !o.reduced; s.precip.position.set(cam.position.x, 0, cam.position.z);
   s.precip.material.uniforms.time.value = s.envTime; s.precip.material.uniforms.snow.value = snow ? 1 : 0; s.precip.material.uniforms.amount.value = lt.sky === 'storm' ? 1 : 0.7; s.precip.material.uniforms.light.value = 0.5 + lt.day * 0.5;
@@ -841,8 +1000,19 @@ function renderUnderwater(s, r, o, F, lt) {
   c.aspect = rect.w / rect.h; c.fov = 50; c.position.set(X + 0.75, Math.max(bed + 0.25, Math.min(-0.2, Y + 0.12)), Z + 0.95); c.lookAt(X, Y, Z); c.updateProjectionMatrix();
   const fogc = UW_FOG[clarity].map((v) => v * (0.35 + 0.65 * lt.day));
   const sky = s.sky.visible; const lampsVis = s.lamps ? s.lamps.visible : false;
+  const eagleVis = s.eagle ? s.eagle.visible : false; const schoolVis = s.school ? s.school.visible : false;
   s.sky.visible = false; s.water.mesh.visible = false; s.precip.visible = false; s.ring.visible = false; s.rangeArc.visible = false; s.line.visible = false;
   if (s.lamps) s.lamps.visible = false;
+  if (s.eagle) s.eagle.visible = false;
+  if (s.school) s.school.visible = false;
+  let savedJellies = null;
+  if (s.jelly && s.jelly.visible) {
+    const bs = s.jelly.userData.bells;
+    savedJellies = bs.slice(0, 2).map((jb) => ({ node: jb.node, p: jb.node.position.clone() }));
+    bs[0].node.position.set(X - 0.34, Math.min(-0.18, Y + 0.10), Z - 0.18);
+    bs[1].node.position.set(X + 0.28, Math.min(-0.22, Y - 0.07), Z - 0.32);
+    s.jellyInUw = true;
+  }
   const oldFog = s.scene.fog; V.fog.color.setRGB(...fogc, THREE.SRGBColorSpace); V.fog.density = 1.6 / vis; s.scene.fog = V.fog;
   const fogMats = s.fogMats || (s.fogMats = [s.bank.material, s.terrain && s.terrain.material].filter(Boolean)); const saved = s.fogSaved || (s.fogSaved = fogMats.map(() => [0, new THREE.Color()]));
   fogMats.forEach((m, i) => { saved[i][0] = m.uniforms.fogD.value; saved[i][1].copy(m.uniforms.fogCol.value); m.uniforms.fogD.value = 1.6 / vis; m.uniforms.fogCol.value.setRGB(...fogc, THREE.SRGBColorSpace); });
@@ -854,8 +1024,11 @@ function renderUnderwater(s, r, o, F, lt) {
   r.setScissorTest(false); r.setViewport(0, 0, o.W, o.H);
   s.scene.fog = oldFog; fogMats.forEach((m, i) => { m.uniforms.fogD.value = saved[i][0]; m.uniforms.fogCol.value.copy(saved[i][1]); });
   if (s.fishMesh && s.fishMurk != null) s.fishMesh.material.uniforms.murk.value = s.fishMurk;
+  if (savedJellies) savedJellies.forEach((sj) => sj.node.position.copy(sj.p));
   s.sky.visible = sky; s.water.mesh.visible = true; s.line.visible = true;
   if (s.lamps) s.lamps.visible = lampsVis;
+  if (s.eagle) s.eagle.visible = eagleVis;
+  if (s.school) s.school.visible = schoolVis;
   return rect;
 }
 export const underwaterRect = () => (S3 && S3.uw) || null;
@@ -966,6 +1139,22 @@ export function spotDebug() {
     coverInfo: S3.coverInfo || null,
     grounding: S3.groundingInfo || null,
     dam,
+    cues: {
+      eagleVis: !!(S3.eagle && S3.eagle.visible),
+      eaglePos: S3.eagle && S3.eagle.visible ? S3.eagle.position.toArray().map((v) => Math.round(v * 100) / 100) : null,
+      eagleScreen: S3.eagle && S3.eagle.visible && S3.lastW > 0 && S3.lastH > 0 ? (() => {
+        V.a.copy(S3.eagle.position).project(S3.camera);
+        return [Math.round((V.a.x + 1) / 2 * S3.lastW), Math.round((1 - V.a.y) / 2 * S3.lastH)];
+      })() : null,
+      schoolPresent: !!S3.school,
+      schoolVis: !!(S3.school && S3.school.visible),
+      schoolCycle: S3.schoolCycle,
+      hasLedge: S3.water.uniforms.hasLedge.value > 0.5,
+      ledgeZ: S3.water.uniforms.hasLedge.value > 0.5 ? Math.round(S3.water.uniforms.ledgeZ.value * 100) / 100 : null,
+      jellyVis: !!(S3.jelly && S3.jelly.visible),
+      jellyCount: S3.jelly ? S3.jelly.userData.bells.length : 0,
+      jellyInUw: !!S3.jellyInUw,
+    },
     aimRing: {
       vis: S3.ring.visible,
       x: S3.ring.position.x,

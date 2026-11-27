@@ -141,6 +141,21 @@ export function drawSpot(ctx, R, SR, dt, opts) {
   ctx.fillStyle = 'rgba(246,243,236,0.85)'; for (const d of FX.drops) { ctx.beginPath(); ctx.arc(d.x, d.y, 2.2, 0, 7); ctx.fill(); }
   // eagle
   if (D.eagle && D.eagle.spot === spot.id) drawEagle(ctx, X(0.5) + Math.cos(FX.time * (opts.reduced ? 0 : 0.5)) * R.w * 0.25, Y(0.22) + Math.sin(FX.time * (opts.reduced ? 0 : 0.5)) * R.h * 0.08, 34);
+  // freshwater jellyfish (Ouachita 18 s sighting, 2D fallback parity)
+  if ((D.jellyRem || 0) > 0) {
+    const jt = opts.reduced ? 0 : FX.time;
+    for (let i = 0; i < 4; i++) {
+      const jx = X(0.28 + i * 0.14 + Math.sin(jt * 0.4 + i * 1.7) * 0.03);
+      const jy = Y(0.76 + (i % 2) * 0.06 + Math.cos(jt * 0.5 + i) * 0.015);
+      const jr = 7 + (i % 2) * 2 + (opts.reduced ? 0 : Math.sin(jt * 2.6 + i) * 1.1);
+      ctx.save();
+      ctx.fillStyle = 'rgba(220,242,248,0.48)'; ctx.strokeStyle = 'rgba(246,243,236,0.75)'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(jx, jy, jr, Math.PI, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = 'rgba(220,242,248,0.5)'; ctx.lineWidth = 1;
+      for (const dx of [-3, 0, 3]) { ctx.beginPath(); ctx.moveTo(jx + dx, jy); ctx.lineTo(jx + dx * 1.2, jy + 8); ctx.stroke(); }
+      ctx.restore();
+    }
+  }
   // boat bow and rod
   const bw = Math.min(R.w * 0.32, 180), bh = Math.min(R.h * 0.18, 110);
   ctx.fillStyle = '#F6F3EC'; ctx.strokeStyle = '#14283A'; ctx.lineWidth = 2;

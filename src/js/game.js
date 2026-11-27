@@ -50,7 +50,7 @@ export function startDay() {
   S.day = {
     lake: E.lake, month: E.month, clock: start, start, end, weather, sun, snow: weather.sky === 'snow',
     boat: { x: L.ramp.x, y: L.ramp.y, at: 'ramp', ang: 0 }, run: null, spots: {}, livewell: [], culled: [], caught: 0, casts: 0,
-    gen: E.lake === 'catherine' ? genSchedule(dr, start, end) : [], eagle: null, piles: {}, jelly: null, lightsSeen: false,
+    gen: E.lake === 'catherine' ? genSchedule(dr, start, end) : [], eagle: null, piles: {}, jelly: null, jellyRem: 0, lightsSeen: false,
     fishMin: 0, partnerNextFishMin: 45, late: 0, dq: false, done: false, log: [], seed: dr.state, warned: false, middayDone: false, finalHourDone: false, finalHalfDone: false, eventsSeen: {},
   };
   for (const sp of L.spots) S.day.spots[sp.id] = { pressure: 0, revealed: !sp.hidden };
@@ -112,7 +112,7 @@ export function spend(min, why) {
   // generation starts while in the tailrace: everyone out
   const at = D.boat.at; const L = getLake(D.lake); const spot = L.spot(at);
   if (spot && spot.type === 'tailrace' && !genAt(D.gen, before) && genAt(D.gen, D.clock)) bus.emit('generation', spot);
-  if (D.jelly && before < D.jelly && D.clock >= D.jelly && D.boat.at !== 'ramp') { D.jelly = null; journalEvent('jelly'); bus.emit('jelly'); }
+  if (D.jelly && before < D.jelly && D.clock >= D.jelly && D.boat.at !== 'ramp') { D.jelly = null; D.jellyRem = 18; journalEvent('jelly'); bus.emit('jelly'); }
   if (E.lake === 'hamilton' && (E.month === 12 || E.month === 11) && D.clock > D.sun.set + 20 && !D.lightsSeen) { D.lightsSeen = true; journalEvent('lights'); bus.emit('lights'); }
   const slack = D.end - D.clock - runHome();
   const left = D.end - D.clock;
