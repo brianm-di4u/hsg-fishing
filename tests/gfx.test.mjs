@@ -518,4 +518,80 @@ export const tests = [
       t.expect(Math.abs(s.gfx.spot.fog.density - s.gfx.spot.fog.expectedDensity) < 1e-6, 'above-water fog density intact after underwater render pass');
     },
   },
+  {
+    name: 'Reserved focal accents (.seg.on, warm-brick #action), opposing fight chevrons, and 0.45-0.55 m underwater inset (W2-S1-03)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'stained' }, settings: { theme: 'light' } });
+      await ready3d(t);
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(3);
+
+      const readColors = () => t.page.evaluate(() => {
+        const seg = document.querySelector('#fishbar .seg.on');
+        const act = document.getElementById('action');
+        const scs = seg ? getComputedStyle(seg) : null;
+        const acs = act ? getComputedStyle(act) : null;
+        const ar = act ? act.getBoundingClientRect() : null;
+        return {
+          segBg: scs && scs.backgroundColor,
+          segColor: scs && scs.color,
+          actBg: acs && acs.backgroundColor,
+          actColor: acs && acs.color,
+          actH: ar ? Math.round(ar.height) : 0,
+          actW: ar ? Math.round(ar.width) : 0,
+        };
+      });
+
+      // 1. Light theme resting controls: .seg.on stepped down to deep lake #1E4E79 (not #F2A541), #action warm brick #8E3622 & compact 68-76 px desktop (>=64 px mobile)
+      const cLight = await readColors();
+      t.equal(cLight.segBg, 'rgb(30, 78, 121)', `light .seg.on uses deep lake #1E4E79 instead of reserved gold (${cLight.segBg})`);
+      t.equal(cLight.actBg, 'rgb(142, 54, 34)', `light resting #action uses warm lodge brick #8E3622 (${cLight.actBg})`);
+      if (t.viewport === 'desktop') {
+        t.expect(cLight.actH >= 68 && cLight.actH <= 76, `desktop resting #action compacted to 68-76 px (got ${cLight.actH} px)`);
+      } else {
+        t.expect(cLight.actH >= 64, `mobile resting #action preserves >= 64 px touch affordance (got ${cLight.actH} px)`);
+      }
+      await t.shot('51d-reserved-accents-light');
+
+      // 2. Dark theme resting controls: WCAG-verified #B5472A (CD-WF5-03, never #F2A541 or failing #C95D3E) & #2C5677 .seg.on
+      await t.game('setState', { settings: { theme: 'dark' } });
+      await t.waitFrames(2);
+      const cDark = await readColors();
+      t.equal(cDark.segBg, 'rgb(44, 86, 119)', `dark .seg.on uses deep lake #2C5677 (${cDark.segBg})`);
+      t.equal(cDark.actBg, 'rgb(181, 71, 42)', `dark resting #action uses WCAG-verified #B5472A per CD-WF5-03 (${cDark.actBg})`);
+      await t.game('setState', { settings: { theme: 'light' } });
+
+      // 3. Underwater retrieve inset: 0.45-0.55 m standoff, subtle lure rim light, visible s.line, hidden s.spray & s.cross
+      await castTo(t, 0.48, 0.35);
+      await t.game('act', 'reel', true);
+      await t.waitFrames(4);
+      let s = await t.state();
+      const uw = s.gfx.spot && s.gfx.spot.uw;
+      t.expect(!!uw && uw.dist >= 0.45 && uw.dist <= 0.55, `underwater camera standoff tightened to 0.45-0.55 m (${uw && uw.dist} m)`);
+      t.equal(uw.lineVis, true, 's.line stays visibly attached inside renderUnderwater() (CD-WF4-05)');
+      t.equal([uw.sprayHidden, uw.crossHidden], [true, true], 's.spray and s.cross hidden inside renderUnderwater() (CD-WF4-05)');
+      t.expect(uw.lureRim >= 0.15, `active lure receives subtle underwater rim light (${uw.lureRim})`);
+      t.expect(uw.fogD <= 0.40, `stained underwater fog lowered for lure legibility (${uw.fogD})`);
+      await t.shot('51e-underwater-close-line', { wait: false });
+
+      // 4. Active bite triggers reserved WCAG-safe Strike Coral (#F06E5B light) on #action.ph-bite
+      await t.game('pause');
+      await t.game('act', 'forceBite', 'largemouth', 4.5);
+      await t.waitFrames(2);
+      const cBite = await readColors();
+      t.equal(cBite.actBg, 'rgb(240, 110, 91)', `active bite fires WCAG-safe Strike Coral #F06E5B on #action.ph-bite (${cBite.actBg})`);
+
+      // 5. Active fight: opposing clamped chevron '< PULL' / 'PULL >' + close underwater fight view
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { tension: 0.55, dist: 38, x: 0.45, y: 0.45, heading: 1, surge: 0, jump: 0, surgeT: 99, jumpT: 99 } } });
+      await t.game('step', 1);
+      await t.waitFrames(3);
+      let lay = await t.game('act', 'layout');
+      const ch = lay.fishHud && lay.fishHud.chevron;
+      t.expect(!!ch && ch.label === '< PULL' && ch.pullDir === -1, `fight chevron opposes fish heading ('< PULL', got ${JSON.stringify(ch)})`);
+      t.expect(ch.x0 >= lay.water.x + 8 && ch.x1 <= lay.water.x + lay.water.w - 8, 'fight chevron stays clamped inside R');
+      await t.shot('52c-fight-accents-chevron', { wait: false });
+      await t.game('resume');
+    },
+  },
 ];

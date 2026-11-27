@@ -231,7 +231,9 @@ export function makeLine(n = 32) {
 // ---------- lures (by type), a few centimetres long, shown scaled up a little for readability ----------
 export function makeLure(type, color) {
   const g = new THREE.Group(); const col = new THREE.Color(color);
-  const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.4, metalness: 0.1 });
+  const rimCol = col.clone().lerp(new THREE.Color(0xc8eef4), 0.55);
+  const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.4, metalness: 0.1, emissive: rimCol, emissiveIntensity: 0.05 });
+  g.userData.rimMat = mat;
   if (/craw|worm|tube|jig|dropshot|crawler|waxworm|dough/.test(type)) {
     const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.07, 4, 8), mat); b.rotation.z = Math.PI / 2; g.add(b);
     if (/jig/.test(type)) { const h = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.6 })); h.position.x = 0.045; g.add(h); }

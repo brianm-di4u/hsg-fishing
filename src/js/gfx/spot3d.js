@@ -1047,41 +1047,76 @@ export function renderSpot3D(o) {
   s.water.renderRefl(r, s.scene, cam);
   r.render(s.scene, cam);
   s.uw = null;
+  s.uwInfo = null;
   if (o.underwater && F && ((F.phase === 'retrieve' && F.lureP) || (F.phase === 'fight' && F.fight && !(F.fight.jump > 0)))) s.uw = renderUnderwater(s, r, o, F, lt);
   return true;
 }
 
-// Underwater camera inset: looks at the lure (or the hooked fish) from beside it, below the surface, with murk from
-// the water's clarity. Drawn into a scissored corner of the same canvas.
+// Underwater camera inset: looks at the lure (or the hooked fish) from 0.45-0.55 m beside it, below the surface,
+// with subtle lure rim light, visible s.line attachment, and s.spray/s.cross hidden (W2-S1-03 / CD-WF4-05).
 const UW_FOG = { clear: [0.10, 0.32, 0.38], stained: [0.16, 0.26, 0.18], muddy: [0.30, 0.25, 0.16] };
 function renderUnderwater(s, r, o, F, lt) {
   const rect = o.underwater; const clarity = (o.weather && o.weather.clarity) || 'stained';
   const vis = { clear: 5.5, stained: 2.6, muddy: 1.1 }[clarity];
+  const fighting = F.phase === 'fight';
   let X, Y, Z;
-  if (F.phase === 'fight') { [X, Z] = toW(F.fight.x, F.fight.y); Y = -0.35; } else { [X, Z] = toW(F.lureP.x, F.lureP.y); Y = -(F.lureP.depth || 0) * 0.3048; }
+  const bedAt = (x, z) => -s.bedDepth(x, z);
+  if (fighting) {
+    [X, Z] = toW(F.fight.x, F.fight.y);
+    const bedF = bedAt(X, Z);
+    Y = (s.fishMesh && s.fishMesh.visible) ? Math.min(-0.18, Math.max(bedF + 0.35, s.fishMesh.position.y)) : -0.35;
+  } else {
+    [X, Z] = toW(F.lureP.x, F.lureP.y);
+    Y = -(F.lureP.depth || 0) * 0.3048;
+  }
   Y = Math.min(-0.15, Y);
-  if (!s.uwCam) s.uwCam = new THREE.PerspectiveCamera(55, 1.5, 0.05, 80);
-  const c = s.uwCam; const bed = -s.bedDepth(X, Z);
-  c.aspect = rect.w / rect.h; c.fov = 50; c.position.set(X + 0.75, Math.max(bed + 0.25, Math.min(-0.2, Y + 0.12)), Z + 0.95); c.lookAt(X, Y, Z); c.updateProjectionMatrix();
+  if (!s.uwCam) s.uwCam = new THREE.PerspectiveCamera(55, 1.5, 0.04, 80);
+  const c = s.uwCam; const bed = bedAt(X, Z);
+  const ox = fighting ? 0.32 : 0.30, oz = fighting ? 0.42 : 0.40;
+  const camY = Math.max(bed + 0.20, Math.min(-0.14, Y + 0.08));
+  c.aspect = rect.w / rect.h; c.fov = 50; c.position.set(X + ox, camY, Z + oz); c.lookAt(X, Y, Z); c.updateProjectionMatrix();
+  const camDist = Math.hypot(c.position.x - X, c.position.y - Y, c.position.z - Z);
   const fogc = UW_FOG[clarity].map((v) => v * (0.35 + 0.65 * lt.day));
+  const uwFogD = (clarity === 'muddy' ? 1.25 : 0.85) / vis;
   const sky = s.sky.visible; const lampsVis = s.lamps ? s.lamps.visible : false;
   const eagleVis = s.eagle ? s.eagle.visible : false; const schoolVis = s.school ? s.school.visible : false;
-  s.sky.visible = false; s.water.mesh.visible = false; s.precip.visible = false; s.ring.visible = false; s.rangeArc.visible = false; s.line.visible = false;
+  const sprayVis = s.spray.visible, crossVis = s.cross.visible, lineVis = s.line.visible;
+  s.sky.visible = false; s.water.mesh.visible = false; s.precip.visible = false; s.ring.visible = false; s.rangeArc.visible = false;
+  s.spray.visible = false; s.cross.visible = false;
   if (s.lamps) s.lamps.visible = false;
   if (s.eagle) s.eagle.visible = false;
   if (s.school) s.school.visible = false;
+  // Keep s.line visibly attached underwater with viewport-scaled screen width
+  if (lineVis) s.line.material.uniforms.res.value.set(rect.w, rect.h);
+  // Subtle underwater rim glow on active lure so it reads cleanly against stained/murky water
+  const activeLures = [];
+  for (const k in s.lures) {
+    const lm = s.lures[k];
+    if (lm.visible && lm.userData.rimMat) {
+      activeLures.push({ mat: lm.userData.rimMat, prev: lm.userData.rimMat.emissiveIntensity });
+      lm.userData.rimMat.emissiveIntensity = 0.28;
+    }
+  }
   let savedJellies = null;
   if (s.jelly && s.jelly.visible) {
     const bs = s.jelly.userData.bells;
     savedJellies = bs.slice(0, 2).map((jb) => ({ node: jb.node, p: jb.node.position.clone() }));
-    bs[0].node.position.set(X - 0.34, Math.min(-0.18, Y + 0.10), Z - 0.18);
-    bs[1].node.position.set(X + 0.28, Math.min(-0.22, Y - 0.07), Z - 0.32);
+    bs[0].node.position.set(X - 0.26, Math.min(-0.18, Y + 0.08), Z - 0.14);
+    bs[1].node.position.set(X + 0.22, Math.min(-0.22, Y - 0.06), Z - 0.22);
     s.jellyInUw = true;
   }
-  const oldFog = s.scene.fog; V.fog.color.setRGB(...fogc, THREE.SRGBColorSpace); V.fog.density = 1.6 / vis; s.scene.fog = V.fog;
+  const oldFog = s.scene.fog; V.fog.color.setRGB(...fogc, THREE.SRGBColorSpace); V.fog.density = uwFogD; s.scene.fog = V.fog;
   const fogMats = s.fogMats || (s.fogMats = [s.bank.material, s.terrain && s.terrain.material].filter(Boolean)); const saved = s.fogSaved || (s.fogSaved = fogMats.map(() => [0, new THREE.Color()]));
-  fogMats.forEach((m, i) => { saved[i][0] = m.uniforms.fogD.value; saved[i][1].copy(m.uniforms.fogCol.value); m.uniforms.fogD.value = 1.6 / vis; m.uniforms.fogCol.value.setRGB(...fogc, THREE.SRGBColorSpace); });
+  fogMats.forEach((m, i) => { saved[i][0] = m.uniforms.fogD.value; saved[i][1].copy(m.uniforms.fogCol.value); m.uniforms.fogD.value = uwFogD; m.uniforms.fogCol.value.setRGB(...fogc, THREE.SRGBColorSpace); });
   if (s.fishMesh) { s.fishMurk = s.fishMesh.material.uniforms.murk.value; s.fishMesh.material.uniforms.murk.value = 0.12; s.fishMesh.material.uniforms.murkCol.value.setRGB(...fogc, THREE.SRGBColorSpace); }
+  s.uwInfo = {
+    dist: Math.round(camDist * 1000) / 1000,
+    lineVis,
+    sprayHidden: !s.spray.visible,
+    crossHidden: !s.cross.visible,
+    fogD: Math.round(uwFogD * 1000) / 1000,
+    lureRim: activeLures.length ? activeLures[0].mat.emissiveIntensity : 0,
+  };
   const H = o.H; const y = H - rect.y - rect.h;
   r.setScissorTest(true); r.setScissor(rect.x, y, rect.w, rect.h); r.setViewport(rect.x, y, rect.w, rect.h);
   r.setClearColor(V.c2.setRGB(...fogc, THREE.SRGBColorSpace)); r.clear();
@@ -1090,7 +1125,9 @@ function renderUnderwater(s, r, o, F, lt) {
   s.scene.fog = oldFog; fogMats.forEach((m, i) => { m.uniforms.fogD.value = saved[i][0]; m.uniforms.fogCol.value.copy(saved[i][1]); });
   if (s.fishMesh && s.fishMurk != null) s.fishMesh.material.uniforms.murk.value = s.fishMurk;
   if (savedJellies) savedJellies.forEach((sj) => sj.node.position.copy(sj.p));
-  s.sky.visible = sky; s.water.mesh.visible = true; s.line.visible = true;
+  for (const al of activeLures) al.mat.emissiveIntensity = al.prev;
+  if (lineVis) s.line.material.uniforms.res.value.set(o.W, o.H);
+  s.sky.visible = sky; s.water.mesh.visible = true; s.line.visible = lineVis; s.spray.visible = sprayVis; s.cross.visible = crossVis;
   if (s.lamps) s.lamps.visible = lampsVis;
   if (s.eagle) s.eagle.visible = eagleVis;
   if (s.school) s.school.visible = schoolVis;
@@ -1225,6 +1262,7 @@ export function spotDebug() {
       gripHex: S3.rod.userData.gripMat ? S3.rod.userData.gripMat.color.getHex(THREE.SRGBColorSpace) : null,
       hasSkyRim: !!(S3.rod.userData.blankMat && S3.rod.userData.blankMat.userData.hasSkyRim),
     },
+    uw: S3.uwInfo || null,
     cues: {
       eagleVis: !!(S3.eagle && S3.eagle.visible),
       eaglePos: S3.eagle && S3.eagle.visible ? S3.eagle.position.toArray().map((v) => Math.round(v * 100) / 100) : null,
