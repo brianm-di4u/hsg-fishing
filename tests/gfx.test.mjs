@@ -62,6 +62,102 @@ export const tests = [
     },
   },
   {
+    name: '3D March dusk twilight floor and 2800K practical pools',
+    async run(t) {
+      // 7:42 PM March (post-sunset, isNight === true): verify 3D map dusk parity & no 2D night veil double-darkening
+      await quick(t, { lake: 'catherine', month: 3, tier: 'club', hour: 19 * 60 + 42, weather: { sky: 'clear' } });
+      await ready3d(t);
+      let s = await waitFor(t, (q) => q.gfx && q.gfx.map3d && q.gfx.dbg && q.gfx.dbg.light, 15000, '3D dusk map rendered');
+      const ml = s.gfx.dbg.light;
+      t.expect(ml && ml.ambI >= 0.48, `3D dusk map holds ambI >= 0.48 (${ml && ml.ambI.toFixed(2)})`);
+      t.expect(ml && ml.moon > 0, `3D dusk map has moon > 0 (${ml && ml.moon.toFixed(2)})`);
+      const veilAlpha = await t.page.evaluate(() => {
+        const cv = document.getElementById('cv');
+        const cx = cv.getContext('2d');
+        const d = cx.getImageData(4, 4, 1, 1).data;
+        return d[3];
+      });
+      t.equal(veilAlpha, 0, '3D dusk map skips 2D night veil overlay');
+      varied(t, await t.shot('53d-dusk-map3d'), '3D dusk map');
+
+      // Enter Carpenter Dam tailrace at 7:37 PM March (exact Ch. 1 dusk blackout window)
+      await quick(t, { lake: 'catherine', month: 3, tier: 'club', hour: 19 * 60 + 25, weather: { sky: 'clear' } });
+      await ready3d(t);
+      await fishAt(t, 'c-tail');
+      await t.game('setState', { day: { clock: 19 * 60 + 37 } });
+      await t.waitFrames(3);
+      s = await t.state();
+      const lt = s.gfx.spot && s.gfx.spot.light;
+      t.expect(!!lt, 'spot3d exposes light telemetry');
+      t.expect(lt.moon > 0, `March 7:37 PM has moon > 0 (${lt.moon.toFixed(2)})`);
+      t.expect(lt.ambI >= 0.48, `post-sunset ambI >= 0.48 (${lt.ambI.toFixed(2)})`);
+      t.expect(lt.amb[0] >= 46 / 255 - 1e-3 && lt.amb[1] >= 63 / 255 - 1e-3 && lt.amb[2] >= 94 / 255 - 1e-3, `sRGB amb >= #2E3F5E (${lt.amb.map((v) => Math.round(v * 255)).join(',')})`);
+      t.expect(lt.zen[2] > lt.zen[0] && lt.hor[0] > lt.hor[2], `twilight sky keeps cobalt zenith and warm horizon`);
+      t.expect(Math.abs(lt.sunPos[0] + 60) < 0.1 && Math.abs(lt.sunPos[1] - 120) < 0.1 && Math.abs(lt.sunPos[2] - 80) < 0.1, `moon key aligned to (-0.3, 0.6, 0.4)*200 (${lt.sunPos.map(Math.round).join(',')})`);
+      t.equal(lt.sunHex, 0x9eb8eb, 'moon key tinted #9EB8EB');
+      t.expect(lt.sunI >= 0.35, `moon key intensity >= 0.35 (${lt.sunI.toFixed(2)})`);
+      t.expect(lt.lampI > 0.5 && lt.lampFixtures >= 5 && lt.poolCount >= 2, `Carpenter Dam dusk lamps & pools active (lamps=${lt.lampFixtures}, pools=${lt.poolCount}, lampI=${lt.lampI.toFixed(2)})`);
+      if (s.gfx.tier === 'low') t.equal(lt.pointLights, 0, 'low tier uses 0 PointLights (CD-WF3-03)');
+      else t.expect(lt.pointLights >= 1 && lt.pointLights <= 2 && lt.activePointLights === lt.pointLights, `high tier uses 1-2 active PointLights (${lt.activePointLights}/${lt.pointLights})`);
+
+      const sampleGL = () => t.page.evaluate(() => {
+        const gl = document.getElementById('gl');
+        const c = document.createElement('canvas'); c.width = 160; c.height = 100;
+        const cx = c.getContext('2d'); cx.drawImage(gl, 0, 0, 160, 100);
+        // sample central 3D spot region (dam wall, shoreline, water, bow) avoiding HUD/fishbar edges
+        const img = cx.getImageData(16, 16, 128, 60).data;
+        let sum = 0, n = 0, warm = 0;
+        for (let i = 0; i < img.length; i += 4) {
+          const r = img[i], g = img[i + 1], b = img[i + 2];
+          sum += 0.2126 * r + 0.7152 * g + 0.0722 * b; n++;
+          if (r > 125 && r - b > 22 && g > 80) warm++;
+        }
+        return { meanLuma: sum / n, warmPx: warm };
+      });
+      const tailPx = await sampleGL();
+      t.log(`7:37 PM c-tail WebGL sample: meanLuma=${tailPx.meanLuma.toFixed(1)}, warmPx=${tailPx.warmPx}`);
+      t.expect(tailPx.meanLuma >= 32 && tailPx.meanLuma < 155, `7:37 PM tailrace is readable dusk, not blackout (${tailPx.meanLuma.toFixed(1)})`);
+      t.expect(tailPx.warmPx >= 10, `2800K dam floodlights produce warm golden pixels (${tailPx.warmPx})`);
+
+      // Couch Cove Docks at 7:37 PM: boathouse eave lamps and warm pools active
+      await t.game('act', 'leave');
+      await fishAt(t, 'c-docks');
+      await t.game('setState', { day: { clock: 19 * 60 + 37 } });
+      await t.waitFrames(3);
+      s = await t.state();
+      const dlt = s.gfx.spot && s.gfx.spot.light;
+      t.expect(dlt && dlt.lampFixtures >= 3 && dlt.poolCount >= 2 && dlt.lampI > 0.5, `dusk boathouse eaves have warm lamps & pools (lamps=${dlt && dlt.lampFixtures}, pools=${dlt && dlt.poolCount})`);
+      const dockPx = await sampleGL();
+      t.expect(dockPx.meanLuma >= 30, `7:37 PM boathouses stay readable (${dockPx.meanLuma.toFixed(1)})`);
+      varied(t, await t.shot('53c-dusk-docks'), 'dusk at Couch Cove Docks');
+
+      // Midday check: practical dusk lamps turn completely off when lt.day >= 0.35
+      await t.game('setState', { day: { clock: 12 * 60 } });
+      await t.waitFrames(3);
+      s = await t.state();
+      const dayLt = s.gfx.spot && s.gfx.spot.light;
+      t.equal(dayLt.lampI, 0, 'midday practical lamps are off');
+      t.equal(dayLt.activePointLights, 0, 'midday PointLights are inactive');
+    },
+  },
+  {
+    name: '3D March dusk high-tier PointLight budget',
+    url: 'index.html?q=high',
+    viewports: ['desktop'],
+    async run(t) {
+      await quick(t, { lake: 'catherine', month: 3, tier: 'club', hour: 19 * 60 + 25, weather: { sky: 'clear' } });
+      await ready3d(t);
+      await fishAt(t, 'c-tail');
+      await t.game('setState', { day: { clock: 19 * 60 + 37 } });
+      await t.waitFrames(3);
+      const s = await t.state();
+      t.equal(s.gfx.tier, 'high', 'forced high tier active');
+      const lt = s.gfx.spot && s.gfx.spot.light;
+      t.expect(lt && lt.pointLights >= 1 && lt.pointLights <= 2 && lt.activePointLights === lt.pointLights, `high tier caps pooled PointLights at 1..2 (${lt && lt.activePointLights}/${lt && lt.pointLights})`);
+      varied(t, await t.shot('53e-dusk-tailrace-high'), 'high-tier dusk tailrace');
+    },
+  },
+  {
     name: '2D fallback',
     url: 'index.html?gl=0',
     async run(t) {

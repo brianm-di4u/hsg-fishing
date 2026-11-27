@@ -8,6 +8,23 @@ const DOY = [15, 46, 74, 105, 135, 166, 196, 227, 258, 288, 319, 349];
 const mix3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 const hexv = (h) => [((h >> 16) & 255) / 255, ((h >> 8) & 255) / 255, (h & 255) / 255];
 
+// Canonical twilight floor & practical lamp constants shared across sky, lake3d, spot3d and map3d.
+export const LOOK = {
+  twilight: {
+    zen: hexv(0x162a4f),       // #162A4F cobalt twilight zenith
+    hor: hexv(0x6e4d44),       // #6E4D44 warm residual horizon
+    ambFloor: hexv(0x2e3f5e),  // #2E3F5E sRGB (linear [0.027, 0.050, 0.112])
+    ambIMin: 0.48,
+    moonDir: [-0.3, 0.6, 0.4],
+    moonCol: hexv(0x9eb8eb),   // #9EB8EB elevated moonlight tint
+    moonIMin: 0.35,
+    moonIMax: 0.50,
+    lampHex: 0xf2b866,         // 2800K warm practical floodlights
+    lampCol: hexv(0xf2b866),
+    lampDayMax: 0.35,
+  },
+};
+
 // Sun direction from the solar position at 34.5° N (hour angle from the game's sunrise/sunset).
 export function sunDir(min, month) {
   const st = sunTimes(month), noon = (st.rise + st.set) / 2, half = (st.set - st.rise) / 2;
@@ -28,21 +45,26 @@ export function lightFor(min, month, weather, opts = {}) {
   const cloud = { clear: 0.05, partly: 0.35, overcast: 0.85, rain: 0.92, storm: 1, snow: 0.9 }[sky] ?? 0.2;
   const day = clamp((elDeg + 6) / 16, 0, 1);            // 0 night → 1 day (civil twilight ramp)
   const golden = clamp(1 - Math.abs(elDeg - 3) / 9, 0, 1) * (1 - cloud * 0.7); // warm low sun
+  const tw = LOOK.twilight;
   // sky colours
-  let zen = mix3(hexv(0x0a1530), hexv(0x3d79c7), day), hor = mix3(hexv(0x1b2440), hexv(0xa9cbe6), day);
+  let zen = mix3(tw.zen, hexv(0x3d79c7), day), hor = mix3(tw.hor, hexv(0xa9cbe6), day);
   hor = mix3(hor, hexv(0xf2a35e), golden * 0.85); zen = mix3(zen, hexv(0x5a5fa0), golden * 0.35);
   const grey = mix3(hexv(0x2a2f38), hexv(0x9aa3ad), day);
   zen = mix3(zen, mix3(grey, hexv(0x7e8892), 0.3), cloud * 0.85); hor = mix3(hor, grey, cloud * 0.8);
   if (sky === 'storm') { zen = mix3(zen, hexv(0x262b33), 0.5); hor = mix3(hor, hexv(0x3a4048), 0.45); }
-  // sun light
+  // sun and elevated moon key light
   let sunCol = mix3(hexv(0xffd9a8), hexv(0xfff6e8), clamp(elDeg / 35, 0, 1)); sunCol = mix3(sunCol, hexv(0xff9a55), golden * 0.6);
   const sunI = clamp(Math.sin(Math.max(0, s.el)) * 2.2, 0, 1) * (1 - cloud * 0.75) * 2.6;
   const moon = day < 0.3 ? (0.3 - day) / 0.3 : 0;
-  const amb = mix3(hexv(0x101828), mix3(zen, hor, 0.5), day);
-  const ambI = 0.35 + day * 0.65;
+  const moonCol = tw.moonCol;
+  const moonI = moon > 0 ? lerp(tw.moonIMin, tw.moonIMax, moon) : 0;
+  const lampI = day < tw.lampDayMax ? clamp((tw.lampDayMax - day) / 0.25, 0, 1) : 0;
+  const ambRaw = mix3(tw.ambFloor, mix3(zen, hor, 0.5), day);
+  const amb = [Math.max(ambRaw[0], tw.ambFloor[0]), Math.max(ambRaw[1], tw.ambFloor[1]), Math.max(ambRaw[2], tw.ambFloor[2])];
+  const ambI = tw.ambIMin + day * (1 - tw.ambIMin);
   const fog = mix3(hor, grey, 0.2 + cloud * 0.3);
   const fogDensity = (sky === 'rain' ? 2.2 : sky === 'storm' ? 3 : sky === 'snow' ? 2.6 : sky === 'overcast' ? 1.3 : 1) * (opts.mist ? 1.8 : 1);
-  return { sun: s, elDeg, day, golden, cloud, sky, zen, hor, sunCol, sunI, moon, amb, ambI, fog, fogDensity, stars: clamp(1 - day * 1.6, 0, 1) * (1 - cloud) };
+  return { sun: s, elDeg, day, golden, cloud, sky, zen, hor, sunCol, sunI, moon, moonCol, moonI, lampI, amb, ambI, fog, fogDensity, stars: clamp(1 - day * 1.6, 0, 1) * (1 - cloud) };
 }
 
 // Our palette values are sRGB; three works in linear.

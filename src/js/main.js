@@ -203,7 +203,7 @@ function drawMapScene(dt) {
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(L.map, 0, 0); ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
   }
   const night = isNight(D.clock, D.month);
-  if (night) { ctx.fillStyle = 'rgba(10,16,40,0.42)'; ctx.fillRect(0, 0, L.W, L.H); }
+  if (night && !three) { ctx.fillStyle = 'rgba(10,16,40,0.42)'; ctx.fillRect(0, 0, L.W, L.H); }
   // Garvan Holiday Lights after dark (mid-Nov–Dec)
   if (D.lake === 'hamilton' && (D.month === 12 || D.month === 11) && D.clock > D.sun.set) {
     const lm = Lk.def.landmarks.find((x) => x.id === 'garvan'); const r = makeRng(9);

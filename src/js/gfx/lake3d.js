@@ -6,6 +6,7 @@
 /* global THREE */
 import { getLake, demHeights, loadDem, landcover, unrle } from '../lakes.js';
 import { clamp, lerp } from '../util.js';
+import { LOOK } from './sky.js';
 
 const cache = {};
 export function lakeRes(id) {
@@ -233,8 +234,15 @@ export function waterMaterial(res, o) {
 // Push the moment's light into a material's uniforms.
 export function applyLight(mat, lt, time) {
   const u = mat.uniforms; const S = THREE.SRGBColorSpace;
-  u.sunDir.value.set(...lt.sun.v); u.sunCol.value.setRGB(...lt.sunCol, S); u.sunI.value = lt.sunI + lt.moon * 0.12;
-  if (lt.moon > 0) { u.sunDir.value.set(-0.3, 0.6, 0.4); u.sunCol.value.setRGB(0.55, 0.62, 0.8, S); }
+  if (lt.moon > 0) {
+    u.sunDir.value.set(...LOOK.twilight.moonDir);
+    u.sunCol.value.setRGB(...lt.moonCol, S);
+    u.sunI.value = lt.sunI + lt.moonI;
+  } else {
+    u.sunDir.value.set(...lt.sun.v);
+    u.sunCol.value.setRGB(...lt.sunCol, S);
+    u.sunI.value = lt.sunI;
+  }
   u.ambCol.value.setRGB(...lt.amb, S); u.ambI.value = lt.ambI; u.fogCol.value.setRGB(...lt.fog, S);
   u.zen.value.setRGB(...lt.zen, S); u.hor.value.setRGB(...lt.hor, S); u.time.value = time;
 }

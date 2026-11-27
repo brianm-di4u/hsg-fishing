@@ -4,7 +4,7 @@
 /* global THREE */
 import { GFX } from './gl.js';
 import { lakeRes, terrainMaterial, waterMaterial, seasonColors, applyLight } from './lake3d.js';
-import { lightFor, makeSky, setC } from './sky.js';
+import { lightFor, makeSky, setC, LOOK } from './sky.js';
 import { makeBoat, makeWake } from './models.js';
 import { getLake, damLines, pathPoint, LW, LH } from '../lakes.js';
 import { LAKES } from '../data.js';
@@ -119,8 +119,20 @@ export function renderMap3D(o) {
   m.water.material.uniforms.wind.value = 0.25 + ((o.weather && o.weather.wind) || 6) / 30;
   m.sky.update(lt, m.time); m.sky.position.copy(m.camera.position);
   m.scene.fog = null; r.setClearColor(new THREE.Color().setRGB(...lt.fog, THREE.SRGBColorSpace));
-  const [hemi, dir] = m.lights; dir.position.set(lt.sun.v[0] * 100, Math.max(0.15, lt.sun.v[1]) * 100, lt.sun.v[2] * 100);
-  dir.color.setRGB(...lt.sunCol, THREE.SRGBColorSpace); dir.intensity = 0.4 + lt.sunI * 1.1; hemi.intensity = 0.5 + lt.ambI * 0.9;
+  const [hemi, dir] = m.lights;
+  const mapAmbI = Math.max(LOOK.twilight.ambIMin, lt.ambI);
+  if (lt.moon > 0) {
+    const md = LOOK.twilight.moonDir;
+    dir.position.set(md[0] * 100, md[1] * 100, md[2] * 100);
+    dir.color.setRGB(...lt.moonCol, THREE.SRGBColorSpace);
+    dir.intensity = 0.4 + lt.moonI;
+  } else {
+    dir.position.set(lt.sun.v[0] * 100, Math.max(0.15, lt.sun.v[1]) * 100, lt.sun.v[2] * 100);
+    dir.color.setRGB(...lt.sunCol, THREE.SRGBColorSpace);
+    dir.intensity = 0.4 + lt.sunI * 1.1;
+  }
+  hemi.intensity = 0.5 + mapAmbI * 0.9;
+  m.lastLight = { day: lt.day, moon: lt.moon, ambI: mapAmbI, dirI: dir.intensity, hemiI: hemi.intensity };
   // boat and wake
   const b = o.boat; m.boat.position.set(b.x, 0.25, b.y); m.boat.rotation.set(0, -b.ang, 0);
   if (o.run) {
@@ -160,4 +172,4 @@ export function mapScalePx() {
 }
 function dispose(m) { m.scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { (Array.isArray(o.material) ? o.material : [o.material]).forEach((x) => x.dispose()); } }); }
 export function dropMap() { if (M) { dispose(M); M = null; } }
-export function mapDebug() { return M && { pos: M.camera.position.toArray().map(Math.round), base: M.base && { d: Math.round(M.base.d), off: [M.base.offX, M.base.offY] }, box: M.box, p: projectMap(500, 300) }; }
+export function mapDebug() { return M && { pos: M.camera.position.toArray().map(Math.round), base: M.base && { d: Math.round(M.base.d), off: [M.base.offX, M.base.offY] }, box: M.box, p: projectMap(500, 300), light: M.lastLight || null }; }
