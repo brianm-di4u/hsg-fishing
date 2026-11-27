@@ -879,6 +879,8 @@ R.settings = () => {
   <div class="set"><span>Text size</span><div class="chips">${opt('textScale', 1, '100%')}${opt('textScale', 1.15, '115%')}${opt('textScale', 1.3, '130%')}</div></div>
   <div class="set"><span>Assist mode <small>auto hook-set, wider tension band</small></span><div class="chips">${tog('assist', s.assist, s.assist ? 'On' : 'Off')}</div></div>
   <div class="set"><span>Theme</span><div class="chips">${opt('theme', 'auto', 'System')}${opt('theme', 'light', 'Light')}${opt('theme', 'dark', 'Dark')}</div></div>
+  <div class="set"><span>Graphics</span><div class="chips">${opt('graphics', 'auto', 'Auto')}${opt('graphics', 'high', 'High')}${opt('graphics', 'low', 'Low')}${opt('graphics', '2d', '2D')}</div></div>
+  <div class="set"><span>Underwater cam <small>3D lure &amp; fish inset</small></span><div class="chips">${tog('uwcam', s.uwcam !== false, s.uwcam !== false ? 'On' : 'Off')}</div></div>
   <div class="set"><span>Weights</span><div class="chips">${opt('units', 'lb-oz', 'lb and oz')}${opt('units', 'lb', 'decimal lb')}</div></div>
   <p class="sm">${G.newerSave ? 'Saved by a newer version — leaving your save untouched; this visit will not save.' : G.storage ? 'Settings and progress save in this browser.' : 'Storage is unavailable: progress lasts for this session only.'}</p></div>`;
 };

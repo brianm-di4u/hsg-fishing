@@ -83,3 +83,40 @@ test('tools/pack-assets.mjs packs GLB models without launching Chromium, checks 
   }
   assert.equal(exitCode, 1, 'exits 1 when any selected art.json source is missing');
 });
+
+test('shared/tools/inline.mjs drops whole-line JS and non-license CSS comments while preserving literals and theme-color (W3-S5-03)', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.match(html, /<meta name="theme-color" content="#14283A">/, 'built index.html includes theme-color meta tag');
+
+  // Extract inline <style> block and confirm ordinary CSS /* ... */ comments were stripped
+  const styleMatch = html.match(/<style>\n([\s\S]*?)\n<\/style>/);
+  assert.ok(styleMatch, 'inlined <style> block present');
+  const ordinaryCssComments = (styleMatch[1].match(/\/\*(?!\!)[\s\S]*?\*\//g) || []);
+  assert.equal(ordinaryCssComments.length, 0, `ordinary CSS comments stripped from index.html (found ${ordinaryCssComments.length})`);
+
+  // Extract main module <script> block and count standalone // comment lines (excluding // ── module headers and GLSL inside template literals)
+  const scriptMatch = html.match(/<script>\n"use strict";\n([\s\S]*?)\n<\/script>/);
+  assert.ok(scriptMatch, 'bundled module <script> present');
+  const body = scriptMatch[1];
+  // Blank template literals and strings to ensure we only count real JS standalone // comment lines
+  let stripped = '';
+  for (let i = 0; i < body.length;) {
+    const c = body[i];
+    if (c === '"' || c === "'" || c === '`') {
+      const q = c;
+      stripped += q;
+      i++;
+      while (i < body.length) {
+        if (body[i] === '\\') { i += 2; continue; }
+        if (body[i] === q) { stripped += q; i++; break; }
+        if (body[i] === '\n') stripped += '\n';
+        i++;
+      }
+      continue;
+    }
+    stripped += c;
+    i++;
+  }
+  const commentLines = stripped.split('\n').filter((line) => /^\s*\/\//.test(line) && !/^\s*\/\/ ── /.test(line));
+  assert.equal(commentLines.length, 0, `standalone JS // comment lines stripped from index.html (found ${commentLines.length})`);
+});

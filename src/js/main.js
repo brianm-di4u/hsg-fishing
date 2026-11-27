@@ -7,10 +7,10 @@ import * as game from './game.js';
 import * as fishing from './fishing.js';
 import { drawSpot, FX, addRipple, fxBusy } from './fishview.js';
 import { drawBoat, drawTitle, drawWeighIn } from './art.js';
-import { sfx, setAudio, setDrag, stopDrag, startMotor, stopMotor, stopAllContinuous, suspendAudio, resumeAudio, audioDebug } from './audio.js';
+import { sfx, setAudio, setDrag, stopDrag, startMotor, stopMotor, stopAllContinuous, suspendAudio, resumeAudio, audioDebug, audioList, audioRender } from './audio.js';
 import { phaseOf, biteTable, fieldBag, weatherFactor, isNight, waterTempBase, genAt, sunTimes, sampleWeight, makeWeather } from './sim.js';
 import * as ui from './ui.js';
-import { GFX, initGL, glActive, resizeGL, frameTiming, glMemory } from './gfx/gl.js';
+import { GFX, initGL, glActive, resizeGL, frameTiming, glMemory, applyGraphicsSetting, setContextHooks } from './gfx/gl.js';
 import { renderMap3D, projectMap, mapHeight, mapScalePx, mapReady, mapDebug, dropMap } from './gfx/map3d.js';
 import { renderSpot3D, spotToScreen, screenToSpot, screenToMaxArc, splash3D, clearSpotSpray, spotBusy, spotDebug, underwaterRect, fishDebug, dropSpot } from './gfx/spot3d.js';
 import { loadPlates, PLATE_STATE } from './gfx/plates.js';
@@ -35,6 +35,10 @@ const isTouchModality = () => st.lastPtr === 'touch' || (st.lastPtr !== 'mouse' 
 load();
 ui.setNotes((typeof DOCK_NOTES !== 'undefined' ? DOCK_NOTES.notes : [])); // eslint-disable-line no-undef
 ui.setOnModalOpen(flushInputs);
+setContextHooks({
+  onLost() { dropSpot(); dropMap(); st.glDrawn = ''; L.mapKey = ''; kick(); },
+  onRestored() { dropSpot(); dropMap(); st.glDrawn = ''; L.mapKey = ''; resize(); kick(); },
+});
 applySettings();
 resize();
 window.addEventListener('resize', () => { resize(); resizeGL(); ui.renderScene(); kick(); });
@@ -101,6 +105,9 @@ function applySettings() {
   if (G.S.ui.reduced && !wasReduced) clearSpotSpray();
   G.S.ui.theme = s.theme === 'auto' ? (mqDark && mqDark.matches ? 'dark' : 'light') : s.theme;
   setAudio(s.sound, s.volume);
+  const gRes = applyGraphicsSetting();
+  if (gRes.dropped) { dropSpot(); dropMap(); st.glDrawn = ''; L.mapKey = ''; }
+  if (gRes.needInit) { initGL().then(() => { resize(); kick(); }); }
 }
 
 function resize() {
@@ -1330,7 +1337,7 @@ function snapshot() {
   const S = G.S;
   const s = clone({ scene: S.scene, settings: S.settings, profile: S.profile, event: S.event, day: S.day, fish: S.fish, ui: S.ui, resume: !!S.resume });
   s.storage = G.storage; s.newerSave = G.newerSave; s.paused = G.paused; s.hidden = !!(document.hidden || st.hidden); s.rng = G.rng.state; s.looping = !!st.raf;
-  s.gfx = { mode: GFX.mode, ready: GFX.ready, loading: GFX.loading, plates: PLATE_STATE.ready, tier: GFX.tier, gpu: GFX.gpu, error: GFX.error, map3d: !!(S.day && gl3d()), dbg: mapDebug(), spot: spotDebug(), fish3d: fishDebug(), mem: glMemory(), gpuStats: { ...GPU_STATS }, shared: { models: modelsDebug(), fishTex: fishTexDebug(), lakeRes: lakeResDebug(), shoreTex: shoreTexDebug() } };
+  s.gfx = { mode: GFX.mode, ready: GFX.ready, loading: GFX.loading, plates: PLATE_STATE.ready, tier: GFX.tier, gpu: GFX.gpu, error: GFX.error, contextLost: !!GFX.contextLost, restores: GFX.restores || 0, map3d: !!(S.day && gl3d()), dbg: mapDebug(), spot: spotDebug(), fish3d: fishDebug(), mem: glMemory(), gpuStats: { ...GPU_STATS }, shared: { models: modelsDebug(), fishTex: fishTexDebug(), lakeRes: lakeResDebug(), shoreTex: shoreTexDebug() } };
   s.audio = audioDebug();
   s.ui.card = ui.UI.cardFor; s.ui.sel = st.sel; s.ui.wi = ui.UI.wi; s.ui.catchPending = !!st.catchT;
   if (S.day && S.event) {
@@ -1364,6 +1371,8 @@ function rects() {
 
 window.__game = {
   seed(n) { G.rng.state = n >>> 0; return n; },
+  audioList,
+  audioRender,
   getState: snapshot,
   setState(p) {
     const S = G.S;

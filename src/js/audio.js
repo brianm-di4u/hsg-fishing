@@ -142,46 +142,50 @@ export function audioDebug() {
   };
 }
 
-function tone(freq, dur, type = 'sine', gain = 0.3, slide = 0, delay = 0) {
-  const a = ctx(); if (!a) return;
-  const t = a.currentTime + delay;
+function toneOn(a, dst, t0, freq, dur, type = 'sine', gain = 0.3, slide = 0, delay = 0) {
+  const t = t0 + delay;
   const o = a.createOscillator(), g = a.createGain();
   o.type = type; o.frequency.setValueAtTime(freq, t);
   if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(20, freq * slide), t + dur);
   g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.05);
+  o.connect(g); g.connect(dst); o.start(t); o.stop(t + dur + 0.05);
 }
-function noise(dur, filt = 1200, gain = 0.25, q = 1, sweep = 0, delay = 0) {
-  const a = ctx(); if (!a) return;
-  const t = a.currentTime + delay;
-  const b = a.createBuffer(1, Math.ceil(a.sampleRate * dur), a.sampleRate); const d = b.getChannelData(0);
-  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+function noiseOn(a, dst, t0, dur, filt = 1200, gain = 0.25, q = 1, sweep = 0, delay = 0, rnd = Math.random) {
+  const t = t0 + delay;
+  const b = a.createBuffer(1, Math.max(1, Math.ceil(a.sampleRate * dur)), a.sampleRate); const d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = rnd() * 2 - 1;
   const s = a.createBufferSource(); s.buffer = b;
   const f = a.createBiquadFilter(); f.type = 'bandpass'; f.frequency.setValueAtTime(filt, t); f.Q.value = q;
   if (sweep) f.frequency.exponentialRampToValueAtTime(filt * sweep, t + dur);
   const g = a.createGain(); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  s.connect(f); f.connect(g); g.connect(master); s.start(t);
+  s.connect(f); f.connect(g); g.connect(dst); s.start(t);
 }
 
-export const sfx = {
-  click: () => tone(660, 0.05, 'triangle', 0.08),
-  cast: () => noise(0.35, 2500, 0.18, 0.8, 0.3),
-  plop: () => { tone(420, 0.12, 'sine', 0.25, 0.4); noise(0.15, 900, 0.12); },
-  reel: () => tone(1800, 0.02, 'square', 0.03),
-  bite: () => { tone(110, 0.18, 'sine', 0.45, 0.6); tone(880, 0.08, 'triangle', 0.12, 1, 0.02); },
-  hook: () => { noise(0.12, 3000, 0.25, 2); tone(220, 0.1, 'sawtooth', 0.12, 0.5); },
-  snap: () => { noise(0.08, 5000, 0.35, 4); tone(1400, 0.15, 'square', 0.08, 0.3); },
-  splash: () => noise(0.5, 700, 0.3, 0.7, 0.4),
-  surgeWindup: () => { tone(135, 0.14, 'triangle', 0.14, 0.72); noise(0.18, 1600, 0.08, 2.2, 1.35, 0.03); },
-  jumpWindup: () => { noise(0.28, 650, 0.14, 1.4, 2.2); tone(320, 0.24, 'sine', 0.1, 2.1, 0.04); },
-  catch: () => { [523, 659, 784].forEach((f, i) => tone(f, 0.22, 'triangle', 0.18, 1, i * 0.09)); },
-  lost: () => tone(300, 0.35, 'triangle', 0.18, 0.5),
-  tick: () => tone(1200, 0.03, 'square', 0.05),
-  fanfare: () => { [392, 523, 659, 784, 1046].forEach((f, i) => tone(f, 0.3, 'triangle', 0.2, 1, i * 0.12)); noise(1.2, 1800, 0.08, 0.5, 0.6, 0.5); },
-  cheer: () => noise(1.4, 1500, 0.14, 0.4, 0.8),
-  warn: () => { tone(700, 0.15, 'square', 0.1); tone(700, 0.15, 'square', 0.1, 1, 0.25); },
-  siren: () => { tone(500, 0.6, 'sawtooth', 0.08, 1.6); tone(800, 0.6, 'sawtooth', 0.08, 0.6, 0.6); },
+const CUE_BUILDERS = {
+  click: (a, dst, t0) => toneOn(a, dst, t0, 660, 0.05, 'triangle', 0.08),
+  cast: (a, dst, t0, rnd) => noiseOn(a, dst, t0, 0.35, 2500, 0.18, 0.8, 0.3, 0, rnd),
+  plop: (a, dst, t0, rnd) => { toneOn(a, dst, t0, 420, 0.12, 'sine', 0.25, 0.4); noiseOn(a, dst, t0, 0.15, 900, 0.12, 1, 0, 0, rnd); },
+  reel: (a, dst, t0) => toneOn(a, dst, t0, 1800, 0.02, 'square', 0.03),
+  bite: (a, dst, t0) => { toneOn(a, dst, t0, 110, 0.18, 'sine', 0.45, 0.6); toneOn(a, dst, t0, 880, 0.08, 'triangle', 0.12, 1, 0.02); },
+  hook: (a, dst, t0, rnd) => { noiseOn(a, dst, t0, 0.12, 3000, 0.25, 2, 0, 0, rnd); toneOn(a, dst, t0, 220, 0.1, 'sawtooth', 0.12, 0.5); },
+  snap: (a, dst, t0, rnd) => { noiseOn(a, dst, t0, 0.08, 5000, 0.35, 4, 0, 0, rnd); toneOn(a, dst, t0, 1400, 0.15, 'square', 0.08, 0.3); },
+  splash: (a, dst, t0, rnd) => noiseOn(a, dst, t0, 0.5, 700, 0.3, 0.7, 0.4, 0, rnd),
+  surgeWindup: (a, dst, t0, rnd) => { toneOn(a, dst, t0, 135, 0.14, 'triangle', 0.14, 0.72); noiseOn(a, dst, t0, 0.18, 1600, 0.08, 2.2, 1.35, 0.03, rnd); },
+  jumpWindup: (a, dst, t0, rnd) => { noiseOn(a, dst, t0, 0.28, 650, 0.14, 1.4, 2.2, 0, rnd); toneOn(a, dst, t0, 320, 0.24, 'sine', 0.1, 2.1, 0.04); },
+  catch: (a, dst, t0) => { [523, 659, 784].forEach((f, i) => toneOn(a, dst, t0, f, 0.22, 'triangle', 0.18, 1, i * 0.09)); },
+  lost: (a, dst, t0) => toneOn(a, dst, t0, 300, 0.35, 'triangle', 0.18, 0.5),
+  tick: (a, dst, t0) => toneOn(a, dst, t0, 1200, 0.03, 'square', 0.05),
+  fanfare: (a, dst, t0, rnd) => { [392, 523, 659, 784, 1046].forEach((f, i) => toneOn(a, dst, t0, f, 0.3, 'triangle', 0.2, 1, i * 0.12)); noiseOn(a, dst, t0, 1.2, 1800, 0.08, 0.5, 0.6, 0.5, rnd); },
+  cheer: (a, dst, t0, rnd) => noiseOn(a, dst, t0, 1.4, 1500, 0.14, 0.4, 0.8, 0, rnd),
+  warn: (a, dst, t0) => { toneOn(a, dst, t0, 700, 0.15, 'square', 0.1); toneOn(a, dst, t0, 700, 0.15, 'square', 0.1, 1, 0.25); },
+  siren: (a, dst, t0) => { toneOn(a, dst, t0, 500, 0.6, 'sawtooth', 0.08, 1.6); toneOn(a, dst, t0, 800, 0.6, 'sawtooth', 0.08, 0.6, 0.6); },
 };
+
+const CUE_NAMES = Object.keys(CUE_BUILDERS);
+export const sfx = Object.fromEntries(CUE_NAMES.map((name) => [name, () => {
+  const a = ctx(); if (!a) return;
+  CUE_BUILDERS[name](a, master, a.currentTime, Math.random);
+}]));
 
 // continuous drag buzz while fighting: pitch and level rise with tension
 export function setDrag(tension, active) {
@@ -213,4 +217,119 @@ export function stopMotor(immediate = false) {
   if (!motor) return;
   const m = motor; motor = null;
   fadeAndStop(m, immediate ? FADE_CONT : 0.12);
+}
+
+// ---------- offline verification hooks (render-audio.mjs / full-volume.mjs) ----------
+// Soundscape-first design (CD-WF6-03): no continuous synthesized music loops; exposes cues + continuous beds.
+export function audioList() {
+  return { music: [], ambience: [], cues: [...CUE_NAMES, 'drag', 'motor'] };
+}
+
+function seededPrng(seed = 7) {
+  let s = (seed >>> 0) || 1;
+  return () => {
+    s = (s + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), s | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function scheduleOfflineDrag(oc, dst, t0, dur, tension = 0.85) {
+  const o = oc.createOscillator(), g = oc.createGain(), f = oc.createBiquadFilter();
+  o.type = 'sawtooth'; o.frequency.setValueAtTime(60 + tension * 160, t0);
+  f.type = 'lowpass'; f.frequency.setValueAtTime(900, t0);
+  const lvl = tension > 0.6 ? 0.02 + (tension - 0.6) * 0.12 : 0.008;
+  g.gain.setValueAtTime(MUTE_GAIN, t0);
+  g.gain.linearRampToValueAtTime(lvl, t0 + 0.04);
+  g.gain.setValueAtTime(lvl, Math.max(t0 + 0.05, t0 + dur - 0.05));
+  g.gain.exponentialRampToValueAtTime(MUTE_GAIN, t0 + dur);
+  o.connect(f); f.connect(g); g.connect(dst);
+  o.start(t0); o.stop(t0 + dur + 0.02);
+}
+
+function scheduleOfflineMotor(oc, dst, t0, dur) {
+  const o = oc.createOscillator(), g = oc.createGain(), f = oc.createBiquadFilter();
+  o.type = 'sawtooth'; o.frequency.setValueAtTime(48, t0);
+  f.type = 'lowpass'; f.frequency.setValueAtTime(400, t0);
+  g.gain.setValueAtTime(MUTE_GAIN, t0);
+  g.gain.exponentialRampToValueAtTime(0.05, t0 + Math.min(0.3, dur * 0.4));
+  g.gain.setValueAtTime(0.05, Math.max(t0 + 0.31, t0 + dur - 0.06));
+  g.gain.exponentialRampToValueAtTime(MUTE_GAIN, t0 + dur);
+  o.connect(f); f.connect(g); g.connect(dst);
+  o.start(t0); o.stop(t0 + dur + 0.02);
+}
+
+export async function audioRender(name, seconds = 2, wantWav = false, opt = {}) {
+  const OC = typeof window !== 'undefined' && (window.OfflineAudioContext || window.webkitOfflineAudioContext);
+  if (!OC || !name) return null;
+  const raw = String(name);
+  const cueName = raw.startsWith('cue:') ? raw.slice(4) : raw;
+  const known = cueName === 'mix' || cueName === 'drag' || cueName === 'motor' || !!CUE_BUILDERS[cueName];
+  if (!known) return null;
+  const rate = opt.rate || 44100;
+  const secs = Math.max(0.25, Math.min(64, Number(seconds) || 2));
+  const fv = typeof window !== 'undefined' && window.__FV ? window.__FV : null;
+  const vol = opt.vol != null ? opt.vol : (fv && fv.vol != null ? fv.vol : AUDIO.vol);
+  const clampedVol = Math.max(0, Math.min(1, Number(vol)));
+  const rnd = seededPrng(opt.seed ?? 7);
+  const oc = new OC(2, Math.ceil(rate * secs), rate);
+  const offMaster = oc.createGain();
+  offMaster.gain.setValueAtTime(clampedVol * MASTER_TRIM, 0);
+  offMaster.connect(oc.destination);
+  const t0 = 0.02;
+  if (cueName === 'mix') {
+    for (const n of ['fanfare', 'cheer', 'bite', 'splash']) CUE_BUILDERS[n](oc, offMaster, t0, rnd);
+    scheduleOfflineDrag(oc, offMaster, t0, Math.max(0.4, secs - 0.1), 0.95);
+  } else if (cueName === 'drag') {
+    scheduleOfflineDrag(oc, offMaster, t0, Math.max(0.2, secs - 0.06), opt.tension ?? 0.85);
+  } else if (cueName === 'motor') {
+    scheduleOfflineMotor(oc, offMaster, t0, Math.max(0.2, secs - 0.06));
+  } else {
+    CUE_BUILDERS[cueName](oc, offMaster, t0, rnd);
+  }
+  const buf = await oc.startRendering();
+  const L = buf.getChannelData(0), R = buf.getChannelData(1), n = L.length;
+  let peak = 0, mid = 0, side = 0, run = 0, longest = 0, clippedSamples = 0;
+  const secRms = [];
+  for (let s = 0; s * rate < n; s++) {
+    const end = Math.min(n, (s + 1) * rate); let e = 0;
+    for (let i = s * rate; i < end; i++) {
+      const a = (L[i] + R[i]) / 2, d = (L[i] - R[i]) / 2, p = Math.max(Math.abs(L[i]), Math.abs(R[i]));
+      if (p > peak) peak = p;
+      if (p >= 1.0) clippedSamples++;
+      e += a * a; side += d * d;
+    }
+    mid += e; const r = Math.sqrt(e / Math.max(1, end - s * rate)); secRms.push(+r.toFixed(5));
+    if (r < 0.001) { run++; longest = Math.max(longest, run); } else run = 0;
+  }
+  const rms = Math.sqrt(mid / Math.max(1, n));
+  const db = (x) => +(20 * Math.log10(Math.max(x, 1e-9))).toFixed(1);
+  const res = {
+    seconds: secs,
+    peak: +peak.toFixed(4),
+    rms: +rms.toFixed(4),
+    peakDb: db(peak),
+    rmsDb: db(rms),
+    longestSilence: longest,
+    stereo: +(Math.sqrt(side / Math.max(1, n)) / (rms || 1)).toFixed(3),
+    clippedSamples,
+    secs: secRms,
+    built: { name: cueName, vol: clampedVol, rate },
+  };
+  if (wantWav) {
+    const bytes = new Uint8Array(44 + n * 4), v = new DataView(bytes.buffer);
+    const str = (at, s2) => { for (let i = 0; i < s2.length; i++) bytes[at + i] = s2.charCodeAt(i); };
+    str(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); str(8, 'WAVEfmt '); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 2, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 4, true);
+    v.setUint16(32, 4, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * 4, true);
+    for (let i = 0; i < n; i++) {
+      v.setInt16(44 + i * 4, Math.max(-1, Math.min(1, L[i])) * 32767, true);
+      v.setInt16(46 + i * 4, Math.max(-1, Math.min(1, R[i])) * 32767, true);
+    }
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    res.wav = btoa(bin);
+  }
+  return res;
 }

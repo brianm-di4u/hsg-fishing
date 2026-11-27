@@ -5,9 +5,11 @@ import { G } from '../state.js';
 import { loadModels } from './modelpack.js';
 
 // loading stays true until initGL settles (3D ready or 2D fallback)
-export const GFX = { mode: '2d', want: '3d', ready: false, loading: true, tier: 'high', renderer: null, error: null, gpu: '', slow: 0, frames: 0, ms: 0 };
+export const GFX = { mode: '2d', want: '3d', ready: false, loading: true, tier: 'high', renderer: null, error: null, gpu: '', slow: 0, frames: 0, ms: 0, contextLost: false, restores: 0 };
 const params = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
-let canvas = null, loadP = null;
+let canvas = null, loadP = null, glInitAttempted = false;
+let ctxHooks = { onLost: null, onRestored: null };
+export function setContextHooks(hooks = {}) { ctxHooks = { onLost: hooks.onLost || null, onRestored: hooks.onRestored || null }; }
 
 function loadScript(src) {
   return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('failed to load ' + src)); document.head.appendChild(s); });
@@ -21,7 +23,7 @@ export function wanted() {
   const g = (G.S && G.S.settings.graphics) || 'auto';
   return g === '2d' ? '2d' : '3d';
 }
-function pickTier(gpu) {
+export function pickTier(gpu = GFX.gpu) {
   const q = params.get('q'); if (q === 'high' || q === 'low') return q;
   const g = (G.S && G.S.settings.graphics) || 'auto'; if (g === 'high' || g === 'low') return g;
   if (/swiftshader|llvmpipe|software|basic render/i.test(gpu)) return 'low';
@@ -31,11 +33,13 @@ function pickTier(gpu) {
 
 // Start loading three.js and create the renderer. Resolves with the renderer or null (2D fallback).
 export function initGL() {
+  glInitAttempted = true;
   if (loadP) return loadP;
   GFX.want = wanted();
   if (GFX.want === '2d' || !webglOK()) { GFX.mode = '2d'; GFX.loading = false; GFX.error = GFX.want === '2d' ? null : 'no WebGL2'; return (loadP = Promise.resolve(null)); }
   GFX.loading = true;
-  loadP = loadScript('vendor/three-0.180.0.min.js').then(() => {
+  const loadThree = typeof THREE !== 'undefined' ? Promise.resolve() : loadScript('vendor/three-0.180.0.min.js');
+  loadP = loadThree.then(() => {
     canvas = document.createElement('canvas'); canvas.id = 'gl'; canvas.setAttribute('aria-hidden', 'true');
     document.getElementById('stage').prepend(canvas);
     const r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: !!window.__TEST__ });
@@ -49,11 +53,60 @@ export function initGL() {
   }).then((r) => {
     if (!r) return null;
     resizeGL();
-    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); GFX.mode = '2d'; GFX.error = 'context lost'; document.body.classList.remove('gl'); });
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      GFX.contextLost = true;
+      GFX.mode = '2d';
+      GFX.error = 'context lost';
+      document.body.classList.remove('gl');
+      if (ctxHooks.onLost) ctxHooks.onLost();
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      GFX.contextLost = false;
+      GFX.error = null;
+      GFX.restores++;
+      if (GFX.renderer && typeof GFX.renderer.resetState === 'function') GFX.renderer.resetState();
+      GFX.want = wanted();
+      if (GFX.want === '3d' && GFX.ready) {
+        GFX.mode = '3d';
+        GFX.tier = pickTier(GFX.gpu);
+        document.body.classList.add('gl');
+        resizeGL();
+      }
+      if (ctxHooks.onRestored) ctxHooks.onRestored();
+    });
     document.body.classList.add('gl');
     return r;
   }).catch((e) => { GFX.mode = '2d'; GFX.loading = false; GFX.error = String(e && e.message || e); return null; });
   return loadP;
+}
+
+// Apply live Settings -> Graphics changes ('auto'|'high'|'low'|'2d') without requiring a page reload.
+export function applyGraphicsSetting() {
+  const nextWant = wanted();
+  GFX.want = nextWant;
+  if (!glInitAttempted) return { changed: false, dropped: false, needInit: false };
+  if (nextWant === '2d') {
+    const changed = GFX.mode !== '2d' || document.body.classList.contains('gl');
+    GFX.mode = '2d';
+    document.body.classList.remove('gl');
+    return { changed, dropped: changed, needInit: false };
+  }
+  if (GFX.renderer && GFX.ready && !GFX.contextLost) {
+    const nextTier = pickTier(GFX.gpu);
+    const modeChanged = GFX.mode !== '3d';
+    const tierChanged = GFX.tier !== nextTier;
+    GFX.mode = '3d';
+    document.body.classList.add('gl');
+    if (tierChanged) setTier(nextTier);
+    else if (modeChanged) resizeGL();
+    return { changed: modeChanged || tierChanged, dropped: modeChanged || tierChanged, needInit: false };
+  }
+  if (!GFX.renderer && !GFX.loading && !GFX.contextLost && webglOK()) {
+    loadP = null;
+    return { changed: true, dropped: true, needInit: true };
+  }
+  return { changed: false, dropped: false, needInit: false };
 }
 
 export function pixelRatio() {

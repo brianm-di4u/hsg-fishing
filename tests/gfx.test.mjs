@@ -678,4 +678,91 @@ export const tests = [
       t.expect(s.gfx.spot.coverLive.aboveMeshes >= 1 && s.gfx.spot.coverLive.submergedMeshes === 0, `o-dam places damFace in coverAbove (${JSON.stringify(s.gfx.spot.coverLive)})`);
     },
   },
+  {
+    name: 'Pipeline hooks: theme-color, audioList/audioRender, live Graphics & Underwater cam settings, and webglcontextrestored (W3-S5-03)',
+    async run(t) {
+      // 1. theme-color meta tag (permitted under CD-WF0-06)
+      const themeCol = await t.page.evaluate(() => {
+        const m = document.querySelector('meta[name="theme-color"]');
+        return m ? m.getAttribute('content') : null;
+      });
+      t.equal(themeCol, '#14283A', '<meta name="theme-color" content="#14283A"> present');
+
+      // 2. audioList() and OfflineAudioContext audioRender() without touching live AudioContext
+      const list = await t.game('audioList');
+      t.equal(list.music, [], 'CD-WF6-03: no continuous synth music loops');
+      t.expect(Array.isArray(list.ambience) && Array.isArray(list.cues) && list.cues.length >= 17, `audioList exposes cues (${list.cues && list.cues.length})`);
+      for (const req of ['click', 'cast', 'plop', 'bite', 'hook', 'splash', 'fanfare', 'drag', 'motor']) {
+        t.expect(list.cues.includes(req), `audioList includes ${req}`);
+      }
+      const rBite = await t.game('audioRender', 'cue:bite', 0.5, true);
+      t.expect(rBite && rBite.peak > 0.01 && rBite.peak < 1 && rBite.rms > 0, `audioRender(cue:bite) renders valid waveform (peak=${rBite && rBite.peak}, rms=${rBite && rBite.rms})`);
+      t.expect(typeof rBite.wav === 'string' && rBite.wav.startsWith('UklGR'), 'wantWav=true returns base64 RIFF/WAVE');
+      const rMix = await t.game('audioRender', 'mix', 1.6, false, { vol: 1.0 });
+      t.expect(rMix && rMix.peak > 0.05 && Number.isFinite(rMix.peakDb) && Number.isFinite(rMix.rmsDb), `audioRender(mix) renders busiest cue mix (peak=${rMix && rMix.peak}, peakDb=${rMix && rMix.peakDb})`);
+      const rDrag = await t.game('audioRender', 'drag', 0.4, false);
+      t.expect(rDrag && rDrag.peak > 0.001, `audioRender(drag) renders continuous drag (${rDrag && rDrag.peak})`);
+      let s = await t.state();
+      t.equal(s.audio.created, false, 'offline audioRender leaves live AudioContext untouched');
+
+      // 3. Default settings & live Settings controls for Graphics and Underwater cam
+      t.equal([s.settings.graphics, s.settings.uwcam], ['auto', true], 'defaultSettings includes graphics=auto and uwcam=true');
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await ready3d(t);
+      await fishAt(t, 'h-docks');
+      await castTo(t, 0.48, 0.36);
+      await t.waitFrames(3);
+      s = await t.state();
+      t.equal(s.gfx.mode, '3d', 'starts in 3D mode');
+      t.expect(s.gfx.spot && s.gfx.spot.uw != null, 'underwater inset active when uwcam=true');
+
+      // Open Settings UI and toggle uwcam Off + Graphics Low -> live update
+      await t.game('scene', 'settings');
+      await t.page.locator('[data-act="set"][data-k="uwcam"]').click();
+      await t.page.locator('[data-act="set"][data-k="graphics"][data-v="low"]').click();
+      s = await t.state();
+      t.equal([s.settings.uwcam, s.settings.graphics, s.gfx.tier, s.gfx.mode], [false, 'low', 'low', '3d'], 'Settings live-updates uwcam=false and graphics=low');
+      await t.page.locator('[data-act="back"]').click();
+      await t.waitFrames(3);
+      s = await t.state();
+      t.equal(s.gfx.spot && s.gfx.spot.uw, null, 'uwcam=false disables underwater inset live');
+
+      // Switch to Graphics 2D live, then back to High live
+      await t.game('scene', 'settings');
+      await t.page.locator('[data-act="set"][data-k="graphics"][data-v="2d"]').click();
+      s = await t.state();
+      t.equal([s.settings.graphics, s.gfx.mode, s.gfx.spot], ['2d', '2d', null], 'graphics=2d drops 3D spot and switches cleanly to 2D');
+      await t.page.locator('[data-act="set"][data-k="graphics"][data-v="high"]').click();
+      await t.page.locator('[data-act="set"][data-k="uwcam"]').click();
+      await t.page.locator('[data-act="back"]').click();
+      await t.waitFrames(3);
+      s = await t.state();
+      t.equal([s.settings.graphics, s.settings.uwcam, s.gfx.mode, s.gfx.tier], ['high', true, '3d', 'high'], 'graphics=high and uwcam=true restore 3D high tier live');
+      t.expect(s.gfx.spot && s.gfx.spot.uw != null, 're-enabling uwcam restores underwater inset');
+
+      // 4. webglcontextlost -> 2D fallback, webglcontextrestored -> clean 3D recovery
+      const restoresBefore = s.gfx.restores || 0;
+      await t.page.evaluate(() => {
+        const gl = document.getElementById('gl');
+        gl.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+      });
+      s = await t.state();
+      t.equal([s.gfx.mode, s.gfx.contextLost, s.gfx.spot], ['2d', true, null], 'webglcontextlost drops to 2D and frees stale spot');
+      const hasGlLost = await t.page.evaluate(() => document.body.classList.contains('gl'));
+      t.equal(hasGlLost, false, 'webglcontextlost removes body.gl');
+
+      await t.page.evaluate(() => {
+        const gl = document.getElementById('gl');
+        gl.dispatchEvent(new Event('webglcontextrestored'));
+      });
+      await t.waitFrames(3);
+      s = await t.state();
+      t.equal([s.gfx.mode, s.gfx.contextLost, s.gfx.error], ['3d', false, null], 'webglcontextrestored recovers 3D cleanly');
+      t.expect(s.gfx.restores >= restoresBefore + 1, `restores counter incremented (${s.gfx.restores})`);
+      t.expect(s.gfx.spot != null, '3D spot scene rebuilt cleanly after webglcontextrestored');
+      const hasGlRestored = await t.page.evaluate(() => document.body.classList.contains('gl'));
+      t.equal(hasGlRestored, true, 'webglcontextrestored restores body.gl');
+      varied(t, await t.shot('56b-context-restored', { wait: false }), '3D spot after webglcontextrestored');
+    },
+  },
 ];
