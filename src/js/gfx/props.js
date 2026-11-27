@@ -430,35 +430,91 @@ export function makeLure(type, color) {
   return g;
 }
 
+// ---------- 6 biological species fight archetypes (WF-1 / WF-3 §1.A / WF-4 §1.C) ----------
+const ARCH_GROUPS = {
+  largemouth: 'acrobatic_black_bass', spotted: 'acrobatic_black_bass', smallmouth: 'acrobatic_black_bass',
+  striper: 'temperate_open_water_runner', hybrid: 'temperate_open_water_runner', whiteBass: 'temperate_open_water_runner', yellowBass: 'temperate_open_water_runner',
+  channelCat: 'bottom_bulldog', blueCat: 'bottom_bulldog', flathead: 'bottom_bulldog', drum: 'bottom_bulldog',
+  pike: 'ambush_sprinter', muskie: 'ambush_sprinter',
+  trout: 'tailrace_current_darter', walleye: 'tailrace_current_darter', gar: 'tailrace_current_darter',
+  whiteCrappie: 'panfish_flutter', blackCrappie: 'panfish_flutter', bluegill: 'panfish_flutter', redear: 'panfish_flutter',
+};
+export function fishArchetype(spId, spDef = null) {
+  const id = ARCH_GROUPS[spId] || 'acrobatic_black_bass';
+  const artH = spDef && spDef.art && spDef.art.h ? spDef.art.h : 0.34;
+  // Vertical bulge window derived from SPECIES[sp].art.h, calibrated to WF-3 §1.A species silhouettes
+  const vHalf = Math.max(0.15, Math.min(0.35, artH * 0.72));
+  const defVMin = Math.round((0.5 - vHalf) * 100) / 100;
+  const defVMax = Math.round((0.5 + vHalf) * 100) / 100;
+  switch (id) {
+    case 'acrobatic_black_bass':
+      return { id, thick: 0.16, vMin: 0.22, vMax: 0.78, yShallow: -0.35, yDeep: -0.80, bottomHug: false, uFreq: spId === 'smallmouth' ? 12.0 : 10.5, uAmp: 0.12, uHeadLock: 0.78, yawRate: 11.0, turnRoll: 0.30, mouthX: 0.44 };
+    case 'temperate_open_water_runner':
+      return { id, thick: 0.17, vMin: 0.22, vMax: 0.78, yShallow: -0.90, yDeep: -1.80, bottomHug: false, uFreq: 14.0, uAmp: 0.10, uHeadLock: 0.78, yawRate: 9.0, turnRoll: 0.24, mouthX: 0.44 };
+    case 'bottom_bulldog':
+      return { id, thick: spId === 'drum' ? 0.15 : 0.22, vMin: spId === 'drum' ? 0.18 : 0.24, vMax: spId === 'drum' ? 0.82 : 0.76, yShallow: -1.10, yDeep: -2.60, bottomHug: true, uFreq: 6.2, uAmp: 0.13, uHeadLock: 0.72, yawRate: 5.5, turnRoll: 0.14, mouthX: 0.44 };
+    case 'ambush_sprinter':
+      return { id, thick: 0.11, vMin: 0.32, vMax: 0.68, yShallow: -0.55, yDeep: -1.30, bottomHug: false, uFreq: 15.5, uFreqGlide: 7.5, uAmp: 0.12, uHeadLock: 0.76, yawRate: 12.0, turnRoll: 0.26, mouthX: 0.46 };
+    case 'tailrace_current_darter':
+      return { id, thick: spId === 'gar' ? 0.10 : 0.13, vMin: spId === 'gar' ? 0.35 : 0.26, vMax: spId === 'gar' ? 0.65 : 0.74, yShallow: -0.40, yDeep: -1.10, bottomHug: false, uFreq: 13.5, uAmp: 0.10, uHeadLock: spId === 'gar' ? 0.62 : 0.76, yawRate: 14.0, turnRoll: 0.32, mouthX: spId === 'gar' ? 0.48 : 0.44 };
+    case 'panfish_flutter':
+      return { id, thick: 0.11, vMin: 0.16, vMax: 0.84, yShallow: -0.45, yDeep: -1.00, bottomHug: false, uFreq: 15.5, uAmp: 0.07, uHeadLock: 0.74, yawRate: 15.0, turnRoll: 0.34, mouthX: 0.44 };
+    default:
+      return { id, thick: Math.max(0.10, Math.min(0.22, 0.08 + artH * 0.25)), vMin: defVMin, vMax: defVMax, yShallow: -0.40, yDeep: -1.00, bottomHug: false, uFreq: 10.5, uAmp: 0.11, uHeadLock: 0.76, yawRate: 10.0, turnRoll: 0.25, mouthX: 0.44 };
+  }
+}
+
 // ---------- fish: a painted species plate on a bulged card, alpha-cut to the silhouette, swimming by a body wave ----------
 export function fishMaterial(tex) {
-  return new THREE.ShaderMaterial({
+  const m = new THREE.ShaderMaterial({
     side: THREE.DoubleSide, transparent: false,
-    uniforms: { map: { value: tex }, time: { value: 0 }, swim: { value: 1 }, tint: { value: new THREE.Color(1, 1, 1) }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, light: { value: 1 }, murk: { value: 0 }, murkCol: { value: new THREE.Color(0.2, 0.3, 0.3) } },
-    vertexShader: `uniform float time, swim; varying vec2 vUv; varying vec3 vN;
-      void main(){ vUv = uv; vec3 p = position; float u = uv.x; // 0 tail → 1 head
-        float bend = sin(u * 5.0 - time * 9.0) * (1.0 - u) * (1.0 - u) * 0.12 * swim; p.z += bend;
-        vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }`,
-    fragmentShader: `uniform sampler2D map; uniform vec3 tint, sunDir, murkCol; uniform float light, murk; varying vec2 vUv; varying vec3 vN;
+    uniforms: {
+      map: { value: tex }, time: { value: 0 }, swim: { value: 1 }, tint: { value: new THREE.Color(1, 1, 1) },
+      sunDir: { value: new THREE.Vector3(0, 1, 0) }, light: { value: 1 }, murk: { value: 0 },
+      murkCol: { value: new THREE.Color(0.2, 0.3, 0.3) }, rimCol: { value: new THREE.Color(0.75, 0.84, 0.90) },
+      uFreq: { value: 10.5 }, uAmp: { value: 0.12 }, uHeadLock: { value: 0.78 }, uBendCap: { value: 0.25 },
+    },
+    vertexShader: `uniform float time, swim, uFreq, uAmp, uHeadLock, uBendCap; varying vec2 vUv; varying vec3 vN; varying vec3 vW;
+      void main(){ vUv = uv; vec3 p = position; float u = uv.x; // 0 tail -> 1 head
+        float flex = clamp((uHeadLock - u) / max(0.05, uHeadLock), 0.0, 1.0);
+        float bend = sin(u * 5.0 - time * uFreq) * flex * flex * uAmp * swim;
+        p.z += clamp(bend, -uBendCap, uBendCap);
+        vN = normalize(mat3(modelMatrix) * normal);
+        vec4 w = modelMatrix * vec4(p, 1.0); vW = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `uniform sampler2D map; uniform vec3 tint, sunDir, murkCol, rimCol; uniform float light, murk; varying vec2 vUv; varying vec3 vN; varying vec3 vW;
       void main(){ vec4 c = texture2D(map, vUv); if (c.a < 0.5) discard;
-        float d = 0.65 + 0.45 * max(dot(normalize(vN), normalize(sunDir)), 0.0);
-        vec3 col = mix(c.rgb * tint * d * light, murkCol, murk);
+        vec3 N = normalize(vN); if (!gl_FrontFacing) N = -N;
+        vec3 L = normalize(sunDir); vec3 V = normalize(cameraPosition - vW);
+        float d = 0.62 + 0.45 * max(dot(N, L), 0.0);
+        vec3 H = normalize(L + V);
+        float wet = clamp(1.0 - murk, 0.0, 1.0);
+        float spec = pow(max(dot(N, H), 0.0), 42.0) * 0.28 * wet * light;
+        float rim = pow(1.0 - max(dot(N, V), 0.0), 2.6) * 0.24 * wet * light;
+        vec3 lit = c.rgb * tint * d * light + vec3(1.0, 0.96, 0.88) * spec + rimCol * rim;
+        vec3 col = mix(lit, murkCol, murk);
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
   });
+  m.userData.wetSheen = true;
+  return m;
 }
-// card geometry over the plate's rectangle (aspect w/h), bulged in the middle for body thickness
-export function fishGeo(aspect, thick = 0.18) {
+// card geometry over the plate's rectangle (aspect w/h), bulged in the middle by species archetype thickness and v-window
+export function fishGeo(aspect, thick = 0.18, vMin = 0.22, vMax = 0.78) {
   const g = new THREE.PlaneGeometry(1, 1 / aspect, 24, 8); const p = g.attributes.position, uv = g.attributes.uv;
-  const front = g.clone(); void front;
-  for (let i = 0; i < p.count; i++) { const u = uv.getX(i), v = uv.getY(i); const body = Math.sin(Math.PI * Math.min(1, Math.max(0, (v - 0.22) / 0.56))) * Math.sin(Math.PI * Math.min(1, Math.max(0, (u - 0.08) / 0.84))); p.setZ(i, body * thick / aspect); }
+  const vSpan = Math.max(0.1, vMax - vMin);
+  for (let i = 0; i < p.count; i++) { const u = uv.getX(i), v = uv.getY(i); const body = Math.sin(Math.PI * Math.min(1, Math.max(0, (v - vMin) / vSpan))) * Math.sin(Math.PI * Math.min(1, Math.max(0, (u - 0.08) / 0.84))); p.setZ(i, body * thick / aspect); }
   g.computeVertexNormals();
   const back = g.clone(); const bp = back.attributes.position; for (let i = 0; i < bp.count; i++) bp.setZ(i, -bp.getZ(i)); back.computeVertexNormals();
   // flip winding of the back so both faces point outward
   const bi = back.index.array; for (let i = 0; i < bi.length; i += 3) { const t = bi[i]; bi[i] = bi[i + 2]; bi[i + 2] = t; }
-  return mergeGeo([g, back]);
+  const merged = mergeGeo([g, back]);
+  g.dispose(); back.dispose();
+  merged.userData.thick = thick;
+  merged.userData.vWin = [vMin, vMax];
+  return merged;
 }
 
 // ---------- splash and spray particles ----------

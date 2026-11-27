@@ -7,7 +7,7 @@ import { GFX } from './gl.js';
 import { lakeRes, terrainMaterial, seasonColors, applyLight } from './lake3d.js';
 import { lightFor, makeSky, setC, LOOK } from './sky.js';
 import { makeBoat } from './models.js';
-import { foliageMaterial, pineGeo, hardwoodGeo, cedarGeo, rockGeo, bushGeo, houseGeo, makePrecip, scatter, boathouse, laydown, makeRod, makeLine, makeLure, makeSpray, fishGeo, fishMaterial, shoreTextures, boxUV } from './props.js';
+import { foliageMaterial, pineGeo, hardwoodGeo, cedarGeo, rockGeo, bushGeo, houseGeo, makePrecip, scatter, boathouse, laydown, makeRod, makeLine, makeLure, makeSpray, fishGeo, fishMaterial, fishArchetype, shoreTextures, boxUV } from './props.js';
 import { fishTexture } from './fishtex.js';
 import { disposeTree, geoFromScene, GPU_STATS } from './util3d.js';
 import { MODELS } from './modelpack.js';
@@ -426,7 +426,7 @@ function build(o) {
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, bank, trees, fol, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, lastPhase: '', buttOffX: 0, rodSockets: { rodYaw: 0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, surgeShake: 0 }, fishMesh: null, fishSp: null, fishPainted: false, fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, bank, trees, fol, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, lastPhase: '', buttOffX: 0, rodSockets: { rodYaw: 0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, surgeShake: 0 }, fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 // Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
@@ -1000,25 +1000,68 @@ export function renderSpot3D(o) {
     if (inFight) {
       const fi = F.fight; const [X, Z] = toW(fi.x, fi.y); tension = fi.tension;
       const fm = fishFor(s, fi.sp, fi.w); fm.visible = true;
-      const jumping = fi.jump > 0; const u = jumping ? 1 - fi.jump / 0.7 : 0;
-      const rise = fi.jumpWindup > 0 ? (1 - clamp(fi.jumpWindup / 0.4, 0, 1)) * 0.30 : 0;
-      const yy = jumping ? Math.sin(u * Math.PI) * (0.8 + Math.sqrt(fi.w) * 0.35) : -0.35 - (1 - fi.stamina) * 0.1 + rise;
-      fm.position.set(X, yy, Z); if (jumping) fm.scale.multiplyScalar(1.35); fm.rotation.set(0, Math.atan2(fi.heading >= 0 ? 1 : -1, 0) * 0 + (fi.heading >= 0 ? 0 : Math.PI), jumping ? (u - 0.5) * 1.4 : 0);
-      fm.material.uniforms.swim.value = jumping ? 2.5 : 1 + (fi.surge > 0 ? 1.5 : 0); fm.material.uniforms.murk.value = jumping ? 0 : 0.55;
+      const arch = fm.userData.arch || fishArchetype(fi.sp, SPECIES[fi.sp]);
+      const jumping = fi.jump > 0;
+      const u = jumping ? clamp(1 - fi.jump / 0.7, 0, 1) : 0;
+      const uG = jumping ? clamp(u + 0.16 * Math.sin(2 * Math.PI * u), 0, 1) : 0;
+      let yy;
+      if (jumping) {
+        yy = 4 * uG * (1 - uG) * (0.8 + Math.sqrt(fi.w) * 0.35);
+      } else {
+        const bed = s.bedDepth(X, Z);
+        const stK = clamp(fi.stamina, 0, 1);
+        const deepFloor = arch.bottomHug ? Math.max(-bed + 0.60, arch.yDeep) : arch.yDeep;
+        const baseY = lerp(arch.yShallow, deepFloor, clamp(0.30 + 0.55 * stK + (fi.surge > 0 ? 0.15 : 0), 0, 1));
+        const clampedBase = clamp(baseY, Math.min(-0.25, -bed + 0.45), -0.25);
+        const windK = fi.jumpWindup > 0 ? (1 - clamp(fi.jumpWindup / 0.4, 0, 1)) : 0;
+        yy = windK > 0 ? lerp(clampedBase, -0.20, windK) : clampedBase;
+      }
+      // Smooth heading yaw interpolation (5.5-15 rad/s by archetype) + turn-banking roll
+      const wantYaw = fi.heading >= 0 ? 0 : Math.PI;
+      if (s.fishYaw == null) { s.fishYaw = wantYaw; s.fishRoll = 0; }
+      else {
+        const dYaw = ((wantYaw - s.fishYaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+        const maxStep = arch.yawRate * Math.max(0, o.dt);
+        const step = clamp(dYaw, -maxStep, maxStep);
+        s.fishYaw += step;
+        const turnRate = o.dt > 1e-4 ? clamp(step / Math.max(1e-4, maxStep), -1, 1) : 0;
+        s.fishRoll += (turnRate * arch.turnRoll - s.fishRoll) * Math.min(1, o.dt * 12);
+      }
+      const thrashYaw = jumping && !o.reduced ? Math.sin(s.envTime * 22) * 0.18 : 0;
+      const jumpPitch = jumping ? (0.5 - uG) * 1.15 : 0;
+      fm.position.set(X, yy, Z);
+      if (jumping) { const k = fishLen(fi.sp, fi.w) * 1.35; fm.scale.set(k * 1.06, k * 0.96, k); }
+      fm.rotation.set(jumping ? 0 : s.fishRoll, s.fishYaw + thrashYaw, jumpPitch);
+      fm.updateMatrixWorld(true);
+      fm.material.uniforms.swim.value = jumping ? 1.8 : arch.id === 'temperate_open_water_runner' ? (fi.surge > 0 ? 2.2 : 1.6) : 1 + (fi.surge > 0 ? 1.2 : 0);
+      fm.material.uniforms.murk.value = jumping ? 0 : 0.48;
+      updateFishUniforms(s, fm, lt, o, arch, jumping, fi.surge > 0);
       if (jumping && !s.wasJump) { if (!o.reduced) s.spray.burst(X, 0.05, Z, 70, 2.2, 3.5, 0.09); addRipple(s, X, Z, 1.6); }
       if (!jumping && s.wasJump) { if (!o.reduced) s.spray.burst(X, 0.05, Z, 90, 2.6, 2.8, 0.1); addRipple(s, X, Z, 2); }
       s.wasJump = jumping;
       if (!jumping && !o.reduced && Math.random() < 0.15) addRipple(s, X, Z, 0.5 + (fi.surge > 0 ? 0.7 : 0));
-      targetV.set(X, yy + 0.2, Z); hasTarget = true; sag = clamp(0.5 - tension * 0.6, 0, 0.5);
+      // Anchor line directly to the fish's mouth socket in world space
+      targetV.set(arch.mouthX, 0.02, 0); fm.localToWorld(targetV);
+      s.fishMouth[0] = targetV.x; s.fishMouth[1] = targetV.y; s.fishMouth[2] = targetV.z;
+      hasTarget = true; sag = clamp(0.5 - tension * 0.6, 0, 0.5);
     } else if (F.phase === 'retrieve' && F.follow && F.lureP) {
       // a fish trailing the lure (seen through clear water and in the underwater view)
       const [X, Z] = toW(F.lureP.x + F.follow.ox, F.lureP.y); const dm = (F.lureP.depth || 0) * 0.3048;
       const fm = fishFor(s, F.follow.sp, 2.5); fm.visible = true; fm.position.set(X, -dm - 0.15, Z - 0.9);
+      const arch = fm.userData.arch || fishArchetype(F.follow.sp, SPECIES[F.follow.sp]);
       fm.rotation.set(0, Math.atan2(-X, -Z) + Math.PI / 2 + Math.PI, 0); fm.material.uniforms.swim.value = 0.8; fm.material.uniforms.murk.value = 0.65;
-    } else if (s.fishMesh) { s.fishMesh.visible = false; s.wasJump = false; }
+      updateFishUniforms(s, fm, lt, o, arch, false, false);
+      s.fishYaw = null; s.fishRoll = 0;
+    } else if (s.fishMesh) { s.fishMesh.visible = false; s.wasJump = false; s.fishYaw = null; s.fishRoll = 0; }
     if (F.phase === 'landed' && F.catch) {
-      const fm = fishFor(s, F.catch.sp, F.catch.w); fm.visible = true; fm.position.set(0.25, 1.6, -1.6); fm.rotation.set(0, Math.PI, 0.25); fm.material.uniforms.murk.value = 0; fm.material.uniforms.swim.value = 0.6;
-      targetV.set(0.25, 1.9, -1.6); hasTarget = true; sag = 0;
+      const fm = fishFor(s, F.catch.sp, F.catch.w); fm.visible = true;
+      const arch = fm.userData.arch || fishArchetype(F.catch.sp, SPECIES[F.catch.sp]);
+      fm.position.set(0.25, 1.6, -1.6); fm.rotation.set(0, Math.PI, 0.25); fm.updateMatrixWorld(true);
+      fm.material.uniforms.murk.value = 0; fm.material.uniforms.swim.value = 0.6;
+      updateFishUniforms(s, fm, lt, o, arch, false, false);
+      targetV.set(arch.mouthX, 0.02, 0); fm.localToWorld(targetV);
+      s.fishMouth[0] = targetV.x; s.fishMouth[1] = targetV.y; s.fishMouth[2] = targetV.z;
+      hasTarget = true; sag = 0;
     }
   }
   // rod bend follows the line: toward the target, harder with tension (zero per-frame Vector3 allocations)
@@ -1218,11 +1261,24 @@ export function splash3D(x, y, big, reduced) {
   if (!(reduced != null ? reduced : S3.reduced)) S3.spray.burst(X, 0.05, Z, big ? 60 : 26, big ? 2 : 1.2, big ? 3 : 1.8, big ? 0.08 : 0.05);
 }
 export function clearSpotSpray() { if (S3) S3.spray.clear(); }
+function updateFishUniforms(s, fm, lt, o, arch, jumping, surge) {
+  const u = fm.material.uniforms;
+  u.time.value = o.reduced ? 0 : s.envTime;
+  u.sunDir.value.copy(s.sun.position).normalize();
+  u.light.value = clamp(0.35 + lt.day * 0.75, 0.42, 1.15);
+  setC(u.rimCol.value, [lerp(lt.hor[0], lt.zen[0], 0.4), lerp(lt.hor[1], lt.zen[1], 0.4), lerp(lt.hor[2], lt.zen[2], 0.4)]);
+  u.uFreq.value = (arch.uFreqGlide && !surge && !jumping) ? arch.uFreqGlide : arch.uFreq;
+  u.uAmp.value = arch.uAmp;
+  u.uHeadLock.value = arch.uHeadLock;
+  u.uBendCap.value = jumping ? 0.075 : 0.25;
+}
 function fishFor(s, sp, w) {
   const painted = !!PLATES[sp];
   if (s.fishMesh && s.fishSp === sp && s.fishPainted === painted) { const k = fishLen(sp, w); s.fishMesh.scale.setScalar(k); return s.fishMesh; }
   if (s.fishMesh) { s.scene.remove(s.fishMesh); s.fishMesh.geometry.dispose(); s.fishMesh.material.dispose(); }
-  const t = fishTexture(sp); const m = new THREE.Mesh(fishGeo(t.aspect), fishMaterial(t.tex)); m.renderOrder = 1; s.scene.add(m); s.fishMesh = m; s.fishSp = sp; s.fishPainted = t.painted;
+  const t = fishTexture(sp); const arch = fishArchetype(sp, SPECIES[sp]);
+  const m = new THREE.Mesh(fishGeo(t.aspect, arch.thick, arch.vMin, arch.vMax), fishMaterial(t.tex));
+  m.userData.arch = arch; m.renderOrder = 1; s.scene.add(m); s.fishMesh = m; s.fishSp = sp; s.fishPainted = t.painted;
   s.scene.userData.noRefl = s.scene.userData.noRefl.filter((o) => o.parent).concat([m]);
   m.scale.setScalar(fishLen(sp, w)); return m;
 }
@@ -1381,6 +1437,34 @@ export function spotDebug() {
     },
   };
 }
-export function fishDebug() { const m = S3 && S3.fishMesh; if (!m) return null; m.geometry.computeBoundingBox(); const bb = m.geometry.boundingBox; m.updateMatrixWorld();
+export function fishDebug() {
+  const m = S3 && S3.fishMesh; if (!m) return null;
+  m.geometry.computeBoundingBox(); const bb = m.geometry.boundingBox; m.updateMatrixWorld();
   const pr = (x, y, z) => { const v = new THREE.Vector3(x, y, z).applyMatrix4(m.matrixWorld).project(S3.camera); return [Math.round((v.x + 1) / 2 * innerWidth), Math.round((1 - v.y) / 2 * innerHeight)]; };
-  return { sp: S3.fishSp, painted: !!S3.fishPainted, vis: m.visible, pos: m.position.toArray().map((v) => Math.round(v * 100) / 100), scale: m.scale.x, rot: m.rotation.toArray().slice(0, 3), min: pr(bb.min.x, bb.min.y, 0), max: pr(bb.max.x, bb.max.y, 0), bb: [bb.min.toArray(), bb.max.toArray()] }; }
+  const u = m.material && m.material.uniforms;
+  const arch = m.userData.arch;
+  const lp = S3.line.geometry.attributes.position.array;
+  const le = [lp[lp.length - 3], lp[lp.length - 2], lp[lp.length - 1]];
+  const fm = S3.fishMouth || [0, 0, 0];
+  return {
+    sp: S3.fishSp, painted: !!S3.fishPainted, vis: m.visible,
+    arch: arch ? arch.id : null,
+    thick: m.geometry.userData.thick ?? null,
+    vWin: m.geometry.userData.vWin ? m.geometry.userData.vWin.slice() : null,
+    mouthX: arch ? arch.mouthX : null,
+    mouthWorld: fm.map((v) => Math.round(v * 1000) / 1000),
+    lineEnd: le.map((v) => Math.round(v * 1000) / 1000),
+    mouthLineDist: Math.round(Math.hypot(le[0] - fm[0], le[1] - fm[1], le[2] - fm[2]) * 10000) / 10000,
+    wetSheen: !!(m.material && m.material.userData && m.material.userData.wetSheen),
+    uniforms: u ? {
+      time: Math.round(u.time.value * 1000) / 1000,
+      swim: Math.round(u.swim.value * 100) / 100,
+      light: Math.round(u.light.value * 1000) / 1000,
+      murk: Math.round(u.murk.value * 100) / 100,
+      uFreq: u.uFreq.value, uAmp: u.uAmp.value, uHeadLock: u.uHeadLock.value, uBendCap: u.uBendCap.value,
+      sunDir: u.sunDir.value.toArray().map((v) => Math.round(v * 1000) / 1000),
+    } : null,
+    pos: m.position.toArray().map((v) => Math.round(v * 100) / 100), scale: m.scale.x, rot: m.rotation.toArray().slice(0, 3),
+    min: pr(bb.min.x, bb.min.y, 0), max: pr(bb.max.x, bb.max.y, 0), bb: [bb.min.toArray(), bb.max.toArray()],
+  };
+}

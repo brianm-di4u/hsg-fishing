@@ -210,9 +210,10 @@ export function drawSpot(ctx, R, SR, dt, opts) {
     const f = F.fight; const fx = X(f.x), fy = Y(f.y);
     const len = clamp(34 + 16 * Math.sqrt(f.w), 34, 120) * Math.min(1, R.w / 700 + 0.3);
     if (f.jump > 0) {
-      const u = 1 - f.jump / 0.7; const h = Math.sin(u * Math.PI) * 70;
+      const u = clamp(1 - f.jump / 0.7, 0, 1); const uG = clamp(u + 0.16 * Math.sin(2 * Math.PI * u), 0, 1);
+      const h = 4 * uG * (1 - uG) * 70;
       ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(fx, fy, len * 0.4, len * 0.12, 0, 0, 7); ctx.fill();
-      drawFish(ctx, f.sp, fx, fy - h, len * 1.5, { dir: f.heading >= 0 ? 1 : -1, rot: (u - 0.5) * 1.4 * (f.heading >= 0 ? 1 : -1), dpr: opts.dpr });
+      drawFish(ctx, f.sp, fx, fy - h, len * 1.5, { dir: f.heading >= 0 ? 1 : -1, rot: (uG - 0.5) * 1.15 * (f.heading >= 0 ? 1 : -1), dpr: opts.dpr });
       lureS = { x: fx + (f.heading >= 0 ? 1 : -1) * len * 0.45, y: fy - h };
     } else {
       drawShadow(ctx, fx, fy, len, f.ang + Math.PI + f.heading * 0.6);

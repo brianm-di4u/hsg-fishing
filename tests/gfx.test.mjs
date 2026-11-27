@@ -895,4 +895,97 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: '3D live fish shader uniforms, nose-up jump pitch, mouth line anchor, eased heading yaw, and 6 biological archetypes (W3-S1-01 / W4-S1-02)',
+    async run(t) {
+      // 1. Midday Largemouth (acrobatic_black_bass): live uniforms, wet sheen, nose-up launch -> nose-down plunge, 0.075 jump bend cap, mouth-socket line anchor, smooth yaw ease
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' } });
+      await ready3d(t);
+      await fishAt(t, 'h-channel');
+      await castTo(t, 0.5, 0.42);
+      await t.game('pause');
+      await t.game('act', 'forceBite', 'largemouth', 5.2);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { tension: 0.55, dist: 38, x: 0.48, y: 0.44, heading: 1, stamina: 0.85, jump: 0, jumpWindup: 0, surge: 0, surgeT: 99, jumpT: 99 } } });
+      await t.waitFrames(3);
+      const s1 = await t.state();
+      await t.waitFrames(6);
+      const s2 = await t.state();
+      const f1 = s1.gfx.fish3d, f2 = s2.gfx.fish3d;
+      t.equal(f2.arch, 'acrobatic_black_bass', 'largemouth maps to acrobatic_black_bass archetype');
+      t.equal(f2.wetSheen, true, 'fishMaterial includes wet scale sheen and grazing rim');
+      t.expect(f2.uniforms && f2.uniforms.time > f1.uniforms.time, `fishMaterial time uniform advances live (${f1.uniforms && f1.uniforms.time} -> ${f2.uniforms && f2.uniforms.time})`);
+      t.expect(Math.hypot(...f2.uniforms.sunDir) > 0.98 && f2.uniforms.sunDir[1] < 0.999, `fishMaterial sunDir synced to s.sun (${JSON.stringify(f2.uniforms.sunDir)})`);
+      t.expect(f2.uniforms.light >= 0.85 && f2.uniforms.light <= 1.15, `daytime fishMaterial light uniform in [0.85, 1.15] (${f2.uniforms.light})`);
+      t.expect(f2.mouthLineDist < 0.02, `fight s.line anchored to mouth socket (err=${f2.mouthLineDist} m)`);
+      t.expect(f2.pos[1] <= -0.35 && f2.pos[1] >= -0.85, `bass fight depth inside [-0.80, -0.35] m (${f2.pos[1]} m)`);
+
+      // Heading reversal eases smoothly (~11 rad/s) instead of snapping 180 deg in 1 frame
+      await t.game('setState', { fish: { fight: { heading: -1 } } });
+      await t.waitFrames(1);
+      const sTurn1 = await t.state();
+      const yawMid = Math.abs(sTurn1.gfx.fish3d.rot[1]);
+      t.expect(yawMid > 0.01 && yawMid < Math.PI - 0.05, `heading reversal eases smoothly instead of 1-frame 180-deg snap (|yaw|=${yawMid.toFixed(3)} rad)`);
+
+      // Launch phase of jump (jump=0.60 -> u=0.14): POSITIVE nose-up pitch, 0.075 Z-bend cap (CD-WF4-08), mouth-socket line anchor
+      await t.game('setState', { fish: { fight: { heading: 1, jump: 0.60, x: 0.48, y: 0.42 } } });
+      await t.waitFrames(4);
+      const sLaunch = await t.state();
+      t.expect(sLaunch.gfx.fish3d.rot[2] > 0.20, `jump launch pitches nose-UP (rotZ=${sLaunch.gfx.fish3d.rot[2].toFixed(3)} > 0)`);
+      t.equal(sLaunch.gfx.fish3d.uniforms.uBendCap, 0.075, 'CD-WF4-08: jump clamps Z-bend to 0.075 protecting painted plates');
+      t.expect(sLaunch.gfx.fish3d.mouthLineDist < 0.02, `jump s.line anchored to mouth socket (err=${sLaunch.gfx.fish3d.mouthLineDist} m)`);
+      varied(t, await t.shot('52f-jump-nose-up-mouth', { wait: false }), 'nose-up 3D jump with mouth-anchored line');
+
+      // Plunge phase of jump (jump=0.10 -> u=0.86): NEGATIVE nose-down re-entry
+      await t.game('setState', { fish: { fight: { jump: 0.10 } } });
+      await t.waitFrames(2);
+      const sPlunge = await t.state();
+      t.expect(sPlunge.gfx.fish3d.rot[2] < -0.20, `jump re-entry pitches nose-DOWN (rotZ=${sPlunge.gfx.fish3d.rot[2].toFixed(3)} < 0)`);
+
+      // Reduced motion freezes fishMaterial time uniform cleanly
+      await t.game('setState', { settings: { motion: 'reduced' }, fish: { fight: { jump: 0 } } });
+      await t.waitFrames(2);
+      const sRed = await t.state();
+      t.equal(sRed.gfx.fish3d.uniforms.time, 0, 'reduced motion freezes fishMaterial time uniform at 0');
+      await t.game('setState', { settings: { motion: 'full' } });
+
+      // Landed fish keeps mouth-socket line anchor
+      await t.game('act', 'land');
+      await t.waitFrames(2);
+      const sLand = await t.state();
+      t.expect(sLand.gfx.fish3d && sLand.gfx.fish3d.mouthLineDist < 0.02, `landed s.line anchored to mouth socket (err=${sLand.gfx.fish3d && sLand.gfx.fish3d.mouthLineDist} m)`);
+      await t.game('act', 'release');
+
+      // 2. Archetype bulge, depth, headLock & mouthX diversity: deep bottom_bulldog channelCat vs slender gar vs tall bluegill
+      await castTo(t, 0.5, 0.42);
+      await t.game('act', 'forceBite', 'channelCat', 12);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { tension: 0.55, dist: 40, x: 0.5, y: 0.44, stamina: 0.9, jump: 0, jumpWindup: 0, surge: 0, surgeT: 99, jumpT: 99 } } });
+      await t.waitFrames(2);
+      const fCat = (await t.state()).gfx.fish3d;
+      t.equal(fCat.arch, 'bottom_bulldog', 'channelCat maps to bottom_bulldog');
+      t.equal(fCat.thick, 0.22, 'channelCat uses 0.22 bulldog bulge');
+      t.expect(fCat.pos[1] < -1.5, `channelCat fights deep (${fCat.pos[1]} m < -1.5 m)`);
+      t.equal(fCat.uniforms.uFreq, 6.2, 'channelCat uses low-frequency 6.2 bulldog sweep');
+
+      await t.game('setState', { fish: { fight: { sp: 'gar', w: 8 } } });
+      await t.waitFrames(2);
+      const fGar = (await t.state()).gfx.fish3d;
+      t.equal(fGar.arch, 'tailrace_current_darter', 'gar maps to tailrace_current_darter');
+      t.equal([fGar.thick, fGar.mouthX, fGar.uniforms.uHeadLock], [0.10, 0.48, 0.62], 'gar uses 0.10 slender bulge, 0.48 snout mouthX, and 0.62 rigid snout lock');
+
+      await t.game('setState', { fish: { fight: { sp: 'bluegill', w: 0.6 } } });
+      await t.waitFrames(2);
+      const fBg = (await t.state()).gfx.fish3d;
+      t.equal(fBg.arch, 'panfish_flutter', 'bluegill maps to panfish_flutter');
+      t.equal([fBg.thick, fBg.vWin[0], fBg.vWin[1], fBg.uniforms.uFreq, fBg.uniforms.uAmp], [0.11, 0.16, 0.84, 15.5, 0.07], 'bluegill uses tall-disc [0.16, 0.84] window and rapid 15.5 Hz flutter');
+
+      // 3. Dusk light attenuation: fish darkens cleanly at 7:37 PM March dusk (never full-bright 1.0)
+      await t.game('setState', { day: { month: 3, clock: 19 * 60 + 37 } });
+      await t.waitFrames(2);
+      const fDusk = (await t.state()).gfx.fish3d;
+      t.expect(fDusk.uniforms.light >= 0.42 && fDusk.uniforms.light <= 0.55, `dusk fishMaterial light attenuates into [0.42, 0.55] (${fDusk.uniforms.light})`);
+      await t.game('resume');
+    },
+  },
 ];
