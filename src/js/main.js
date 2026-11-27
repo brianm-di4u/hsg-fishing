@@ -23,7 +23,7 @@ const TICK = 1 / 60;
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 const L = { W: 0, H: 0, dpr: 1, portrait: false, wide: true, hud: 56, view: null, map: null, mapKey: '', R: null, SR: null, pts: [] };
-const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false };
+const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false };
 G.paused = false;
 
 // ---------- boot ----------
@@ -52,6 +52,10 @@ setTimeout(() => { initGL().then(() => { resize(); kick(); }); loadPlates().then
 function flushInputs() {
   st.ptr = null;
   st.btnPtr = null;
+  st.btnX0 = 0;
+  st.btnDrag = false;
+  st.steerPtr = null;
+  st.steerDir = 0;
   st.downAt = 0;
   st.keys = {};
   fishing.CHARGE.start = null;
@@ -592,6 +596,12 @@ document.getElementById('btn-sound').addEventListener('click', (e) => {
 
 // ---------- pointer input ----------
 const toLocal = (px, py) => (gl3dSpot() ? (screenToSpot(px, py) || { x: -1, y: -1 }) : { x: (px - L.R.x) / L.R.w, y: (py - L.R.y) / L.R.h });
+function applyNonMouseRod() {
+  if (st.steerDir) { fishing.setRod(st.steerDir); return true; }
+  const kd = (st.keys.right ? 1 : 0) - (st.keys.left ? 1 : 0);
+  if (kd) { fishing.setRod(kd); return true; }
+  return false;
+}
 function pDown(px, py, fromButton, at = performance.now()) {
   const S = G.S, F = S.fish; if (!F || S.ui.modal) return;
   if (F.phase === 'aim') { if (!fromButton) { const p = toLocal(px, py); if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1) return; fishing.aimAt(p.x, p.y); } fishing.beginCharge(true, at); }
@@ -602,13 +612,14 @@ function pDown(px, py, fromButton, at = performance.now()) {
 function pMove(px, py) {
   const S = G.S, F = S.fish; if (!F) return;
   if (F.phase === 'aim' && F.charge != null) { const p = toLocal(px, py); fishing.aimAt(p.x, p.y); }
-  if (F.phase === 'fight' && F.reel) rodFrom(px);
+  if (F.phase === 'fight') rodFrom(px);
 }
-function pUp(at = performance.now()) {
+function pUp(at = performance.now(), keepMouseSteer = false) {
   const S = G.S, F = S.fish; if (!F) return;
   if (F.phase === 'aim' && F.charge != null) fishing.releaseCharge(at);
   const quick = F.phase === 'retrieve' && st.downAt && performance.now() - st.downAt < 170; st.downAt = 0;
-  F.reel = false; if (F.phase === 'fight') fishing.setRod(0);
+  F.reel = false;
+  if (F.phase === 'fight' && !keepMouseSteer && !applyNonMouseRod()) fishing.setRod(0);
   if (quick) fishing.setHook(); // a quick tap twitches the lure
   ui.renderFishbar(); statusHint();
 }
@@ -620,14 +631,83 @@ cv.addEventListener('pointerdown', (e) => {
   if (S.scene === 'map') { mapPick(e.clientX, e.clientY); return; }
   if (S.scene === 'fish') { e.preventDefault(); st.ptr = e.pointerId; pDown(e.clientX, e.clientY, false, e.timeStamp); }
 });
-cv.addEventListener('pointermove', (e) => { if (G.S.scene === 'fish' && st.ptr === e.pointerId) pMove(e.clientX, e.clientY); });
-const up = (e) => { if (G.S.scene === 'fish' && st.ptr === e.pointerId) { st.ptr = null; pUp(e.timeStamp); } };
+cv.addEventListener('pointermove', (e) => {
+  const S = G.S;
+  if (S.scene !== 'fish' || !S.fish || S.ui.modal) return;
+  if (st.ptr === e.pointerId) { pMove(e.clientX, e.clientY); ui.renderFishbar(); return; }
+  if (e.pointerType !== 'touch' && S.fish.phase === 'fight' && !st.steerDir && !st.btnDrag && !st.keys.left && !st.keys.right) {
+    rodFrom(e.clientX);
+    ui.renderFishbar();
+  }
+});
+cv.addEventListener('pointerleave', (e) => {
+  const S = G.S;
+  if (e.pointerType !== 'touch' && S.scene === 'fish' && S.fish && S.fish.phase === 'fight' && st.ptr == null && !applyNonMouseRod()) {
+    fishing.setRod(0);
+    ui.renderFishbar();
+  }
+});
+const up = (e) => {
+  if (G.S.scene === 'fish' && st.ptr === e.pointerId) {
+    st.ptr = null;
+    const keepMouse = e.type === 'pointerup' && e.pointerType !== 'touch';
+    if (keepMouse && G.S.fish && G.S.fish.phase === 'fight') rodFrom(e.clientX);
+    pUp(e.timeStamp, keepMouse);
+  }
+};
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-// the big action button mirrors Space
+// Fight Control Bar & action button (multi-touch steering pads + horizontal drag on #action)
 const fishbar = document.getElementById('fishbar');
-fishbar.addEventListener('pointerdown', (e) => { if (e.target.closest('#action')) { e.preventDefault(); st.btnPtr = e.pointerId; try { e.target.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ } pDown(0, 0, true, e.timeStamp); } });
-fishbar.addEventListener('pointerup', (e) => { if (st.btnPtr === e.pointerId) { st.btnPtr = null; pUp(e.timeStamp); } });
-fishbar.addEventListener('pointercancel', (e) => { if (st.btnPtr === e.pointerId) { st.btnPtr = null; pUp(); } });
+fishbar.addEventListener('pointerdown', (e) => {
+  const pad = e.target.closest('.btn.steer');
+  if (pad) {
+    e.preventDefault();
+    st.steerPtr = e.pointerId;
+    st.steerDir = Number(pad.dataset.steer) || 0;
+    try { pad.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    if (G.S.scene === 'fish' && G.S.fish && G.S.fish.phase === 'fight' && !G.S.ui.modal) {
+      fishing.setRod(st.steerDir);
+      ui.renderFishbar();
+      kick();
+    }
+    return;
+  }
+  const actBtn = e.target.closest('#action');
+  if (actBtn) {
+    e.preventDefault();
+    st.btnPtr = e.pointerId;
+    st.btnX0 = e.clientX;
+    st.btnDrag = false;
+    try { actBtn.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    pDown(e.clientX, e.clientY, true, e.timeStamp);
+  }
+});
+fishbar.addEventListener('pointermove', (e) => {
+  if (st.btnPtr === e.pointerId && G.S.scene === 'fish' && G.S.fish && G.S.fish.phase === 'fight' && !G.S.ui.modal && !st.steerDir) {
+    const dx = e.clientX - st.btnX0;
+    if (Math.abs(dx) > 6 || st.btnDrag) {
+      st.btnDrag = true;
+      fishing.setRod(clamp(dx / Math.max(44, L.W * 0.16), -1, 1));
+      ui.renderFishbar();
+    }
+  }
+});
+const fishbarUp = (e) => {
+  if (st.steerPtr === e.pointerId) {
+    st.steerPtr = null;
+    st.steerDir = 0;
+    if (G.S.scene === 'fish' && G.S.fish && G.S.fish.phase === 'fight' && !applyNonMouseRod()) fishing.setRod(0);
+    ui.renderFishbar();
+    return;
+  }
+  if (st.btnPtr === e.pointerId) {
+    st.btnPtr = null;
+    st.btnDrag = false;
+    pUp(e.type === 'pointerup' ? e.timeStamp : performance.now(), false);
+  }
+};
+fishbar.addEventListener('pointerup', fishbarUp);
+fishbar.addEventListener('pointercancel', fishbarUp);
 
 // ---------- keyboard ----------
 function buttonDeferSpace() {
@@ -669,14 +749,22 @@ window.addEventListener('keydown', (e) => {
     if (k.startsWith('Arrow')) {
       e.preventDefault();
       if (F.phase === 'aim') { const d = 0.03; fishing.aimAt(F.aim.x + (k === 'ArrowRight' ? d : k === 'ArrowLeft' ? -d : 0), F.aim.y + (k === 'ArrowDown' ? d : k === 'ArrowUp' ? -d : 0)); kick(); }
-      else if (F.phase === 'fight') { if (k === 'ArrowLeft') fishing.setRod(-1); if (k === 'ArrowRight') fishing.setRod(1); }
+      else if (F.phase === 'fight') {
+        if (k === 'ArrowLeft') { st.keys.left = true; fishing.setRod(-1); ui.renderFishbar(); }
+        if (k === 'ArrowRight') { st.keys.right = true; fishing.setRod(1); ui.renderFishbar(); }
+      }
     }
   }
 });
 window.addEventListener('keyup', (e) => {
+  if (e.key === 'ArrowLeft') st.keys.left = false;
+  if (e.key === 'ArrowRight') st.keys.right = false;
   const S = G.S; if (S.scene !== 'fish' || !S.fish || S.ui.modal) return;
   if (e.key === ' ' || e.key === 'Spacebar') { if (buttonDeferSpace()) return; e.preventDefault(); pUp(e.timeStamp); }
-  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') fishing.setRod(0);
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    if (!applyNonMouseRod()) fishing.setRod(0);
+    ui.renderFishbar();
+  }
 });
 
 // ---------- test hooks ----------
@@ -711,7 +799,7 @@ function isIdle() {
 }
 function rects() {
   const r = (sel) => { const el = document.querySelector(sel); if (!el || el.hidden) return null; const b = el.getBoundingClientRect(); return b.width ? { x: b.x, y: b.y, w: b.width, h: b.height } : null; };
-  return { water: L.R, sonar: L.SR, points: L.pts.map((p) => ({ id: p.id, x: p.x, y: p.y })), action: r('#action'), card: r('#card'), mapbar: r('#mapbar'), portrait: L.portrait, wide: L.wide,
+  return { water: L.R, sonar: L.SR, points: L.pts.map((p) => ({ id: p.id, x: p.x, y: p.y })), action: r('#action'), steerLeft: r('#steer-left'), steerRight: r('#steer-right'), card: r('#card'), mapbar: r('#mapbar'), portrait: L.portrait, wide: L.wide,
     toScreen: G.S.fish ? null : null };
 }
 

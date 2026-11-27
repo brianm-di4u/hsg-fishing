@@ -250,23 +250,74 @@ export function renderCard() {
   el.hidden = false;
 }
 
-// ---------- fishing bar ----------
+// ---------- fishing bar (mounted once and patched in-place so pointer capture never detaches) ----------
+let fbEls = null;
+function ensureFishbar(bar) {
+  if (fbEls && bar.contains(fbEls.action)) return fbEls;
+  bar.innerHTML = `<button type="button" class="btn lure" data-act="lureMenu" aria-label="Change lure (L)"><span class="lname"></span><small class="lcol"></small></button>
+    <div class="segs" role="group" aria-label="Retrieve speed">
+      <button type="button" class="seg" data-act="speed" data-v="slow" title="Slow retrieve (1)">Slow</button>
+      <button type="button" class="seg" data-act="speed" data-v="med" title="Med retrieve (2)">Med</button>
+      <button type="button" class="seg" data-act="speed" data-v="fast" title="Fast retrieve (3)">Fast</button>
+    </div>
+    <div class="fight-row" role="group" aria-label="Fight controls">
+      <button id="steer-left" type="button" class="btn steer steer-l" data-steer="-1" aria-label="Pull rod left" aria-pressed="false" hidden><span aria-hidden="true">◀</span><span>Pull Left</span></button>
+      <button id="action" type="button" class="btn action" aria-label="Hold to cast (Space)">Hold to cast</button>
+      <button id="steer-right" type="button" class="btn steer steer-r" data-steer="1" aria-label="Pull rod right" aria-pressed="false" hidden><span>Pull Right</span><span aria-hidden="true">▶</span></button>
+    </div>
+    <button type="button" class="btn ghost leave" data-act="leave" aria-label="Back to the map (Esc)">Map</button>`;
+  fbEls = {
+    lure: bar.querySelector('.btn.lure'),
+    lname: bar.querySelector('.btn.lure .lname'),
+    lcol: bar.querySelector('.btn.lure .lcol'),
+    segsWrap: bar.querySelector('.segs'),
+    segs: [...bar.querySelectorAll('.seg')],
+    steerL: bar.querySelector('#steer-left'),
+    action: bar.querySelector('#action'),
+    steerR: bar.querySelector('#steer-right'),
+    leave: bar.querySelector('.btn.leave'),
+  };
+  return fbEls;
+}
 export function renderFishbar() {
   const S = G.S, F = S.fish; if (!F) return;
   const lure = LURES[F.lure];
   const D = S.day, T = S.event ? TIERS[S.event.tier] : null;
   const slack = D && T && !T.free ? D.end - D.clock - runHome() : 999;
   const urgent = slack <= 15;
-  const label = { aim: 'Hold to cast', flight: 'Casting', retrieve: F.reel ? 'Reeling' : 'Hold to reel', bite: 'SET!', fight: F.reel ? 'Reeling' : 'Hold to reel', landed: 'Landed!', lost: 'Lost it', snag: 'Snagged', back: 'Reeling in' }[F.phase] || 'Wait';
-  const sp = (k, t) => `<button class="seg ${F.speed === k ? 'on' : ''}" aria-pressed="${F.speed === k}" data-act="speed" data-v="${k}" title="${t} retrieve (${k === 'slow' ? 1 : k === 'med' ? 2 : 3})">${t}</button>`;
-  const bar = $('#fishbar');
-  const mapLabel = urgent ? `Back to the map — check-in alert (${Math.max(0, slack)} min slack) (Esc)` : 'Back to the map (Esc)';
+  const inFight = F.phase === 'fight';
   const canSwap = ['aim', 'back'].includes(F.phase);
-  const html = `<button class="btn lure" data-act="lureMenu" aria-label="Change lure (L)" ${canSwap ? '' : 'disabled'}><span class="lname">${esc(lure.short)}</span><small>${esc(F.color)}</small></button>
-    <div class="segs" role="group" aria-label="Retrieve speed">${sp('slow', 'Slow')}${sp('med', 'Med')}${sp('fast', 'Fast')}</div>
-    <button id="action" class="btn action ph-${F.phase}" aria-label="${label} (Space)">${label}</button>
-    <button class="btn ghost leave${urgent ? ' urgent' : ''}" data-act="leave" aria-label="${mapLabel}" ${canSwap ? '' : 'disabled'}>Map</button>`;
-  if (bar.dataset.h !== html) { bar.innerHTML = html; bar.dataset.h = html; }
+  const label = { aim: 'Hold to cast', flight: 'Casting', retrieve: F.reel ? 'Reeling' : 'Hold to reel', bite: 'SET!', fight: F.reel ? 'Reeling' : 'Hold to reel', landed: 'Landed!', lost: 'Lost it', snag: 'Snagged', back: 'Reeling in' }[F.phase] || 'Wait';
+  const bar = $('#fishbar');
+  const els = ensureFishbar(bar);
+  bar.classList.toggle('in-fight', inFight);
+  els.lure.hidden = inFight;
+  els.lure.disabled = !canSwap;
+  if (els.lname.textContent !== lure.short) els.lname.textContent = lure.short;
+  if (els.lcol.textContent !== F.color) els.lcol.textContent = F.color;
+  els.segsWrap.hidden = inFight;
+  for (const b of els.segs) {
+    const on = b.dataset.v === F.speed;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+  const rodL = inFight && F.rod < -0.25;
+  const rodR = inFight && F.rod > 0.25;
+  els.steerL.hidden = !inFight;
+  els.steerR.hidden = !inFight;
+  els.steerL.classList.toggle('active', rodL);
+  els.steerL.setAttribute('aria-pressed', String(rodL));
+  els.steerR.classList.toggle('active', rodR);
+  els.steerR.setAttribute('aria-pressed', String(rodR));
+  const actCls = `btn action ph-${F.phase}`;
+  if (els.action.className !== actCls) els.action.className = actCls;
+  if (els.action.textContent !== label) els.action.textContent = label;
+  const actAria = `${label} (Space)`;
+  if (els.action.getAttribute('aria-label') !== actAria) els.action.setAttribute('aria-label', actAria);
+  const mapLabel = urgent ? `Back to the map — check-in alert (${Math.max(0, slack)} min slack) (Esc)` : 'Back to the map (Esc)';
+  els.leave.disabled = !canSwap;
+  els.leave.classList.toggle('urgent', urgent);
+  if (els.leave.getAttribute('aria-label') !== mapLabel) els.leave.setAttribute('aria-label', mapLabel);
 }
 export function status(text) { const el = $('#status'); if (el.textContent !== text) el.textContent = text || ''; el.hidden = !text; }
 export function announce(text) { const el = $('#live'); el.textContent = ''; setTimeout(() => { el.textContent = text; }, 30); }
@@ -583,7 +634,7 @@ R.help = () => `<div class="page help"><header class="page-h"><button class="btn
     <tr><td>Reel</td><td>Hold anywhere (or the big button)</td><td>Hold Space</td></tr>
     <tr><td>Twitch the lure</td><td>Quick tap while reeling</td><td>Enter</td></tr>
     <tr><td>Set the hook</td><td>Tap when you see “!”</td><td>Space or Enter</td></tr>
-    <tr><td>Fight</td><td>Hold to reel; drag left/right to steer the rod</td><td>Hold Space; Left/Right arrows</td></tr>
+    <tr><td>Fight</td><td>Hold to reel; move mouse or hold Pull Left/Right pads to steer (even while easing off)</td><td>Hold Space; Left/Right arrows</td></tr>
     <tr><td>Lure / speed</td><td>Buttons</td><td>L · 1 2 3</td></tr>
     <tr><td>Map / pause</td><td>Map button / menu</td><td>Esc · M mutes</td></tr></tbody></table></section>
   <section class="card"><h3>The fight</h3><p>Keep the tension marker in the <b>GOOD</b> zone. Too long in <b>DANGER</b> snaps the line; too long in <b>SLACK</b> and the fish throws the hook. When a bass <b>jumps</b>, ease off but stay tight. Pull the rod <b>against</b> the way the fish swims (the arrow beside it) to tire it faster.</p></section>

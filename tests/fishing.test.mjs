@@ -755,4 +755,136 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'decoupled fight steering across mouse, touch Fight Control Bar, and keyboard',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, seed: 53 });
+      await fishAt(t, 'h-hump');
+      await t.game('pause');
+      await hookFish(t, 'largemouth', 5.0);
+      await t.game('setState', { fish: { fight: { dist: 70, stamina: 1, heading: 1, surge: 0, surgeT: 99, jumpT: 99 } } });
+      const lay = await t.game('act', 'layout');
+
+      // 1. Contextual Fight Control Bar hides inert Lure & Slow/Med/Fast and shows >=48px Pull Left/Right flanking >=64px #action
+      const barInfo = await t.page.evaluate(() => ({
+        inFight: document.getElementById('fishbar').classList.contains('in-fight'),
+        lureHidden: document.querySelector('#fishbar .btn.lure').hidden,
+        segsHidden: document.querySelector('#fishbar .segs').hidden,
+        steerLHidden: document.getElementById('steer-left').hidden,
+        steerRHidden: document.getElementById('steer-right').hidden,
+      }));
+      t.equal(barInfo, { inFight: true, lureHidden: true, segsHidden: true, steerLHidden: false, steerRHidden: false }, 'Fight Control Bar replaces inert Lure/Slow/Med/Fast with steering pads');
+      t.expect(lay.steerLeft && lay.steerLeft.w >= 48 && lay.steerLeft.h >= 48, `Pull Left pad >= 48 px (${lay.steerLeft && lay.steerLeft.w}x${lay.steerLeft && lay.steerLeft.h})`);
+      t.expect(lay.steerRight && lay.steerRight.w >= 48 && lay.steerRight.h >= 48, `Pull Right pad >= 48 px (${lay.steerRight && lay.steerRight.w}x${lay.steerRight && lay.steerRight.h})`);
+      t.expect(lay.action && lay.action.w >= 64 && lay.action.h >= 64, `Hold to Reel button >= 64 px (${lay.action && lay.action.w}x${lay.action && lay.action.h})`);
+      await t.shot('12d-fight-controls');
+
+      // 2. In-place #fishbar patching preserves the #action DOM node across reel toggle (no pointer-capture destruction)
+      const sameActionNode = await t.page.evaluate(() => {
+        const a0 = document.getElementById('action');
+        window.__game.act('reel', true);
+        const a1 = document.getElementById('action');
+        window.__game.act('reel', false);
+        const a2 = document.getElementById('action');
+        return a0 === a1 && a1 === a2;
+      });
+      t.equal(sameActionNode, true, '#action DOM node is patched in-place without innerHTML rebuild');
+
+      if (t.viewport === 'desktop') {
+        // 3A. Desktop mouse: continuous canvas pointermove steers while easing off (!F.reel), survives mouseup, and zeroes on pointerleave
+        const cx = lay.water.x + lay.water.w * 0.5;
+        const cy = lay.water.y + lay.water.h * 0.5;
+        await t.page.mouse.move(cx - lay.water.w * 0.35, cy);
+        let s = await t.state();
+        t.equal(s.fish.reel, false, 'desktop hover-steer works while NOT reeling');
+        t.expect(s.fish.rod < -0.8, `hovering left steers rod left without reeling (${s.fish.rod.toFixed(2)})`);
+        // Press, drag right, release mouse button -> rod stays steered right while easing off
+        await t.page.mouse.down();
+        await t.page.mouse.move(cx + lay.water.w * 0.35, cy);
+        s = await t.state();
+        t.equal(s.fish.reel, true, 'mousedown reels');
+        t.expect(s.fish.rod > 0.8, `dragging right steers rod right (${s.fish.rod.toFixed(2)})`);
+        await t.page.mouse.up();
+        s = await t.state();
+        t.equal(s.fish.reel, false, 'mouseup eases off reel');
+        t.expect(s.fish.rod > 0.8, `mouseup preserves mouse rod steering while easing off (${s.fish.rod.toFixed(2)})`);
+        // Moving mouse left after mouseup continues steering left without reeling
+        await t.page.mouse.move(cx - lay.water.w * 0.35, cy);
+        s = await t.state();
+        t.expect(s.fish.reel === false && s.fish.rod < -0.8, `hovering left after mouseup steers left (${s.fish.rod.toFixed(2)})`);
+        // Leaving canvas zeroes mouse rod steering
+        await t.page.evaluate(() => {
+          document.getElementById('cv').dispatchEvent(new PointerEvent('pointerleave', { pointerId: 1, pointerType: 'mouse', bubbles: false }));
+        });
+        s = await t.state();
+        t.equal(s.fish.rod, 0, 'pointerleave zeroes mouse rod steering');
+      } else {
+        // 3B. Mobile touch: Fight Control Bar pads steer without reeling, support multi-touch reel release while steering, and #action supports horizontal drag steering
+        const res = await t.page.evaluate(() => {
+          const padL = document.getElementById('steer-left');
+          const padR = document.getElementById('steer-right');
+          const act = document.getElementById('action');
+          const rl = padL.getBoundingClientRect();
+          const rr = padR.getBoundingClientRect();
+          const ra = act.getBoundingClientRect();
+          // Hold Pull Left without reeling
+          padL.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 10, pointerType: 'touch', clientX: rl.x + rl.width / 2, clientY: rl.y + rl.height / 2, bubbles: true }));
+          const s1 = window.__game.getState().fish;
+          // Multi-touch: press #action with second finger, then release #action while still holding Pull Left
+          act.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 11, pointerType: 'touch', clientX: ra.x + ra.width / 2, clientY: ra.y + ra.height / 2, bubbles: true }));
+          const s2 = window.__game.getState().fish;
+          act.dispatchEvent(new PointerEvent('pointerup', { pointerId: 11, pointerType: 'touch', clientX: ra.x + ra.width / 2, clientY: ra.y + ra.height / 2, bubbles: true }));
+          const s3 = window.__game.getState().fish;
+          padL.dispatchEvent(new PointerEvent('pointerup', { pointerId: 10, pointerType: 'touch', clientX: rl.x + rl.width / 2, clientY: rl.y + rl.height / 2, bubbles: true }));
+          const s4 = window.__game.getState().fish;
+          // Hold Pull Right without reeling
+          padR.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 12, pointerType: 'touch', clientX: rr.x + rr.width / 2, clientY: rr.y + rr.height / 2, bubbles: true }));
+          const s5 = window.__game.getState().fish;
+          padR.dispatchEvent(new PointerEvent('pointerup', { pointerId: 12, pointerType: 'touch', clientX: rr.x + rr.width / 2, clientY: rr.y + rr.height / 2, bubbles: true }));
+          // Horizontal drag on #action steers smoothly while reeling
+          const ax = ra.x + ra.width / 2, ay = ra.y + ra.height / 2;
+          act.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 13, pointerType: 'touch', clientX: ax, clientY: ay, bubbles: true }));
+          act.dispatchEvent(new PointerEvent('pointermove', { pointerId: 13, pointerType: 'touch', clientX: ax - 70, clientY: ay, bubbles: true }));
+          const s6 = window.__game.getState().fish;
+          act.dispatchEvent(new PointerEvent('pointermove', { pointerId: 13, pointerType: 'touch', clientX: ax + 70, clientY: ay, bubbles: true }));
+          const s7 = window.__game.getState().fish;
+          act.dispatchEvent(new PointerEvent('pointerup', { pointerId: 13, pointerType: 'touch', clientX: ax + 70, clientY: ay, bubbles: true }));
+          const s8 = window.__game.getState().fish;
+          return {
+            padLNoReel: [s1.reel, s1.rod],
+            multiBoth: [s2.reel, s2.rod],
+            multiReleaseReelKeepsSteer: [s3.reel, s3.rod],
+            padLRelease: [s4.reel, s4.rod],
+            padRNoReel: [s5.reel, s5.rod],
+            dragLeft: [s6.reel, s6.rod],
+            dragRight: [s7.reel, s7.rod],
+            dragRelease: [s8.reel, s8.rod],
+          };
+        });
+        t.equal(res.padLNoReel, [false, -1], 'Pull Left pad steers left without reeling');
+        t.equal(res.multiBoth, [true, -1], 'multi-touch holds reel + Pull Left together');
+        t.equal(res.multiReleaseReelKeepsSteer, [false, -1], 'releasing reel keeps Pull Left steering active');
+        t.equal(res.padLRelease, [false, 0], 'releasing Pull Left zeroes rod');
+        t.equal(res.padRNoReel, [false, 1], 'Pull Right pad steers right without reeling');
+        t.expect(res.dragLeft[0] === true && res.dragLeft[1] <= -0.9, `horizontal drag left on #action steers left (${res.dragLeft[1].toFixed(2)})`);
+        t.expect(res.dragRight[0] === true && res.dragRight[1] >= 0.9, `horizontal drag right on #action steers right (${res.dragRight[1].toFixed(2)})`);
+        t.equal(res.dragRelease, [false, 0], 'releasing #action drag stops reeling and zeroes rod');
+      }
+
+      // 4. Phase end restores regular #fishbar controls and zeroes rod
+      await t.game('act', 'land');
+      let s = await t.state();
+      t.equal(s.fish.rod, 0, 'landing zeroes F.rod');
+      await t.game('act', 'release');
+      const afterBar = await t.page.evaluate(() => ({
+        inFight: document.getElementById('fishbar').classList.contains('in-fight'),
+        lureHidden: document.querySelector('#fishbar .btn.lure').hidden,
+        segsHidden: document.querySelector('#fishbar .segs').hidden,
+        steerLHidden: document.getElementById('steer-left').hidden,
+        steerRHidden: document.getElementById('steer-right').hidden,
+      }));
+      t.equal(afterBar, { inFight: false, lureHidden: false, segsHidden: false, steerLHidden: true, steerRHidden: true }, 'resolving fight restores Lure/Speed controls and hides steering pads');
+      await t.game('resume');
+    },
+  },
 ];

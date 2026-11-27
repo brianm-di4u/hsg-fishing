@@ -151,7 +151,7 @@ export function cast(x, y, acc = 1) {
   ly = clamp(ly, 0.03, 0.9);
   F.lastAcc = Math.round(acc * 100) / 100;
   F.flight = { x0: ROD.x, y0: ROD.y, x1: lx, y1: ly, t: 0, dur: 0.45 + 0.45 * d / maxD, bank };
-  F.phase = 'flight'; F.wet = 0; F.stillT = 0; F.twitchCd = 0; F.grassT = 0; F.fouled = false; F.follow = null; F.reel = false;
+  F.phase = 'flight'; F.wet = 0; F.stillT = 0; F.twitchCd = 0; F.grassT = 0; F.fouled = false; F.follow = null; F.reel = false; F.rod = 0;
   S.day.casts++;
   bus.emit('cast', F.flight);
   return true;
@@ -188,7 +188,7 @@ export function tickFish(dt) {
     case 'fight': fight(dt); break;
     case 'snag': case 'lost': case 'back': {
       F.waitT -= dt;
-      if (F.waitT <= 0) { F.phase = 'aim'; F.lureP = null; F.fight = null; F.bite = null; bus.emit('ready'); }
+      if (F.waitT <= 0) { F.phase = 'aim'; F.lureP = null; F.fight = null; F.bite = null; F.rod = 0; bus.emit('ready'); }
       break;
     }
     default: break;
@@ -432,7 +432,7 @@ function fight(dt) {
 
 function lose(why) {
   const S = G.S, F = S.fish, f = F.fight;
-  F.phase = 'lost'; F.waitT = 1.4; F.reel = false;
+  F.phase = 'lost'; F.waitT = 1.4; F.reel = false; F.rod = 0;
   const txt = { snap: 'Snap! Too much tension broke the line.', thrown: 'Slack line: it threw the hook.', pulled: 'It jumped and pulled the hook. Ease off when it jumps.', spooled: 'Spooled! It ran out all 190 ft of line.' }[why];
   say(txt, 2);
   F.lost = { why, sp: f.sp };
@@ -444,7 +444,7 @@ function lose(why) {
 export function land() {
   const S = G.S, F = S.fish, f = F.fight; if (!f) return;
   const fish = { sp: f.sp, w: f.w, lure: F.lure, color: F.color, spot: F.spot, t: S.day.clock, lake: S.day.lake };
-  F.phase = 'landed'; F.catch = fish; F.reel = false;
+  F.phase = 'landed'; F.catch = fish; F.reel = false; F.rod = 0;
   logCatch(fish);
   const sp = S.day.spots[F.spot]; if (sp) sp.pressure += 0.18;
   endCast(2 + 2, 'catch');
@@ -456,7 +456,7 @@ export function resolveCatch(keep) {
   const S = G.S, F = S.fish; if (!F || F.phase !== 'landed') return null;
   let res = { kept: false };
   if (keep) { const r = keepFish(F.catch); res = { kept: r.ok, ...r }; }
-  F.catch = null; F.fight = null; F.phase = 'aim'; F.lureP = null;
+  F.catch = null; F.fight = null; F.phase = 'aim'; F.lureP = null; F.rod = 0;
   bus.emit('resolved', res);
   if (timeUp()) bus.emit('timeup');
   return res;
