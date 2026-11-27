@@ -71,7 +71,7 @@ function build(lakeId, month) {
     bridges.add(g);
   }
   scene.add(bridges);
-  const boat = makeBoat(); boat.scale.setScalar(4.5); scene.add(boat);
+  const boat = makeBoat(); boat.scale.setScalar(4.5); boat.visible = false; scene.add(boat);
   const wake = makeWake(80); scene.add(wake);
   const lights = [new THREE.HemisphereLight(0xbfd6ff, 0x3a4a2a, 1.2), new THREE.DirectionalLight(0xffffff, 2)];
   lights.forEach((l) => scene.add(l));
@@ -134,8 +134,9 @@ export function renderMap3D(o) {
   }
   hemi.intensity = 0.5 + mapAmbI * 0.9;
   m.lastLight = { day: lt.day, moon: lt.moon, ambI: mapAmbI, dirI: dir.intensity, hemiI: hemi.intensity };
-  // boat and wake
-  const b = o.boat; m.boat.position.set(b.x, 0.25, b.y); m.boat.rotation.set(0, -b.ang, 0);
+  // boat and wake: hide 3D boat mesh when the crisp 2D HUD boat icon renders (W2-P-N03), keeping 3D wake active for runs
+  const b = o.boat; m.boat.visible = o.showBoat3D === true;
+  m.boat.position.set(b.x, 0.25, b.y); m.boat.rotation.set(0, -b.ang, 0);
   if (o.run) {
     if (m.lastRun !== o.run) { m.wake.reset(); m.lastRun = o.run; }
     m.boat.rotation.z = 0.08; m.boat.position.y = 0.6;
@@ -143,6 +144,7 @@ export function renderMap3D(o) {
   } else m.boat.rotation.z = 0;
   m.wake.update(m.time, 2.2, 2.5, 11, 0.3);
   m.wake.material.uniforms.light.value = 0.4 + lt.day * 0.6;
+  m.wakeActive = !!o.run;
   // camera: ease toward the boat during a run, back to the framing afterwards
   const want = o.run && !o.reduced ? 1 : 0; m.follow += (want - m.follow) * Math.min(1, o.dt * 2.2);
   if (m.base) {
@@ -172,4 +174,4 @@ export function mapScalePx() {
   const a = projectMap(t.x, t.z), b = projectMap(t.x + 50, t.z); return Math.hypot(b[0] - a[0], b[1] - a[1]) / 50;
 }
 export function dropMap() { if (M) { disposeTree(M.scene); M = null; } }
-export function mapDebug() { return M && { pos: M.camera.position.toArray().map(Math.round), base: M.base && { d: Math.round(M.base.d), off: [M.base.offX, M.base.offY] }, box: M.box, p: projectMap(500, 300), light: M.lastLight || null }; }
+export function mapDebug() { return M && { pos: M.camera.position.toArray().map(Math.round), base: M.base && { d: Math.round(M.base.d), off: [M.base.offX, M.base.offY] }, box: M.box, p: projectMap(500, 300), light: M.lastLight || null, boat3dVisible: !!M.boat.visible, wakeActive: !!M.wakeActive }; }

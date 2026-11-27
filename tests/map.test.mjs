@@ -287,4 +287,55 @@ export const tests = [
       await t.shot('35c-journal-landmarks');
     },
   },
+  {
+    name: '3D map hides duplicate 3D boat, offsets parked boat 18-22 px toward open water, and skips 2D night veil (W2-P-N03)',
+    async run(t) {
+      // 1. Lake Hamilton parked at ramp: 3D m.boat is hidden and parked 2D boat is offset 18-22 px toward open water
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await waitFor(t, (q) => q.gfx && q.gfx.map3d && !q.gfx.loading, 15000, 'Hamilton 3D map ready');
+      await t.waitFrames(3);
+      let s = await t.state();
+      t.equal(s.gfx.dbg && s.gfx.dbg.boat3dVisible, false, '3D m.boat is hidden while crisp 2D HUD boat marker renders');
+      let lay = await t.game('act', 'layout');
+      const bRamp = lay.mapOverlay && lay.mapOverlay.boat;
+      t.expect(!!bRamp && bRamp.parked === true && bRamp.at === 'ramp', `parked boat telemetry reported at ramp (${JSON.stringify(bRamp)})`);
+      t.expect(bRamp.offsetPx >= 18 && bRamp.offsetPx <= 22, `parked ramp boat offset 18-22 px clear of anchor icon (${bRamp.offsetPx} px)`);
+      t.equal(bRamp.boat3dVisible, false, 'overlay telemetry confirms 3D boat hidden');
+      await t.shot('50d-parked-offset-ramp');
+
+      // 2. During an active 3D boat run: 3D m.boat stays hidden, 3D m.wake stays active, and 2D boat tracks exact route position (offset 0)
+      await t.game('act', 'runTo', 'h-garvan');
+      await t.waitFrames(4);
+      lay = await t.game('act', 'layout');
+      const bRun = lay.mapOverlay && lay.mapOverlay.boat;
+      t.expect(!!bRun && bRun.parked === false && bRun.offsetPx === 0, `running boat tracks exact path without parked offset (${JSON.stringify(bRun)})`);
+      t.equal([bRun.boat3dVisible, bRun.wakeActive], [false, true], '3D run hides duplicate 3D hull while keeping 3D wake active');
+      await t.shot('50e-run3d-no-ghost', { wait: false });
+      await t.game('act', 'finishAnim');
+      await t.waitFrames(2);
+
+      // 3. Parked at h-garvan spot: 2D boat offsets 18-22 px toward open water leaving cover pictogram 100% uncovered
+      lay = await t.game('act', 'layout');
+      const bSpot = lay.mapOverlay && lay.mapOverlay.boat;
+      t.expect(!!bSpot && bSpot.parked === true && bSpot.at === 'h-garvan', `boat parked at h-garvan (${JSON.stringify(bSpot)})`);
+      t.expect(bSpot.offsetPx >= 18 && bSpot.offsetPx <= 22, `parked spot boat offset 18-22 px clear of cover pictogram (${bSpot.offsetPx} px)`);
+      const overlap = (a, b) => a && b && a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+      for (const lbl of lay.mapOverlay.labels) {
+        t.expect(!overlap(lbl, lay.mapOverlay.exclusions.boat), `label "${lbl.text}" clears offset parked boat`);
+      }
+      await t.shot('50f-parked-offset-spot');
+
+      // 4. Ch. 1 March dusk (7:42 PM, isNight===true): 3D map holds ambI >= 0.48 and skips 2D night veil overlay
+      await quick(t, { lake: 'catherine', month: 3, tier: 'club', hour: 19 * 60 + 42, weather: { sky: 'clear' } });
+      await waitFor(t, (q) => q.gfx && q.gfx.map3d && q.gfx.dbg && q.gfx.dbg.light, 15000, 'Catherine 3D dusk map ready');
+      await t.waitFrames(2);
+      s = await t.state();
+      t.expect(s.gfx.dbg.light.ambI >= 0.48, `3D dusk map holds twilight floor ambI >= 0.48 (${s.gfx.dbg.light.ambI})`);
+      const veilAlpha = await t.page.evaluate(() => {
+        const cv = document.getElementById('cv');
+        return cv.getContext('2d').getImageData(4, 4, 1, 1).data[3];
+      });
+      t.equal(veilAlpha, 0, '3D dusk map does not stack redundant 2D night veil');
+    },
+  },
 ];
