@@ -51,6 +51,12 @@ function noteHTML(n) {
   if (!n) return '';
   return `<aside class="note"><h3>${uiSvg('anchor', 16)} Dock Note</h3><p class="q">${esc(n.q)} <b>${esc(n.a)}.</b></p><p>${esc(n.text)}</p><p class="src">Source: ${esc(n.source)}${n.claim ? ' <span class="badge">claim</span>' : ''}</p></aside>`;
 }
+function aboutFactsCard() {
+  return `<section class="card about-facts"><h3>About Facts &amp; Estimates</h3>
+    <p><b>Real Hot Springs &amp; Arkansas facts:</b> lake sizes, dam history, climate normals, species lists, statewide limits, state records and Dock Notes come from the project's research files and audited trivia bank.</p>
+    <p><b>Game estimates:</b> water temperatures, fish weights, spawn windows beyond the sourced crappie values, bite odds and Carpenter Dam generation schedules are game logic. Lake Catherine's non-trout species follow the Ouachita River list.</p>
+    <p><b>Game fiction:</b> fishing spots, launch ramps, Razorstone Tackle, livewell checks, tournament rules, purses and the angler field are fictional.</p></section>`;
+}
 
 // ---------- scene switching ----------
 export function renderScene() {
@@ -95,7 +101,7 @@ R.title = () => {
     </nav>
     ${saveNotice ? `<p class="save-notice" role="status">${saveNotice}</p>` : ''}
     ${noteHTML(n)}
-    <p class="credit">Hot Springs Games · MIT · Facts from the project's research files; spots, ramps, events and anglers are fictional. Species plates, title, weigh-in and dam art were generated with AI image tools.</p>
+    <p class="credit">Hot Springs Games · MIT · Facts from the project's research files; spots, ramps, rules, purses, anglers and estimates are game fiction. Species plates, title, weigh-in and dam art were generated with AI image tools.</p>
   </div>`;
 };
 
@@ -304,7 +310,7 @@ export function renderCard() {
     .sort((a, b) => a.d - b.d)
     .slice(0, 2)
     .map((o) => o.lm);
-  if (sp.id === 'ramp') extra.push(`${esc(L.ramp.name)} (fictional ramp). Weigh-in is here.`);
+  if (sp.id === 'ramp') extra.push(`${esc(L.ramp.name)}. Launch and weigh-in are here.`);
   else {
     if (S.event && S.event.chapter === 'ch1' && !S.profile.onboarded && sp.id === 'c-bluff') {
       extra.push('<span class="partner-note"><span class="badge partner">Partner pick</span> Prespawn rock point, snag-safe and clear of dam closure.</span>');
@@ -312,7 +318,7 @@ export function renderCard() {
     extra.push(`${esc(ty.label)} · about ${sp.depth} ft · cover: ${esc(ty.cover.join(', ') || 'open water')}.`);
     if (sp.note) extra.push(esc(sp.note));
     if (sp.marker) extra.push(`Cedar brush pile near Island Marker ${sp.marker}.`);
-    if (sp.type === 'tailrace') extra.push(`Generation board (fictional): ${D.gen.map(([a, b]) => `${fmtClock(a)}–${fmtClock(b)}`).join(', ')}.${generating() ? ' <b>Generating now: closed.</b>' : ''}`);
+    if (sp.type === 'tailrace') extra.push(`Generation board: ${D.gen.map(([a, b]) => `${fmtClock(a)}–${fmtClock(b)}`).join(', ')}.${generating() ? ' <b>Generating now: closed.</b>' : ''}`);
     if (sp.type === 'grass') extra.push('Hydrilla and milfoil: treble-hook lures foul here; weedless baits come through.');
     if (D.eagle && D.eagle.spot === sp.id) extra.push('<b>A bald eagle is circling here.</b>');
     if (st.scan && D.clock < st.scan.until) {
@@ -754,10 +760,10 @@ R.results = () => {
     const lm = limits();
     head = 'Day on the water';
     body = `<p>You kept ${lm.bass} black bass and ${lm.crappie} crappie (${W(bag.raw)}) and caught ${S.day.caught} fish in all.</p>
-      <div class="card warden"><h3>Livewell check</h3><p>A wildlife officer (fictional) checks your livewell at the ramp: ${lm.bass} black bass (${lm.small} smallmouth), ${lm.crappie} crappie. <b>All legal.</b></p><p class="sm">${esc(LIMITS_TEXT)}</p></div>`;
+      <div class="card warden"><h3>Livewell check</h3><p>A wildlife officer checks your livewell at the ramp: ${lm.bass} black bass (${lm.small} smallmouth), ${lm.crappie} crappie. <b>All legal.</b></p><p class="sm">${esc(LIMITS_TEXT)}</p></div>`;
   } else {
     head = o.champion ? 'Champion!' : `${ord(o.rank)} of ${o.of}`;
-    body = `<p class="big">${E.kind === 'campaign' ? `Payout ${fmtMoney(o.payout)}${o.bigPot ? ` + big-fish pot ${fmtMoney(o.bigPot)}` : ''}` : `Payout would be ${fmtMoney(o.payout)}`} <span class="sm">(fictional purse)</span></p>`;
+    body = `<p class="big">${E.kind === 'campaign' ? `Payout ${fmtMoney(o.payout)}${o.bigPot ? ` + big-fish pot ${fmtMoney(o.bigPot)}` : ''}` : `Payout would be ${fmtMoney(o.payout)}`}</p>`;
     if (ch && !o.champion) {
       if (o.passed) body += `<p class="banner win">${ch.gate ? `${esc(ch.gate)} is open: on to ${esc(LAKES[CHAPTERS.find((c) => c.id === o.next).lake].name)}.` : o.next ? `Qualified: ${esc(CHAPTERS.find((c) => c.id === o.next).event)} is next.` : 'Cleared!'}</p>`;
       else body += `<p class="banner">You needed top ${ch.need}. Try the event again with a new day on the water.</p>`;
@@ -765,14 +771,14 @@ R.results = () => {
     if (o.champion) body += `<div class="trophy" aria-hidden="true">${CHAMPION_CUP_SVG}</div><p class="banner win">You won the Ouachita Classic Championship. The whole river chain, from Remmel Dam to Blakely Mountain, is yours.</p>`;
     if (ch && ch.side && o.rank <= 3 && !o.dq) body += '<p>Side-trip money in the bank. The eagles say hello.</p>';
   }
-  const n = nextNote();
+  const n = o.champion ? null : nextNote();
   return `<div class="page res"><h2>${head}</h2>${body}
     <div class="row center">
       ${E.kind === 'campaign' ? `${!o.passed && ch && !ch.side ? `<button class="btn primary" data-act="play" data-ch="${ch.id}" autofocus>Try again</button>` : ''}
         ${o.passed && o.next ? `<button class="btn primary" data-act="play" data-ch="${o.next}" autofocus>Next: ${esc(CHAPTERS.find((c) => c.id === o.next).event)}</button>` : ''}
         <button class="btn ${o.champion || (ch && ch.side) ? 'primary' : ''}" data-act="go" data-to="campaign">River Chain</button><button class="btn" data-act="go" data-to="shop">Tackle shop</button>`
       : `<button class="btn primary" data-act="again" autofocus>Fish again</button><button class="btn" data-act="go" data-to="title">Title</button>`}
-    </div>${noteHTML(n)}${P.money ? `<p class="sm center">Bank: ${fmtMoney(P.money)}</p>` : ''}</div>`;
+    </div>${n ? noteHTML(n) : ''}${P.money ? `<p class="sm center">Bank: ${fmtMoney(P.money)}</p>` : ''}</div>`;
 };
 
 R.shop = () => {
@@ -782,7 +788,7 @@ R.shop = () => {
   const lures = Object.entries(LURE_PRICES).map(([id, pr]) => `<li class="shop-row"><div><b>${esc(LURES[id].name)}</b><p>${esc(LURES[id].tip)}</p></div>
     ${P.lures.includes(id) ? '<span class="owned">Owned</span>' : `<button class="btn" data-act="buy" data-id="${id}" ${P.money < pr ? 'disabled' : ''}>Buy ${fmtMoney(pr)}</button>`}</li>`).join('');
   return `<div class="page"><header class="page-h"><button class="btn ghost back" data-act="go" data-to="campaign">← River Chain</button><h2>Razorstone Tackle</h2><span class="money">${fmtMoney(P.money)}</span></header>
-    <p class="lede">A fictional bait shop, named for novaculite: Latin for "razor stone." Upgrades and lures carry through the campaign; Quick and Free modes use your upgrades and every lure.</p>
+    <p class="lede">Named for Hot Springs novaculite — Latin for "razor stone." Upgrades and lures carry through the campaign; Quick and Free modes use your upgrades and every lure.</p>
     <h3>Upgrades</h3><ul class="shop">${up}</ul><h3>Lures</h3><ul class="shop">${lures}</ul></div>`;
 };
 
@@ -815,9 +821,9 @@ R.journal = () => {
   const visCount = Object.keys(visMap).length;
   const tabs = [['species', 'Species'], ['records', 'Records & rules'], ['events', 'Sightings'], ['landmarks', `Landmarks (${visCount}/${TOTAL_LANDMARKS})`], ['notes', 'Dock Notes'], ['history', 'History']];
   let body = '';
-  if (tab === 'species') body = `<ul class="species">${Object.entries(SPECIES).map(([id, sp]) => { const e = J.species[id]; return `<li class="${e ? 'got' : ''}"><canvas data-fish="${id}" width="96" height="44" aria-hidden="true"></canvas><div><b>${e ? esc(sp.name) : '???'}</b><small>${e ? `${e.n} caught · best ${W(e.best)} · ${e.lakes.map((l) => LAKES[l].short).join(', ')}` : esc(speciesHint(id, sp))}</small></div></li>`; }).join('')}</ul><p class="sm">Weights are game estimates; only species our sources list for each lake appear there.</p>`;
+  if (tab === 'species') body = `<ul class="species">${Object.entries(SPECIES).map(([id, sp]) => { const e = J.species[id]; return `<li class="${e ? 'got' : ''}"><canvas data-fish="${id}" width="96" height="44" aria-hidden="true"></canvas><div><b>${e ? esc(sp.name) : '???'}</b><small>${e ? `${e.n} caught · best ${W(e.best)} · ${e.lakes.map((l) => LAKES[l].short).join(', ')}` : esc(speciesHint(id, sp))}</small></div></li>`; }).join('')}</ul><p class="sm">Weights are game estimates; only species documented for each lake appear there. See Records &amp; rules for details.</p>`;
   if (tab === 'records') body = `<table class="board"><caption>Arkansas state records (AGFC)</caption><thead><tr><th>Species</th><th>Weight</th><th>Water</th><th>Date</th></tr></thead><tbody>${STATE_RECORDS.map((r) => `<tr><td>${esc(r.sp)}</td><td>${esc(r.w)}</td><td>${esc(r.water)}</td><td>${esc(r.date)}</td></tr>`).join('')}</tbody></table>
-    <p>${esc(RECORD_RULE)}</p><p>No state records come from the Hot Springs lakes in our sources, and AGFC does not appear to publish per-lake records.</p><h3>Limits</h3><p>${esc(LIMITS_TEXT)}</p>`;
+    <p>${esc(RECORD_RULE)}</p><p>No Arkansas state records are listed from these four Hot Springs lakes, and AGFC does not publish per-lake records.</p><h3>Limits</h3><p>${esc(LIMITS_TEXT)}</p>${aboutFactsCard()}`;
   if (tab === 'events') {
     const evs = [
       ['eagle', 'Bald eagle circling', EVENT_TEXT.eagle, 'Lakes: Ouachita, DeGray · Season: Dec–Feb.'],
@@ -863,9 +869,9 @@ R.help = () => `<div class="page help"><header class="page-h"><button class="btn
     <tr><td>Lure / speed</td><td>Buttons</td><td>L · 1 2 3</td></tr>
     <tr><td>Map / pause</td><td>Map button / menu</td><td>Esc · M mutes</td></tr></tbody></table></section>
   <section class="card"><h3>The fight</h3><p>Keep the tension marker in the <b>GOOD</b> zone. Too long in <b>DANGER</b> snaps the line; too long in <b>SLACK</b> and the fish throws the hook. When a bass <b>jumps</b>, ease off but stay tight. Pull the rod <b>against</b> the way the fish swims (follow the <b>PULL</b> cue beside it) to tire it faster.</p></section>
-  <section class="card"><h3>Reading the water</h3><p>Fish follow water temperature: crappie move shallow from about 56°F, bass and bream a few degrees warmer, catfish warmest. Outside their spawn, fish hold deep or on brush. Summer heat pushes fish deep at midday; dawn and dusk bring them up. Clear water favors natural colors; muddy water favors chartreuse, black/blue and lures that thump. Treble hooks snag brush and foul in grass; weedless baits don't. Keep the lure at the fish's depth: the sonar strip shows the bottom and your lure.</p>
-    <p class="sm"><b>Game estimates:</b> water temperatures, fish weights, spawn windows beyond the sourced crappie values, bite odds and the generation schedule are game logic. Spots, ramps, events, payouts, tournament rules and anglers are fictional. Lake facts, climate normals, species lists and statewide limits come from the project's research files.</p></section>
+  <section class="card"><h3>Reading the water</h3><p>Fish follow water temperature: crappie move shallow from about 56°F, bass and bream a few degrees warmer, catfish warmest. Outside their spawn, fish hold deep or on brush. Summer heat pushes fish deep at midday; dawn and dusk bring them up. Clear water favors natural colors; muddy water favors chartreuse, black/blue and lures that thump. Treble hooks snag brush and foul in grass; weedless baits don't. Keep the lure at the fish's depth: the sonar strip shows the bottom and your lure.</p></section>
   <section class="card"><h3>Rules</h3><p>Tournaments: five black bass, culling allowed; late check-in costs 1 lb a minute and more than 15 minutes forfeits that day's weight and big fish (DQ); ties break by big fish, and identical bags share rank. Free Fish uses Arkansas statewide limits. ${esc(LIMITS_TEXT)}</p></section>
+  ${aboutFactsCard()}
 </div>`;
 
 R.settings = () => {

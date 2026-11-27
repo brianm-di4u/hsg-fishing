@@ -234,7 +234,7 @@ export function limits() {
 export function keepInfo(fish) {
   const S = G.S, T = TIERS[S.event.tier], lw = S.day.livewell, sp = SPECIES[fish.sp], lm = limits();
   if (T.derby) {
-    if (!DERBY_OK(fish.sp)) return { ok: false, why: 'Derby rules (fictional): game fish only, so no catfish, bream, trout or rough fish.' };
+    if (!DERBY_OK(fish.sp)) return { ok: false, why: 'Derby rules: game fish only — no catfish, bream, trout or rough fish.' };
     if (lw.length && lw[0].w >= fish.w) return { ok: false, why: `Your derby fish (${lw[0].w.toFixed(2)} lb) is bigger.` };
     return { ok: true, cull: lw[0] || null };
   }

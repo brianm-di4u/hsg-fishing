@@ -281,4 +281,105 @@ export const tests = [
       await t.shot('34c-champion-lodge-glass', { wait: false });
     },
   },
+  {
+    name: 'regional voice provenance consolidation, clean Champion! celebration, and audited Dock Notes (W1-S1-03)',
+    async run(t) {
+      // 1. Title credit consolidates provenance alongside plain AI-art disclosure (CD-WF0-02)
+      await t.game('scene', 'title');
+      const creditTxt = (await t.page.locator('#scene-title .credit').innerText()).trim();
+      t.expect(/rules, purses, anglers and estimates/i.test(creditTxt), `Title credit consolidates provenance (${creditTxt})`);
+      t.expect(/Species plates, title, weigh-in and dam art were generated with AI image tools\./.test(creditTxt), 'Title credit preserves plain AI-art disclosure');
+
+      // 2. Help & Journal consolidate provenance into dedicated About Facts & Estimates cards
+      await t.game('scene', 'help');
+      const helpCard = t.page.locator('#scene-help .about-facts');
+      t.equal(await helpCard.count(), 1, 'Help renders dedicated About Facts & Estimates card');
+      const helpCardTxt = await helpCard.innerText();
+      t.expect(/About Facts & Estimates/.test(helpCardTxt) && /Game estimates/i.test(helpCardTxt) && /fictional/i.test(helpCardTxt), 'Help About Facts & Estimates card consolidates facts, estimates, and fiction');
+
+      await t.game('scene', 'journal');
+      const spTabTxt = await t.page.locator('#scene-journal').innerText();
+      t.expect(!/our sources/i.test(spTabTxt), 'Journal Species tab omits "our sources" developer wording');
+      await t.page.locator('[data-act="jtab"][data-v="records"]').click();
+      const jRecCard = t.page.locator('#scene-journal .about-facts');
+      t.equal(await jRecCard.count(), 1, 'Journal Records & rules tab renders About Facts & Estimates card');
+      const jRecTxt = await t.page.locator('#scene-journal').innerText();
+      t.expect(/About Facts & Estimates/.test(jRecTxt), 'Journal About Facts & Estimates heading visible');
+      t.expect(!/in our sources|our sources/i.test(jRecTxt), 'Journal Records & rules tab omits "in our sources" developer footnotes');
+
+      // 3. Audited Dock Notes inlined in runtime bundle (29 active notes, hs-0136 retired, hs-0131 updated, hs-0140 verbatim)
+      const notesInfo = await t.page.evaluate(() => {
+        const d = typeof DOCK_NOTES !== 'undefined' ? DOCK_NOTES : null; // eslint-disable-line no-undef
+        const list = d ? d.notes : [];
+        return {
+          from: d && d.from,
+          count: list.length,
+          has136: list.some((n) => n.id === 'hs-0136'),
+          n131: list.find((n) => n.id === 'hs-0131') || null,
+          n140: list.find((n) => n.id === 'hs-0140') || null,
+        };
+      });
+      t.equal(notesInfo.count, 29, 'runtime DOCK_NOTES contains 29 audited notes');
+      t.equal(notesInfo.has136, false, 'retired hs-0136 absent from runtime DOCK_NOTES (CD-WF6-02)');
+      t.expect(notesInfo.n131 && !/According to Wikipedia/i.test(notesInfo.n131.q), `hs-0131 question updated per Decision 31 (${notesInfo.n131 && notesInfo.n131.q})`);
+      t.equal(notesInfo.n140 && notesInfo.n140.a, 'Texas-rigged Zoom Speed Craw', 'hs-0140 wording preserved verbatim per Decision 97');
+      await t.page.locator('[data-act="jtab"][data-v="notes"]').click();
+      t.expect(/\/\s*29\s+Dock Notes collected/.test(await t.page.locator('#scene-journal .notes-count').innerText()), 'Journal Dock Notes counter reflects 29 audited notes');
+
+      // 4. Active Briefing, Map cards (ramp & tailrace), Derby refusal, and Shop strip inline "(fictional ...)" and "in our sources"
+      await t.game('newGame', { mode: 'campaign', chapter: 'ch1', seed: 12 });
+      await t.page.locator('#scene-briefing details.facts-drawer summary').click();
+      const briefTxt = await t.page.locator('#scene-briefing').innerText();
+      t.expect(!/fictional/i.test(briefTxt) && !/in our sources/i.test(briefTxt), 'Ch. 1 Briefing & Lake Facts omit inline fictional / in our sources footnotes');
+      await t.page.locator('#scene-briefing [data-act="launch"]').click();
+      await waitFor(t, (q) => q.scene === 'map', 2000, 'Ch. 1 map');
+      t.expect(/water \d+° est\./.test(await t.page.locator('#hud-wx').innerText()), 'HUD keeps clean est. water-temp chip');
+      await t.game('act', 'select', 'ramp');
+      const rampTxt = await t.page.locator('#card').innerText();
+      t.expect(!/fictional/i.test(rampTxt), `Ramp card omits "(fictional ramp)" (${rampTxt})`);
+      await t.game('act', 'select', 'c-tail');
+      const tailTxt = await t.page.locator('#card').innerText();
+      t.expect(!/fictional/i.test(tailTxt) && /Generation board:/.test(tailTxt), `Tailrace card omits "(fictional)" (${tailTxt})`);
+
+      await t.game('scene', 'shop');
+      const shopTxt = await t.page.locator('#scene-shop').innerText();
+      t.expect(!/fictional/i.test(shopTxt) && /razor stone/i.test(shopTxt), 'Razorstone Tackle omits "A fictional bait shop" while keeping novaculite voice');
+
+      await quick(t, { lake: 'degray', month: 1, tier: 'derby', seed: 4 });
+      const derbyRefusal = await t.game('act', 'keepInfo', { sp: 'blueCat', w: 20 });
+      t.expect(!derbyRefusal.ok && !/fictional/i.test(derbyRefusal.why || ''), `Derby refusal omits "(fictional)" (${derbyRefusal.why})`);
+
+      // 5. Free Fish Warden Results & non-champion Results omit inline "(fictional)" while keeping Dock Note on non-champion Results
+      await quick(t, { mode: 'free', lake: 'hamilton', month: 5, seed: 8 });
+      await t.game('act', 'endDay'); await t.game('act', 'finishAnim');
+      await t.page.locator('[data-act="finish"]').click();
+      const freeResTxt = await t.page.locator('#scene-results').innerText();
+      t.expect(/A wildlife officer checks your livewell/.test(freeResTxt) && !/fictional/i.test(freeResTxt) && !/our sources/i.test(freeResTxt), 'Free Fish Warden check omits inline "(fictional)" and "our sources"');
+      t.equal(await t.page.locator('#scene-results .note').count(), 1, 'Free Fish Results still shows a Dock Note');
+
+      await t.game('setState', { profile: { campaign: { unlocked: ['ch1'] } } });
+      await t.game('newGame', { mode: 'campaign', chapter: 'ch1', seed: 5, start: true });
+      for (const w of [4, 4, 4, 4, 4]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+      await t.game('act', 'endDay'); await t.game('act', 'finishAnim');
+      await t.page.locator('[data-act="finish"]').click();
+      const ch1ResTxt = await t.page.locator('#scene-results').innerText();
+      t.expect(/Payout \$/.test(ch1ResTxt) && !/fictional/i.test(ch1ResTxt), 'Tournament Results omits "(fictional purse)"');
+      t.equal(await t.page.locator('#scene-results .note').count(), 1, 'Non-champion Results still renders a Dock Note');
+
+      // 6. Champion! victory celebration omits Dock Note clutter and "(fictional purse)" (CD-WF1-02)
+      await t.game('setState', { profile: { campaign: { unlocked: ['ch1', 'ch2', 'ch3', 'ch4'] } } });
+      await t.seed(5);
+      await t.game('newGame', { mode: 'campaign', chapter: 'ch4', seed: 5, start: true });
+      for (let d = 0; d < 2; d++) {
+        for (const w of [7, 7, 7, 7, 7]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+        await t.game('act', 'endDay'); await t.game('act', 'finishAnim');
+        if (d === 0) { await t.page.locator('[data-act="nextDay"]').click(); await t.game('act', 'start'); }
+      }
+      await t.page.locator('[data-act="finish"]').click();
+      const champTxt = await t.page.locator('#scene-results').innerText();
+      t.expect(/Champion!/.test(champTxt) && !/fictional/i.test(champTxt), 'Champion! omits "(fictional purse)"');
+      t.equal(await t.page.locator('#scene-results .note').count(), 0, 'Champion! victory screen omits Dock Note clutter (CD-WF1-02)');
+      await t.shot('34d-champion-clean', { wait: false });
+    },
+  },
 ];

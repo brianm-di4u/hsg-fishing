@@ -42,6 +42,10 @@ test('tools/make-notes.mjs resolves HSG_WORKSPACE audited trivia bank without re
       encoding: 'utf8',
     });
     assert.match(fbOut, /shared\/data\/trivia-questions\.json/, 'falls back cleanly to shared/data/trivia-questions.json');
+
+    // Committed data/dock-notes.json matches freshly generated audited bank output (W1-S1-03 / CD-WF6-02)
+    const committed = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/dock-notes.json'), 'utf8'));
+    assert.deepEqual(committed, data, 'committed data/dock-notes.json matches tools/make-notes.mjs audited output');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -63,7 +63,7 @@ export const LAKES = {
       'About 1,940 acres, impounded by Remmel Dam (1924) on the Ouachita River.',
       'Named for Catherine, daughter of power-company founder Harvey Couch.',
       'Its head is the Carpenter Dam tailrace, stocked with rainbow trout in winter.',
-      'Species beyond the trout follow the Ouachita River list (black bass, white bass, bream, drum, gar): the lake itself has no species survey in our sources.',
+      'Alongside winter rainbow trout, the lake holds Ouachita River species including black bass, white bass, bream, drum and gar.',
     ],
   },
   hamilton: {
@@ -377,10 +377,10 @@ export const STATE_RECORDS = [
   { sp: 'Walleye', w: '22 lb 11 oz', water: 'Greers Ferry Lake', date: 'March 12, 1982' },
 ];
 export const RECORD_RULE = 'A state record counts only on a certified legal-for-trade scale with an AGFC or U.S. Fish and Wildlife Service employee as witness. A verified 58 lb 3 oz striper from Bull Shoals still fell short of the 64 lb 8 oz record.';
-export const LIMITS_TEXT = 'Arkansas statewide daily limits (AGFC code dated April 2026): 10 black bass, no more than 4 of them smallmouth (meanmouth count as smallmouth); 30 crappie. Possession limit is 3× the daily limit. Lake-specific rules may differ; our sources confirm none for these lakes.';
+export const LIMITS_TEXT = 'Arkansas statewide daily limits (AGFC code dated April 2026): 10 black bass, no more than 4 of them smallmouth (meanmouth count as smallmouth); 30 crappie. Possession limit is 3× the daily limit. Lake-specific rules may differ.';
 
 export const EVENT_TEXT = {
-  generation: 'Carpenter Dam is generating. The current is up, wading is unsafe and the trout have scattered. Generation times in the game are fictional; on the real river, check the posted schedule first.',
+  generation: 'Carpenter Dam is generating. The current is up, wading is unsafe and the trout have scattered. On the real river, check the posted schedule before wading.',
   snow: 'Snow day. Hot Springs averages only about 1.1 inches of snow a year, but today the ramps are closed. The event moves to tomorrow.',
   eagle: 'A bald eagle is circling here. Eagles winter on Lake Ouachita and DeGray Lake from December to February; in the game, a circling eagle marks baitfish below.',
   jelly: 'A freshwater jellyfish drifts past the boat. Lake Ouachita\'s jellyfish are harmless and do not sting.',
