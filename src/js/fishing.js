@@ -171,6 +171,7 @@ export function cast(x, y, acc = 1) {
   F.flight = { x0: ROD.x, y0: ROD.y, x1: lx, y1: ly, t: 0, dur: 0.45 + 0.45 * d / maxD, bank };
   F.phase = 'flight'; F.wet = 0; F.stillT = 0; F.twitchCd = 0; F.grassT = 0; F.fouled = false; F.follow = null; F.reel = false; F.rod = 0;
   S.day.casts++;
+  if (S.day.spots[F.spot]) S.day.spots[F.spot].fished = true;
   bus.emit('cast', F.flight);
   return true;
 }

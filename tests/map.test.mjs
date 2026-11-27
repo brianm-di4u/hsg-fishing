@@ -65,4 +65,85 @@ export const tests = [
       await t.checkLayout();
     },
   },
+  {
+    name: '3D map UV borders, label exclusions, A* route preview, and pin states (W2-S3-04)',
+    async run(t) {
+      // 1. Lake Hamilton 3D map: verify bottom/outer UV apron has no blue otherW river smear
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await waitFor(t, (q) => q.gfx && q.gfx.map3d && !q.gfx.loading, 15000, 'Hamilton 3D map ready');
+      await t.waitFrames(3);
+      const smear = await t.page.evaluate(() => {
+        const gl = document.getElementById('gl');
+        const c = document.createElement('canvas'); c.width = 160; c.height = 100;
+        const cx = c.getContext('2d'); cx.drawImage(gl, 0, 0, 160, 100);
+        // Bottom 6% border band (outside USGS [0,1] frame where Hamilton's otherW river bar smeared)
+        const d = cx.getImageData(0, 94, 160, 6).data;
+        let blueSmear = 0, total = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          total++;
+          const r = d[i], g = d[i + 1], b = d[i + 2];
+          if (b - r > 22 && b > 105 && b > g) blueSmear++;
+        }
+        return { blueSmear, total };
+      });
+      t.equal(smear.blueSmear, 0, `Lake Hamilton 3D bottom border has zero clamped otherW blue smear pixels (${smear.blueSmear}/${smear.total})`);
+
+      // 2. Selecting h-garvan renders dashed A* route preview + mid-path run-minute pill
+      await t.game('act', 'select', 'h-garvan');
+      await t.waitFrames(2);
+      let lay = await t.game('act', 'layout');
+      const rp = lay.mapOverlay && lay.mapOverlay.routePreview;
+      t.expect(!!rp && rp.to === 'h-garvan' && rp.min > 0 && rp.pts >= 2, `A* route preview active for h-garvan (${JSON.stringify(rp)})`);
+      const pillAlpha = await t.page.evaluate(([mx, my]) => {
+        const cv = document.getElementById('cv');
+        const cx = cv.getContext('2d');
+        const dpr = cv.width / window.innerWidth;
+        const d = cx.getImageData(Math.round(mx * dpr), Math.round(my * dpr), 1, 1).data;
+        return d[3];
+      }, rp.mid);
+      t.expect(pillAlpha > 150, `mid-path run-minute pill painted on overlay canvas (alpha=${pillAlpha})`);
+      await t.shot('06c-route-preview');
+
+      // 3. Lake Ouachita: sonar-sweep swath preview + zero label overlap with boat, markers, compass, scale, #mapbar, #card
+      await quick(t, { lake: 'ouachita', month: 10, hour: 10 * 60, weather: { sky: 'clear' } });
+      await waitFor(t, (q) => q.gfx && q.gfx.map3d && !q.gfx.loading, 15000, 'Ouachita 3D map ready');
+      await t.game('act', 'revealAll');
+      await t.game('act', 'runTo', 'o-p28');
+      await t.game('act', 'finishAnim');
+      await t.game('act', 'select', 'o-p30');
+      await t.waitFrames(2);
+      lay = await t.game('act', 'layout');
+      const mo = lay.mapOverlay;
+      t.expect(!!mo.routePreview && mo.routePreview.sonarSwath === true, 'Ouachita selection shows sonar-sweep swath preview');
+      const overlap = (a, b) => a && b && a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+      const ex = mo.exclusions;
+      t.expect(!!ex && !!ex.boat && !!ex.compass && !!ex.scale && !!ex.mapbar && !!ex.card, 'all exclusion rects registered in placeLabels()');
+      for (const lbl of mo.labels) {
+        if (lbl.pri >= 9) continue; // forced fallback only if all 4 slots blocked
+        t.expect(!overlap(lbl, ex.boat), `label "${lbl.text}" does not overlap boat icon`);
+        t.expect(!overlap(lbl, ex.compass), `label "${lbl.text}" does not overlap compass`);
+        t.expect(!overlap(lbl, ex.scale), `label "${lbl.text}" does not overlap scale bar`);
+        t.expect(!overlap(lbl, ex.mapbar), `label "${lbl.text}" does not overlap #mapbar`);
+        t.expect(!overlap(lbl, ex.card), `label "${lbl.text}" does not overlap active #card`);
+        if (ex.routePill) t.expect(!overlap(lbl, ex.routePill), `label "${lbl.text}" does not overlap mid-path minute pill`);
+        for (const mb of ex.markers) t.expect(!overlap(lbl, mb), `label "${lbl.text}" does not overlap island marker`);
+      }
+
+      // 4. Non-color-only pin states + Ch. 1 Partner pick + muted ochre #D89A48 (CD-WF2-03)
+      await quick(t, { mode: 'campaign', chapter: 'ch1', hour: 17 * 60, weather: { sky: 'clear' } });
+      await waitFor(t, (q) => q.gfx && q.gfx.map3d && !q.gfx.loading, 15000, 'Catherine 3D map ready');
+      await t.game('setState', { day: { spots: { 'c-docks': { pressure: 0.45, fished: true } } } });
+      await t.game('act', 'select', 'c-bluff');
+      await t.waitFrames(2);
+      lay = await t.game('act', 'layout');
+      const pins = lay.mapOverlay.pins;
+      const bluff = pins.find((p) => p.id === 'c-bluff');
+      const docks = pins.find((p) => p.id === 'c-docks');
+      const gravel = pins.find((p) => p.id === 'c-gravel');
+      t.expect(!!bluff && bluff.partnerPick === true && bluff.fill === '#D89A48', `Ch. 1 c-bluff has Partner pick highlight & muted ochre fill (${JSON.stringify(bluff)})`);
+      t.expect(!!gravel && gravel.fill === '#D89A48' && !gravel.pressured && !gravel.fished, `fresh open spot uses muted ochre #D89A48, not #F2A541 (${JSON.stringify(gravel)})`);
+      t.expect(!!docks && docks.pressured === true && docks.fished === true, `pressured/fished spot encodes both pressured tick ring and fished check pip (${JSON.stringify(docks)})`);
+      await t.shot('06d-pin-states-ch1');
+    },
+  },
 ];
