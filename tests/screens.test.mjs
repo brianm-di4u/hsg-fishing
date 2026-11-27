@@ -188,4 +188,97 @@ export const tests = [
       await t.shot('35b-journal-breadcrumbs');
     },
   },
+  {
+    name: 'Golden-Hour Ouachita Field Guide framing, unified display headings, and inline SVG iconography (W2-S2-01)',
+    async run(t) {
+      const hasRawEmoji = (sel) => t.page.evaluate((s) => {
+        const el = document.querySelector(s);
+        const txt = el ? el.innerText : '';
+        return /[\u2693\u{1F512}\u{1F3C6}]/u.test(txt);
+      }, sel);
+      const isDisplayFont = (ff) => /Bahnschrift|DIN|Roboto Condensed|Arial Narrow/i.test(ff || '');
+
+      // 1. Title: inline SVG anchor on Dock Note, zero raw OS anchor emoji
+      await t.game('setState', { settings: { theme: 'light' } });
+      await t.game('scene', 'title');
+      t.equal(await t.page.locator('#scene-title .note h3 svg.ui-ico-anchor').count(), 1, 'Title Dock Note uses unified inline SVG anchor');
+      t.equal(await hasRawEmoji('#scene-title'), false, 'Title contains zero raw OS emojis (CD-WF1-02)');
+
+      // 2. Campaign: warm dogwood-cream paper (not #E9EEF1), inline SVG padlock on locked chapters, inline SVG trophy on champion banner
+      await t.game('setState', { profile: { campaign: { champion: true, unlocked: ['ch1'], passed: {}, best: {} } } });
+      await t.game('scene', 'campaign');
+      const campStyle = await t.page.evaluate(() => {
+        const page = document.querySelector('#scene-campaign .page');
+        const h2 = document.querySelector('#scene-campaign .page-h h2');
+        const cs = getComputedStyle(page);
+        return { bg: cs.backgroundColor, h2Font: getComputedStyle(h2).fontFamily };
+      });
+      t.equal(campStyle.bg, 'rgb(237, 229, 212)', `Campaign page uses warm Field-Guide Paper #EDE5D4 instead of cold #E9EEF1 (${campStyle.bg})`);
+      t.expect(isDisplayFont(campStyle.h2Font), `Campaign h2 uses unified display font (${campStyle.h2Font})`);
+      t.expect(await t.page.locator('#scene-campaign .lock svg.ui-ico-lock').count() >= 3, 'locked campaign chapters use inline SVG padlock');
+      t.equal(await t.page.locator('#scene-campaign .banner.win svg.ui-ico-trophy').count(), 1, 'champion banner uses inline SVG trophy');
+      t.equal(await hasRawEmoji('#scene-campaign'), false, 'Campaign screen contains zero raw OS emojis');
+      await t.shot('02c-river-chain-field-guide');
+
+      // 3. Map spot card & HUD: brass framing + unified display heading on #card h3
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, settings: { theme: 'light' } });
+      await t.game('act', 'select', 'h-docks');
+      const mapStyle = await t.page.evaluate(() => {
+        const card = document.getElementById('card');
+        const h3 = card.querySelector('h3');
+        const hud = document.getElementById('hud');
+        return {
+          cardBorder: getComputedStyle(card).borderTopColor,
+          h3Font: getComputedStyle(h3).fontFamily,
+          hudBorderB: getComputedStyle(hud).borderBottomColor,
+        };
+      });
+      t.equal(mapStyle.cardBorder, 'rgb(138, 106, 58)', `spot #card framed in antique brass #8A6A3A (${mapStyle.cardBorder})`);
+      t.equal(mapStyle.hudBorderB, 'rgb(138, 106, 58)', `#hud framed with antique brass rail (${mapStyle.hudBorderB})`);
+      t.expect(isDisplayFont(mapStyle.h3Font), `#card h3 unified onto display font (${mapStyle.h3Font})`);
+
+      // 4. Fishing disabled Map button: inline SVG lock, zero CSS ::before raw padlock emoji
+      await fishAt(t, 'h-docks');
+      await castTo(t, 0.48, 0.36);
+      const lockInfo = await t.page.evaluate(() => {
+        const btn = document.querySelector('#fishbar .btn.leave');
+        const bef = getComputedStyle(btn, '::before').content;
+        const ico = btn.querySelector('.leave-lock svg.ui-ico-lock');
+        const icoDisp = ico ? getComputedStyle(btn.querySelector('.leave-lock')).display : 'none';
+        return { disabled: btn.disabled, before: bef, hasSvg: !!ico, icoDisp };
+      });
+      t.equal(lockInfo.disabled, true, 'Map button disabled during retrieve');
+      t.equal(lockInfo.hasSvg, true, 'disabled Map button uses inline SVG padlock');
+      t.expect(lockInfo.icoDisp !== 'none', `disabled Map button displays inline SVG padlock (${lockInfo.icoDisp})`);
+      t.expect(!/🔒/.test(lockInfo.before || ''), `Map button has zero ::before raw padlock emoji (${lockInfo.before})`);
+
+      // 5. Champion! Results: Brass-Trimmed Lodge Glass card, unified display heading, bespoke 76x76 Antique Brass Champion Cup SVG, zero raw trophy emoji
+      await t.game('setState', { profile: { campaign: { unlocked: ['ch1', 'ch2', 'ch3', 'ch4'] } } });
+      await t.seed(5);
+      await t.game('newGame', { mode: 'campaign', chapter: 'ch4', seed: 5, start: true });
+      for (let d = 0; d < 2; d++) {
+        for (const w of [7, 7, 7, 7, 7]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+        await t.game('act', 'endDay'); await t.game('act', 'finishAnim');
+        if (d === 0) { await t.page.locator('[data-act="nextDay"]').click(); await t.game('act', 'start'); }
+      }
+      await t.page.locator('[data-act="finish"]').click();
+      const resInfo = await t.page.evaluate(() => {
+        const res = document.querySelector('#scene-results .page.res');
+        const h2 = res.querySelector('h2');
+        const cs = getComputedStyle(res);
+        return {
+          bg: cs.backgroundColor,
+          border: cs.borderTopColor,
+          h2Font: getComputedStyle(h2).fontFamily,
+          cupSvg: !!res.querySelector('.trophy svg.trophy-svg'),
+        };
+      });
+      t.equal(resInfo.bg, 'rgba(14, 34, 51, 0.9)', `Results card uses Brass-Trimmed Lodge Glass (${resInfo.bg})`);
+      t.equal(resInfo.border, 'rgb(138, 106, 58)', `Results card framed in antique brass #8A6A3A (${resInfo.border})`);
+      t.expect(isDisplayFont(resInfo.h2Font), `.res h2 unified onto display font (${resInfo.h2Font})`);
+      t.equal(resInfo.cupSvg, true, 'Champion! renders bespoke Antique Brass Champion Cup inline SVG');
+      t.equal(await hasRawEmoji('#scene-results'), false, 'Champion! results contains zero raw OS emojis');
+      await t.shot('34c-champion-lodge-glass', { wait: false });
+    },
+  },
 ];

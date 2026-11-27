@@ -18,6 +18,7 @@ import { GPU_STATS } from './gfx/util3d.js';
 import { modelsDebug } from './gfx/modelpack.js';
 import { fishTexDebug } from './gfx/fishtex.js';
 import { lakeResDebug } from './gfx/lake3d.js';
+import { shoreTexDebug } from './gfx/props.js';
 
 const TICK = 1 / 60;
 const cv = document.getElementById('cv');
@@ -217,7 +218,7 @@ function render(dt) {
 }
 
 // ---------- map ----------
-const GLYPH = { cove: 'V', flat: 'F', docks: 'D', point: 'P', brush: 'B', grass: 'G', channel: 'C', riprap: 'R', tailrace: 'T', creek: 'K', island: 'I', open: 'O', ramp: '⚓' };
+const GLYPH = { cove: 'V', flat: 'F', docks: 'D', point: 'P', brush: 'B', grass: 'G', channel: 'C', riprap: 'R', tailrace: 'T', creek: 'K', island: 'I', open: 'O', ramp: 'R' };
 // 3D is used for the lake when three.js is up and the lake's terrain is decoded
 const gl3d = () => glActive() && G.S.day && mapReady(G.S.day.lake);
 const gl3dSpot = () => glActive() && G.S.day && mapReady(G.S.day.lake);
@@ -1329,7 +1330,7 @@ function snapshot() {
   const S = G.S;
   const s = clone({ scene: S.scene, settings: S.settings, profile: S.profile, event: S.event, day: S.day, fish: S.fish, ui: S.ui, resume: !!S.resume });
   s.storage = G.storage; s.newerSave = G.newerSave; s.paused = G.paused; s.hidden = !!(document.hidden || st.hidden); s.rng = G.rng.state; s.looping = !!st.raf;
-  s.gfx = { mode: GFX.mode, ready: GFX.ready, loading: GFX.loading, plates: PLATE_STATE.ready, tier: GFX.tier, gpu: GFX.gpu, error: GFX.error, map3d: !!(S.day && gl3d()), dbg: mapDebug(), spot: spotDebug(), fish3d: fishDebug(), mem: glMemory(), gpuStats: { ...GPU_STATS }, shared: { models: modelsDebug(), fishTex: fishTexDebug(), lakeRes: lakeResDebug() } };
+  s.gfx = { mode: GFX.mode, ready: GFX.ready, loading: GFX.loading, plates: PLATE_STATE.ready, tier: GFX.tier, gpu: GFX.gpu, error: GFX.error, map3d: !!(S.day && gl3d()), dbg: mapDebug(), spot: spotDebug(), fish3d: fishDebug(), mem: glMemory(), gpuStats: { ...GPU_STATS }, shared: { models: modelsDebug(), fishTex: fishTexDebug(), lakeRes: lakeResDebug(), shoreTex: shoreTexDebug() } };
   s.audio = audioDebug();
   s.ui.card = ui.UI.cardFor; s.ui.sel = st.sel; s.ui.wi = ui.UI.wi; s.ui.catchPending = !!st.catchT;
   if (S.day && S.event) {

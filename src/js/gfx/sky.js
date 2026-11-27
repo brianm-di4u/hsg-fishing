@@ -8,8 +8,18 @@ const DOY = [15, 46, 74, 105, 135, 166, 196, 227, 258, 288, 319, 349];
 const mix3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 const hexv = (h) => [((h >> 16) & 255) / 255, ((h >> 8) & 255) / 255, (h & 255) / 255];
 
-// Canonical twilight floor & practical lamp constants shared across sky, lake3d, spot3d and map3d.
+// Canonical Golden-Hour Ouachita Field Guide look & twilight floor constants shared across sky, lake3d, spot3d and map3d (CD-WF3-08).
 export const LOOK = {
+  day: {
+    zen: hexv(0x3a6fb5),       // warm Ouachita cobalt zenith
+    hor: hexv(0xd6d3c4),       // warm sunlit cream-gold horizon (Golden-Hour Field Guide North Star)
+    goldHor: hexv(0xf4a85d),   // golden-hour sunrise/sunset horizon glow
+    goldZen: hexv(0x5c5b96),   // twilight-violet upper dome accent
+    sunLow: hexv(0xffd296),    // warm low-angle sun
+    sunHigh: hexv(0xfff1d6),   // warm golden midday sun
+    sunGold: hexv(0xff984e),   // amber golden-hour sun
+    warmGrey: hexv(0xa6a39a),  // warm sunlit haze base for clear/partly fog
+  },
   twilight: {
     zen: hexv(0x162a4f),       // #162A4F cobalt twilight zenith
     hor: hexv(0x6e4d44),       // #6E4D44 warm residual horizon
@@ -45,15 +55,16 @@ export function lightFor(min, month, weather, opts = {}) {
   const cloud = { clear: 0.05, partly: 0.35, overcast: 0.85, rain: 0.92, storm: 1, snow: 0.9 }[sky] ?? 0.2;
   const day = clamp((elDeg + 6) / 16, 0, 1);            // 0 night → 1 day (civil twilight ramp)
   const golden = clamp(1 - Math.abs(elDeg - 3) / 9, 0, 1) * (1 - cloud * 0.7); // warm low sun
-  const tw = LOOK.twilight;
-  // sky colours
-  let zen = mix3(tw.zen, hexv(0x3d79c7), day), hor = mix3(tw.hor, hexv(0xa9cbe6), day);
-  hor = mix3(hor, hexv(0xf2a35e), golden * 0.85); zen = mix3(zen, hexv(0x5a5fa0), golden * 0.35);
-  const grey = mix3(hexv(0x2a2f38), hexv(0x9aa3ad), day);
+  const tw = LOOK.twilight, dy = LOOK.day;
+  // sky colours (Golden-Hour Ouachita Field Guide daytime warmth, preserving exact March twilight floor)
+  let zen = mix3(tw.zen, dy.zen, day), hor = mix3(tw.hor, dy.hor, day);
+  hor = mix3(hor, dy.goldHor, golden * 0.85); zen = mix3(zen, dy.goldZen, golden * 0.35);
+  const cloudGrey = mix3(dy.warmGrey, hexv(0x9aa3ad), cloud);
+  const grey = mix3(hexv(0x2a2f38), cloudGrey, day);
   zen = mix3(zen, mix3(grey, hexv(0x7e8892), 0.3), cloud * 0.85); hor = mix3(hor, grey, cloud * 0.8);
   if (sky === 'storm') { zen = mix3(zen, hexv(0x262b33), 0.5); hor = mix3(hor, hexv(0x3a4048), 0.45); }
   // sun and elevated moon key light
-  let sunCol = mix3(hexv(0xffd9a8), hexv(0xfff6e8), clamp(elDeg / 35, 0, 1)); sunCol = mix3(sunCol, hexv(0xff9a55), golden * 0.6);
+  let sunCol = mix3(dy.sunLow, dy.sunHigh, clamp(elDeg / 35, 0, 1)); sunCol = mix3(sunCol, dy.sunGold, golden * 0.65);
   const sunI = clamp(Math.sin(Math.max(0, s.el)) * 2.2, 0, 1) * (1 - cloud * 0.75) * 2.6;
   const moon = day < 0.3 ? (0.3 - day) / 0.3 : 0;
   const moonCol = tw.moonCol;

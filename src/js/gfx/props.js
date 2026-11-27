@@ -1,7 +1,117 @@
 // Procedural props for the spot scene (metres): trees, rocks, docks/boathouses, laydowns, stumps, brush, grass,
 // the rod, a screen-space fishing line, lures, a painted-plate fish and splash particles.
 /* global THREE */
-import { mergeGeo } from './util3d.js';
+import { mergeGeo, markShared } from './util3d.js';
+
+let _shoreTex = null;
+// Module-cached 256x256 RepeatWrapping procedural CanvasTextures for 3D boathouses & seawalls (0 KB bundle,
+// userData.shared = true per CD-WF3-02, CD-WF3-04 & CD-WF6-04 — never disposed on spot switches).
+export function shoreTextures() {
+  if (_shoreTex) return _shoreTex;
+  const make = (draw) => {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    draw(cv.getContext('2d'));
+    const tex = new THREE.CanvasTexture(cv);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    markShared(tex);
+    return tex;
+  };
+  const prng = (seed) => { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); };
+  // 1. Weathered cedar planks: warm sun-bleached slats, grain lines, plank gaps, subtle nail-line grime
+  const cedar = make((x) => {
+    const r = prng(101);
+    x.fillStyle = '#ddd2be'; x.fillRect(0, 0, 256, 256);
+    const rows = 8, rh = 256 / rows;
+    for (let i = 0; i < rows; i++) {
+      const y0 = i * rh;
+      const v = Math.round(202 + (r() - 0.5) * 28);
+      x.fillStyle = `rgb(${v + 12},${v + 2},${v - 14})`;
+      x.fillRect(0, y0, 256, rh);
+      for (let g = 0; g < 16; g++) {
+        x.fillStyle = r() < 0.55 ? `rgba(74,54,36,${0.06 + r() * 0.10})` : `rgba(250,242,226,${0.05 + r() * 0.08})`;
+        x.fillRect(0, y0 + r() * rh, 256, 1 + r() * 2);
+      }
+      // plank seam + nail-line grime
+      x.fillStyle = 'rgba(42,30,20,0.44)'; x.fillRect(0, y0, 256, 2);
+      const buttX = Math.floor((r() * 0.7 + 0.15) * 256);
+      x.fillStyle = 'rgba(42,30,20,0.34)'; x.fillRect(buttX, y0, 2, rh);
+      x.fillStyle = 'rgba(38,28,20,0.38)';
+      for (const nx of [buttX - 6, buttX + 6]) for (const ny of [y0 + 8, y0 + rh - 8]) { x.beginPath(); x.arc(nx, ny, 1.5, 0, 7); x.fill(); }
+    }
+  });
+  // 2. Matte corrugated / standing-seam metal roof ribs (neutral light base tinted by 4 regional roof vertex colors)
+  const roof = make((x) => {
+    const r = prng(203);
+    x.fillStyle = '#dadcdc'; x.fillRect(0, 0, 256, 256);
+    const ribs = 16, rw = 256 / ribs;
+    for (let i = 0; i < ribs; i++) {
+      const x0 = i * rw;
+      const g = x.createLinearGradient(x0, 0, x0 + rw, 0);
+      g.addColorStop(0.0, 'rgba(32,36,40,0.28)');
+      g.addColorStop(0.25, 'rgba(255,255,255,0.22)');
+      g.addColorStop(0.55, 'rgba(220,224,226,0.06)');
+      g.addColorStop(0.85, 'rgba(36,40,44,0.20)');
+      g.addColorStop(1.0, 'rgba(26,30,34,0.30)');
+      x.fillStyle = g; x.fillRect(x0, 0, rw, 256);
+    }
+    for (let i = 0; i < 42; i++) {
+      x.fillStyle = r() < 0.5 ? `rgba(60,52,44,${0.04 + r() * 0.08})` : `rgba(248,246,240,${0.04 + r() * 0.07})`;
+      x.fillRect(r() * 256, 0, 1.5 + r() * 5, 256);
+    }
+    x.fillStyle = 'rgba(30,34,38,0.22)'; x.fillRect(0, 126, 256, 2);
+  });
+  // 3. Streaked form-board concrete for seawalls (horizontal pour seams, vertical streaks, waterline mineral stain)
+  const concrete = make((x) => {
+    const r = prng(307);
+    x.fillStyle = '#d4cec2'; x.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 70; i++) {
+      x.fillStyle = r() < 0.58 ? `rgba(68,62,52,${0.05 + r() * 0.12})` : `rgba(238,234,224,${0.05 + r() * 0.10})`;
+      x.fillRect(r() * 256, 0, 2 + r() * 9, 256);
+    }
+    for (let y = 0; y < 256; y += 32) {
+      x.fillStyle = 'rgba(54,48,40,0.22)'; x.fillRect(0, y, 256, 2);
+      x.fillStyle = 'rgba(242,238,228,0.14)'; x.fillRect(0, y + 2, 256, 1.5);
+    }
+    // subtle dark wet/algae band at waterline bottom
+    const wg = x.createLinearGradient(0, 186, 0, 256);
+    wg.addColorStop(0, 'rgba(42,50,38,0)');
+    wg.addColorStop(1, 'rgba(42,50,38,0.34)');
+    x.fillStyle = wg; x.fillRect(0, 186, 256, 70);
+  });
+  _shoreTex = { cedar, roof, concrete };
+  return _shoreTex;
+}
+export function shoreTexDebug() {
+  if (!_shoreTex) return { count: 0, keys: [], allShared: true };
+  const keys = Object.keys(_shoreTex);
+  const allShared = keys.every((k) => { const t = _shoreTex[k]; return !!(t && t.userData && t.userData.shared === true && !t.userData.own); });
+  return { count: keys.length, keys, allShared };
+}
+
+// Scale BoxGeometry UVs proportionally to world metres so repeated cedar/roof/concrete tiles never stretch.
+export function boxUV(geo, w, h, d, tileU = 2.0, tileV = tileU, fitV = false) {
+  const uv = geo.attributes.uv;
+  if (!uv || uv.count < 24) return geo;
+  const faces = [
+    [d / tileU, fitV ? 1 : h / tileV], // +X
+    [d / tileU, fitV ? 1 : h / tileV], // -X
+    [w / tileU, d / tileV],            // +Y
+    [w / tileU, d / tileV],            // -Y
+    [w / tileU, fitV ? 1 : h / tileV], // +Z
+    [w / tileU, fitV ? 1 : h / tileV], // -Z
+  ];
+  for (let f = 0; f < 6; f++) {
+    const [su, sv] = faces[f];
+    for (let k = 0; k < 4; k++) {
+      const idx = f * 4 + k;
+      uv.setXY(idx, uv.getX(idx) * su, uv.getY(idx) * sv);
+    }
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
 
 const rnd = (r, a, b) => a + r() * (b - a);
 // colour each vertex of a geometry
@@ -121,18 +231,19 @@ export function boathouse(len, w, rng) {
   const out = new THREE.Group(); const g0 = boathouseInner(len, w, rng); g0.rotation.y = Math.PI; out.add(g0); return out;
 }
 function boathouseInner(len, w, rng) {
-  const g = new THREE.Group(); const wood = new THREE.MeshLambertMaterial({ color: 0x8a6a48 }), dark = new THREE.MeshLambertMaterial({ color: 0x4a3a2c });
-  const roofCol = [0x7a8a94, 0x3f5a46, 0x8c3b2e, 0xb8b2a6][Math.floor(rng() * 4)];
+  const g = new THREE.Group(); const wood = new THREE.MeshLambertMaterial({ color: 0xa48664 }), dark = new THREE.MeshLambertMaterial({ color: 0x4a3a2c });
+  const roofCol = [0x8898a2, 0x4b6a54, 0x9b4638, 0xc2bcb0][Math.floor(rng() * 4)];
   const roof = new THREE.MeshLambertMaterial({ color: roofCol });
   const deckL = Math.min(len * 0.55, 9), walkL = len - deckL;
-  const walk = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.12, walkL), wood); walk.position.set(0, 0.7, -walkL / 2); g.add(walk);
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(w, 0.16, deckL), wood); deck.position.set(0, 0.7, -walkL - deckL / 2); g.add(deck);
+  const walk = new THREE.Mesh(boxUV(new THREE.BoxGeometry(1.2, 0.12, walkL), 1.2, 0.12, walkL, 1.8), wood); walk.position.set(0, 0.7, -walkL / 2); walk.userData.texBucket = 'cedar'; g.add(walk);
+  const deck = new THREE.Mesh(boxUV(new THREE.BoxGeometry(w, 0.16, deckL), w, 0.16, deckL, 2.0), wood); deck.position.set(0, 0.7, -walkL - deckL / 2); deck.userData.texBucket = 'cedar'; g.add(deck);
   const zs = []; for (let z = 0; z < len - 0.5; z += 2.6) zs.push(z); zs.push(len - 0.12);
   for (const z of zs) for (const x of z < walkL ? [-0.6, 0.6] : [-w / 2, w / 2]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 3.5, 5), dark); p.position.set(x, -1, -z); g.add(p); }
   const posts = [[-w / 2, -walkL - 0.3], [w / 2, -walkL - 0.3], [-w / 2, -len + 0.3], [w / 2, -len + 0.3]];
-  for (const [x, z] of posts) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.6, 0.16), wood); p.position.set(x, 2.0, z); g.add(p); }
-  const r1 = new THREE.Mesh(new THREE.BoxGeometry(w * 0.56, 0.08, deckL + 0.6), roof); r1.position.set(-w * 0.24, 3.55, -walkL - deckL / 2); r1.rotation.z = 0.32; g.add(r1);
-  const r2 = r1.clone(); r2.position.x = w * 0.24; r2.rotation.z = -0.32; g.add(r2);
+  for (const [x, z] of posts) { const p = new THREE.Mesh(boxUV(new THREE.BoxGeometry(0.16, 2.6, 0.16), 0.16, 2.6, 0.16, 1.6), wood); p.position.set(x, 2.0, z); p.userData.texBucket = 'cedar'; g.add(p); }
+  const rGeo = boxUV(new THREE.BoxGeometry(w * 0.56, 0.08, deckL + 0.6), w * 0.56, 0.08, deckL + 0.6, 2.2);
+  const r1 = new THREE.Mesh(rGeo, roof); r1.position.set(-w * 0.24, 3.55, -walkL - deckL / 2); r1.rotation.z = 0.32; r1.userData.texBucket = 'roof'; g.add(r1);
+  const r2 = r1.clone(); r2.position.x = w * 0.24; r2.rotation.z = -0.32; r2.userData.texBucket = 'roof'; g.add(r2);
   if (rng() < 0.6) { const lift = new THREE.Mesh(new THREE.BoxGeometry(w * 0.5, 0.1, deckL * 0.7), new THREE.MeshLambertMaterial({ color: 0xd8d8d8 })); lift.position.set(0, 1.1, -walkL - deckL / 2); g.add(lift); }
   return g;
 }

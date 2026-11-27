@@ -28,6 +28,13 @@ const LM_ICON_PATHS = {
   crystal: 'M12 3l6 6-6 12-6-12 6-6zM12 3v18',
 };
 export const lmSvg = (kind, sz = 18) => `<svg class="lm-ico" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${LM_ICON_PATHS[kind] || LM_ICON_PATHS.town}"/></svg>`;
+const UI_ICON_PATHS = {
+  anchor: '<circle cx="12" cy="5" r="2.2"/><path d="M12 7.2V20M7.5 10.5h9M5.5 14.5a6.5 6.5 0 0 0 13 0M4.5 15l1-1.5 1.5 1M19.5 15l-1-1.5-1.5 1"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11M12 14.5v2.2"/>',
+  trophy: '<path d="M8 4h8v5a4 4 0 0 1-8 0V4zM8 6H5a2 2 0 0 0 0 4h3M16 6h3a2 2 0 0 1 0 4h-3M12 13v4M8.5 20h7M10 17h4"/>',
+};
+export const uiSvg = (kind, sz = 18) => `<svg class="ui-ico ui-ico-${kind}" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${UI_ICON_PATHS[kind] || ''}</svg>`;
+const CHAMPION_CUP_SVG = '<svg class="trophy-svg" width="76" height="76" viewBox="0 0 76 76" aria-hidden="true"><defs><linearGradient id="cup-brass" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#F6E0A8"/><stop offset="48%" stop-color="#D4AF37"/><stop offset="100%" stop-color="#8A6A3A"/></linearGradient></defs><circle cx="38" cy="38" r="35" fill="rgba(20,40,58,0.88)" stroke="#8A6A3A" stroke-width="2.5"/><path d="M23 18h30v14c0 9-6.7 16-15 16s-15-7-15-16V18z" fill="url(#cup-brass)" stroke="#14283A" stroke-width="1.8" stroke-linejoin="round"/><path d="M23 22h-7c-2.5 0-4 2-4 4.5 0 4.5 3.5 8 11 8.5M53 22h7c2.5 0 4 2 4 4.5 0 4.5-3.5 8-11 8.5" fill="none" stroke="#D4AF37" stroke-width="3" stroke-linecap="round"/><rect x="35.5" y="47" width="5" height="10" rx="1" fill="url(#cup-brass)"/><path d="M27 61h22l-3-4.5H30L27 61z" fill="url(#cup-brass)" stroke="#8A6A3A" stroke-width="1.4" stroke-linejoin="round"/><path d="M38 24l2.2 4.4 4.8.7-3.5 3.4.8 4.8-4.3-2.3-4.3 2.3.8-4.8-3.5-3.4 4.8-.7L38 24z" fill="#F6F3EC" stroke="#8A6A3A" stroke-width="1.2"/></svg>';
 const SKY = {
   clear: [icon(I_SUN), 'Clear'],
   partly: [icon('<g transform="translate(-3 -3) scale(.8)">' + I_SUN + '</g>' + I_CLOUD), 'Partly cloudy'],
@@ -42,7 +49,7 @@ const W = (w) => fmtW(w, units());
 
 function noteHTML(n) {
   if (!n) return '';
-  return `<aside class="note"><h3><span aria-hidden="true">⚓</span> Dock Note</h3><p class="q">${esc(n.q)} <b>${esc(n.a)}.</b></p><p>${esc(n.text)}</p><p class="src">Source: ${esc(n.source)}${n.claim ? ' <span class="badge">claim</span>' : ''}</p></aside>`;
+  return `<aside class="note"><h3>${uiSvg('anchor', 16)} Dock Note</h3><p class="q">${esc(n.q)} <b>${esc(n.a)}.</b></p><p>${esc(n.text)}</p><p class="src">Source: ${esc(n.source)}${n.claim ? ' <span class="badge">claim</span>' : ''}</p></aside>`;
 }
 
 // ---------- scene switching ----------
@@ -108,13 +115,13 @@ R.campaign = () => {
         <p>${esc(ch.blurb)}</p>
         ${open ? `<p class="need">${ch.id === 'ch4' ? 'Win it all.' : ch.side ? 'Top 3 pays.' : `Need: top ${ch.need}`}${best ? ` · Best: ${ord(best)}` : ''}${passed ? ' · <b>Cleared</b>' : ''}</p>
           <button class="btn primary" data-act="play" data-ch="${ch.id}">${best ? 'Fish it again' : 'Fish it'}</button>`
-        : `<p class="lock"><span aria-hidden="true">🔒</span> ${esc(lockTxt)}</p>`}
+        : `<p class="lock">${uiSvg('lock', 16)} ${esc(lockTxt)}</p>`}
       </div></li>`;
   };
   return `<div class="page">
     <header class="page-h"><button class="btn ghost back" data-act="go" data-to="title" aria-label="Back to title">← Title</button><h2>Follow the River</h2><span class="money">${fmtMoney(P.money)}</span></header>
     <p class="lede">Climb the Ouachita River's dam chain: Lake Catherine below Carpenter Dam, Lake Hamilton below Blakely Mountain Dam, then the championship on Lake Ouachita. DeGray Lake on the Caddo River is a side trip.</p>
-    ${C.champion ? '<p class="banner win">🏆 Ouachita Classic champion!</p>' : ''}
+    ${C.champion ? `<p class="banner win">${uiSvg('trophy', 18)} Ouachita Classic champion!</p>` : ''}
     <ol class="chain">${CHAPTERS.filter((c) => !c.side).map(node).join('')}</ol>
     <h3 class="side-h">Side trip</h3>
     <ol class="chain">${node(CHAPTERS.find((c) => c.side))}</ol>
@@ -339,7 +346,7 @@ function ensureFishbar(bar) {
       <button id="action" type="button" class="btn action" aria-label="Hold to cast (Space)">Hold to cast</button>
       <button id="steer-right" type="button" class="btn steer steer-r" data-steer="1" aria-label="Pull rod right" aria-pressed="false" hidden><span>Pull Right</span><span aria-hidden="true">▶</span></button>
     </div>
-    <button type="button" class="btn ghost leave" data-act="leave" aria-label="Back to the map (Esc)">Map</button>`;
+    <button type="button" class="btn ghost leave" data-act="leave" aria-label="Back to the map (Esc)"><span class="leave-lock" aria-hidden="true">${uiSvg('lock', 14)}</span><span>Map</span></button>`;
   fbEls = {
     lure: bar.querySelector('.btn.lure'),
     lname: bar.querySelector('.btn.lure .lname'),
@@ -755,7 +762,7 @@ R.results = () => {
       if (o.passed) body += `<p class="banner win">${ch.gate ? `${esc(ch.gate)} is open: on to ${esc(LAKES[CHAPTERS.find((c) => c.id === o.next).lake].name)}.` : o.next ? `Qualified: ${esc(CHAPTERS.find((c) => c.id === o.next).event)} is next.` : 'Cleared!'}</p>`;
       else body += `<p class="banner">You needed top ${ch.need}. Try the event again with a new day on the water.</p>`;
     }
-    if (o.champion) body += '<div class="trophy" aria-hidden="true">🏆</div><p class="banner win">You won the Ouachita Classic Championship. The whole river chain, from Remmel Dam to Blakely Mountain, is yours.</p>';
+    if (o.champion) body += `<div class="trophy" aria-hidden="true">${CHAMPION_CUP_SVG}</div><p class="banner win">You won the Ouachita Classic Championship. The whole river chain, from Remmel Dam to Blakely Mountain, is yours.</p>`;
     if (ch && ch.side && o.rank <= 3 && !o.dq) body += '<p>Side-trip money in the bank. The eagles say hello.</p>';
   }
   const n = nextNote();

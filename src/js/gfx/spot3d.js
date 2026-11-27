@@ -7,7 +7,7 @@ import { GFX } from './gl.js';
 import { lakeRes, terrainMaterial, seasonColors, applyLight } from './lake3d.js';
 import { lightFor, makeSky, setC, LOOK } from './sky.js';
 import { makeBoat } from './models.js';
-import { foliageMaterial, pineGeo, hardwoodGeo, cedarGeo, rockGeo, bushGeo, houseGeo, makePrecip, scatter, boathouse, laydown, makeRod, makeLine, makeLure, makeSpray, fishGeo, fishMaterial } from './props.js';
+import { foliageMaterial, pineGeo, hardwoodGeo, cedarGeo, rockGeo, bushGeo, houseGeo, makePrecip, scatter, boathouse, laydown, makeRod, makeLine, makeLure, makeSpray, fishGeo, fishMaterial, shoreTextures, boxUV } from './props.js';
 import { fishTexture } from './fishtex.js';
 import { disposeTree, geoFromScene, GPU_STATS } from './util3d.js';
 import { MODELS } from './modelpack.js';
@@ -343,9 +343,10 @@ function build(o) {
     if (damOut.riprapStrokeAlpha != null) riprapInfo.damRiprapStrokeAlpha = damOut.riprapStrokeAlpha;
   }
   if (sc.type === 'docks') {
-    // a developed shore: concrete seawall and more covered slips beyond the fishing water (unified 11-14.5 ft single-slip width)
-    const wallMat = new THREE.MeshLambertMaterial({ color: 0xb8b2a6 });
-    for (let X = -140; X < 140; X += 4) { const z = shoreZ(X); const seg = new THREE.Mesh(new THREE.BoxGeometry(4.1, 1.6, 0.5), wallMat); seg.position.set(X + 2, 0.35, z - 0.2); seg.rotation.y = -Math.atan2(shoreZ(X + 4) - z, 4); cover.add(seg); }
+    // a developed shore: textured form-board concrete seawall and covered slips beyond the fishing water (unified 11-14.5 ft single-slip width)
+    const wallMat = new THREE.MeshLambertMaterial({ color: 0xc8c2b6 });
+    const wallGeo = boxUV(new THREE.BoxGeometry(4.1, 1.6, 0.5), 4.1, 1.6, 0.5, 2.2, 1.6, true);
+    for (let X = -140; X < 140; X += 4) { const z = shoreZ(X); const seg = new THREE.Mesh(wallGeo, wallMat); seg.position.set(X + 2, 0.35, z - 0.2); seg.rotation.y = -Math.atan2(shoreZ(X + 4) - z, 4); seg.userData.texBucket = 'concrete'; cover.add(seg); }
     for (const X of [-70, -52, -36, 34, 50, 68, 90, -95]) {
       const bhLen = 9 + r() * 4, bhW = 3.35 + r() * 1.05, bx = X + rnd(r, -3, 3), bz = shoreZ(X) - 0.6;
       const bh = boathouse(bhLen, bhW, r); bh.position.set(bx, 0, bz); cover.add(bh);
@@ -357,16 +358,30 @@ function build(o) {
     for (const d of nearDocks.slice(0, 4)) poolAnchors.push([d.x, d.y, d.z, 14]);
     for (const d of nearDocks.slice(0, 2)) pointAnchors.push({ x: d.x, y: 2.85, z: d.z + 0.7, dist: 24, decay: 1.5, peak: 16 });
   }
-  // merge the static cover (boathouses, seawall, dams, laydowns, stumps, brush) into one vertex-coloured mesh:
-  // hundreds of draw calls become one, which matters most on phones. Textured parts stay separate.
+  // merge static cover by material bucket (1 vertex-colored + up to 3 shared RepeatWrapping textured buckets => <= 4 static cover draw calls per CD-WF3-02).
+  const coverBatches = { drawCalls: 0, buckets: [], sharedTextures: 0 };
   { const keep = []; cover.traverse((o) => { if (o.isMesh && o.material && o.material.map) keep.push(o); if (o.isInstancedMesh) keep.push(o); });
     keep.forEach((o) => { o.updateMatrixWorld(true); const m = o.matrixWorld.clone(); o.parent.remove(o); m.decompose(o.position, o.quaternion, o.scale); });
-    const merged = geoFromScene(cover, (o) => !o.isInstancedMesh);
     const out = new THREE.Group();
+    const merged = geoFromScene(cover, (o) => !o.isInstancedMesh && !o.userData.texBucket);
     if (merged) {
       const mMat = new THREE.MeshLambertMaterial({ vertexColors: true });
       out.add(new THREE.Mesh(merged, mMat));
+      coverBatches.drawCalls++;
+      coverBatches.buckets.push('vertex');
       if (sc.type === 'docks') duskMats.push({ mat: mMat, high: 0.03, low: 0.09 });
+    }
+    const stex = shoreTextures();
+    for (const bName of ['cedar', 'roof', 'concrete']) {
+      const gB = geoFromScene(cover, (o) => !o.isInstancedMesh && o.userData.texBucket === bName);
+      if (!gB) continue;
+      const tex = stex[bName];
+      const bMat = new THREE.MeshLambertMaterial({ map: tex, vertexColors: true });
+      out.add(new THREE.Mesh(gB, bMat));
+      coverBatches.drawCalls++;
+      coverBatches.buckets.push(bName);
+      if (tex && tex.userData && tex.userData.shared === true && !tex.userData.own) coverBatches.sharedTextures++;
+      if (sc.type === 'docks') duskMats.push({ mat: bMat, high: 0.03, low: 0.09 });
     }
     keep.forEach((o) => out.add(o)); disposeTree(cover); scene.add(out); }
   // warm 2800K practical dusk floodlights on reachable dams and boathouses (<= 2 PointLights on high tier, 0 on low tier)
@@ -396,7 +411,7 @@ function build(o) {
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, bank, trees, fol, bushInfo, cover, coverInfo, groundingInfo, damInfo, riprapInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, fishMesh: null, fishSp: null, fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, bank, trees, fol, bushInfo, cover, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, fishMesh: null, fishSp: null, fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 // Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
@@ -871,6 +886,7 @@ export function renderSpot3D(o) {
   }
   s.lastLight = {
     day: lt.day, moon: lt.moon, ambI: lt.ambI, amb: lt.amb.slice(), zen: lt.zen.slice(), hor: lt.hor.slice(),
+    sunCol: lt.sunCol.slice(), fogCol: lt.fog.slice(),
     sunPos: s.sun.position.toArray(), sunI: s.sun.intensity, sunHex: s.sun.color.getHex(THREE.SRGBColorSpace),
     lampI: lt.lampI, lampFixtures: s.lampCount, pointLights: s.pointLights.length, activePointLights, poolCount: s.poolCount,
   };
@@ -1239,6 +1255,7 @@ export function spotDebug() {
     rodNormals: S3.rod.userData.normalsCount || 0,
     light: S3.lastLight || null,
     coverInfo: S3.coverInfo || null,
+    coverBatches: S3.coverBatches || null,
     grounding: S3.groundingInfo || null,
     dam,
     riprap: S3.riprapInfo || null,

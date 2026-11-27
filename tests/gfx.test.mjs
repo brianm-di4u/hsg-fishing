@@ -231,7 +231,9 @@ export const tests = [
       t.equal(s.gfx.spot, null, 'leaving scene-fish calls dropSpot() and clears S3');
       t.expect(s.gfx.gpuStats.rtDisposed >= statsBeforeExit.rtDisposed + 1, 'scene exit disposed reflection RT');
       t.expect(s.gfx.gpuStats.ownTexDisposed >= statsBeforeExit.ownTexDisposed + 2, 'scene exit disposed per-spot shTex and bedTex');
-      t.expect(s.gfx.mem.textures <= memMap0.textures + 1, `after exiting spot 1, GPU textures (${s.gfx.mem.textures}) returned to map baseline + cached fishTex (${memMap0.textures + 1})`);
+      const stN = s.gfx.shared.shoreTex ? s.gfx.shared.shoreTex.count : 0;
+      t.expect(s.gfx.shared.shoreTex && s.gfx.shared.shoreTex.allShared && stN === 3, `CD-WF3-02/04: 3 shared procedural shore textures cached (${JSON.stringify(s.gfx.shared.shoreTex)})`);
+      t.expect(s.gfx.mem.textures <= memMap0.textures + 1 + stN, `after exiting spot 1, GPU textures (${s.gfx.mem.textures}) returned to map baseline + cached fishTex + shared shoreTex (${memMap0.textures + 1 + stN})`);
 
       // Spot 2 (concrete damFace ctex) & Spot 3 on Lake Hamilton
       const statsBeforeDamC = { ...s.gfx.gpuStats };
@@ -292,7 +294,7 @@ export const tests = [
       await t.waitFrames(2);
       s = await t.state();
       t.equal(s.gfx.spot, null, 'final exit clears S3');
-      t.expect(s.gfx.mem.textures <= memMap0.textures + 5, `final map GPU textures (${s.gfx.mem.textures}) bounded to baseline + ouachita lakeRes + largemouth fishTex (${memMap0.textures + 5})`);
+      t.expect(s.gfx.mem.textures <= memMap0.textures + 5 + stN, `final map GPU textures (${s.gfx.mem.textures}) bounded to baseline + ouachita lakeRes + largemouth fishTex + shared shoreTex (${memMap0.textures + 5 + stN})`);
     },
   },
   {
@@ -592,6 +594,39 @@ export const tests = [
       t.expect(ch.x0 >= lay.water.x + 8 && ch.x1 <= lay.water.x + lay.water.w - 8, 'fight chevron stays clamped inside R');
       await t.shot('52c-fight-accents-chevron', { wait: false });
       await t.game('resume');
+    },
+  },
+  {
+    name: 'Golden-Hour sky/sun/fog grading and procedural cedar/roof/concrete boathouse & seawall textures (W2-S2-01)',
+    url: 'index.html?q=high',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'stained', wind: 5 } });
+      await ready3d(t);
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(3);
+      let s = await t.state();
+      const sp = s.gfx.spot;
+      // 1. Warm Golden-Hour Ouachita Field Guide daytime grading (hor, sunCol, fogCol warmed toward 01-title.png North Star)
+      t.expect(!!sp.light && sp.light.hor[0] > sp.light.hor[2] + 0.03, `daytime horizon graded warm cream-gold (r=${sp.light && sp.light.hor[0].toFixed(3)} > b=${sp.light && sp.light.hor[2].toFixed(3)})`);
+      t.expect(sp.light.sunCol[0] > sp.light.sunCol[2] + 0.08, `daytime sun graded warm golden (r=${sp.light.sunCol[0].toFixed(3)} > b=${sp.light.sunCol[2].toFixed(3)})`);
+      t.expect(sp.light.fogCol[0] > sp.light.fogCol[2], `daytime fog carries warm golden-hour cast (r=${sp.light.fogCol[0].toFixed(3)} > b=${sp.light.fogCol[2].toFixed(3)})`);
+      // 2. Shared 256x256 RepeatWrapping procedural textures on boathouses & seawalls merged into <= 4 static cover draw calls (CD-WF3-02)
+      const cb = sp.coverBatches;
+      t.expect(!!cb && cb.drawCalls >= 3 && cb.drawCalls <= 4, `h-docks static cover merged by material bucket into <= 4 draw calls (${cb && cb.drawCalls})`);
+      t.expect(cb.buckets.includes('cedar') && cb.buckets.includes('roof') && cb.buckets.includes('concrete'), `h-docks applies cedar, roof, and concrete texture buckets (${JSON.stringify(cb.buckets)})`);
+      t.equal(cb.sharedTextures, 3, 'all 3 procedural shore textures tagged userData.shared=true (not own, CD-WF3-04)');
+      varied(t, await t.shot('51f-golden-hour-textured-docks'), 'golden-hour textured boathouses & seawall');
+      // 3. Spot switch disposal safety: shared procedural textures survive spot switches with 0 shared disposals
+      const sharedBefore = s.gfx.gpuStats.sharedDisposed;
+      await t.game('act', 'leave');
+      await fishAt(t, 'h-hatch');
+      await t.waitFrames(2);
+      await t.game('act', 'leave');
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(2);
+      s = await t.state();
+      t.equal(s.gfx.gpuStats.sharedDisposed, sharedBefore, 'shared procedural shore textures never disposed across spot switches (CD-WF6-04)');
+      t.equal(s.gfx.spot.coverBatches.sharedTextures, 3, 'returning to h-docks reuses all 3 shared procedural shore textures cleanly');
     },
   },
 ];
