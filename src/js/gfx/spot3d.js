@@ -421,6 +421,36 @@ function build(o) {
     for (const d of nearDocks.slice(0, 4)) poolAnchors.push([d.x, d.y, d.z, 14]);
     for (const d of nearDocks.slice(0, 2)) pointAnchors.push({ x: d.x, y: 2.85, z: d.z + 0.7, dist: 24, decay: 1.5, peak: 16 });
   }
+  // Regional landmarks (W3-S3-03 / CD-WF0-04): organic faceted pale novaculite chert outcrops (#EDEAE2 with warm underside AO) on rocky points & islands (merged into static cover vertex bucket, 0 extra draw calls)
+  const landmarksInfo = { islandMarker: null, novaculiteCount: 0, garvanLightsPresent: false, garvanLightsCount: 0 };
+  if (sc.type === 'point' || sc.type === 'island') {
+    const novaHexes = [0xedeae2, 0xe0dbd0, 0xd4cec0];
+    const novaGeos = [17, 29, 43].map((seed, gi) => {
+      const g = rockGeo(seed);
+      const p = g.attributes.position, c = g.attributes.color;
+      const base = new THREE.Color(novaHexes[gi]);
+      for (let k = 0; k < p.count; k++) {
+        const ao = clamp(0.62 + 0.38 * ((p.getY(k) + 0.85) / 1.7), 0.55, 1.0);
+        c.setXYZ(k, base.r * ao, base.g * ao, base.b * ao);
+      }
+      return g;
+    });
+    const novaMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const nOutcrops = 9;
+    for (let i = 0; i < nOutcrops; i++) {
+      const X = -20 + (i / (nOutcrops - 1)) * 40 + rnd(r, -2.0, 2.0);
+      const back = 0.8 + (i % 3) * 2.0 + r() * 1.3;
+      const Z = shoreZ(X) - back;
+      const y = H(X, Z);
+      const sx = 1.05 + r() * 0.85, sy = 0.65 + r() * 0.45, sz = 0.75 + r() * 0.55;
+      const slab = new THREE.Mesh(novaGeos[i % novaGeos.length], novaMat);
+      slab.scale.set(sx, sy, sz);
+      slab.position.set(X, y + sy * 0.24 - 0.16, Z);
+      slab.rotation.set(0.16 + r() * 0.22, rnd(r, -0.7, 0.7), (r() - 0.5) * 0.24);
+      rawAbove.add(slab);
+      landmarksInfo.novaculiteCount++;
+    }
+  }
   coverInfo.brushCedarGeosBuilt = brushCedarGeosBuilt;
   // merge static cover by material bucket (1 vertex-colored + up to 4 shared RepeatWrapping textured buckets => <= 4 static cover draw calls per CD-WF3-02).
   const coverBatches = { drawCalls: 0, buckets: [], sharedTextures: 0, unmergedTextured: 0, macroVariation: false };
@@ -474,6 +504,24 @@ function build(o) {
     scene.add(cover);
   }
   bark.dispose();
+  // Numbered white-diamond Lake Ouachita Island Marker post (28-36) on o-p28..o-p36 (W3-S3-03)
+  let islandMarkerObj = null;
+  if (spot && spot.marker != null) {
+    const mx = (spot.marker % 2 ? -1 : 1) * 9.5, mz = -27.5;
+    islandMarkerObj = makeIslandMarker(spot.marker, Math.min(8, bedDepth(mx, mz)));
+    islandMarkerObj.position.set(mx, 0, mz);
+    islandMarkerObj.rotation.y = spot.marker % 2 ? 0.28 : -0.28;
+    coverAbove.add(islandMarkerObj);
+    landmarksInfo.islandMarker = spot.marker;
+  }
+  // Nov-Dec Garvan Woodland Gardens Holiday Lights peninsula glow on h-garvan at dusk (0 PointLights, 0 textures; W3-S3-03 / CD-WF0-04 / CD-WF3-03)
+  let garvanLights = null;
+  if (spot && spot.id === 'h-garvan' && (o.month === 11 || o.month === 12)) {
+    garvanLights = makeGarvanLights(shoreZ, H, r);
+    scene.add(garvanLights);
+    landmarksInfo.garvanLightsPresent = true;
+    landmarksInfo.garvanLightsCount = garvanLights.userData.count || 0;
+  }
   // warm 2800K practical dusk floodlights on reachable dams and boathouses (<= 2 PointLights on high tier, 0 on low tier)
   const lamps = lampAnchors.length ? makeLamps(lampAnchors) : null;
   if (lamps) scene.add(lamps);
@@ -501,7 +549,7 @@ function build(o) {
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, lastPhase: '', buttOffX: 0, rodSockets: { rodYaw: 0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, surgeShake: 0 }, fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, landmarksInfo, islandMarkerObj, garvanLights, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, lastPhase: '', buttOffX: 0, rodSockets: { rodYaw: 0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, surgeShake: 0 }, fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 // Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
@@ -611,6 +659,93 @@ function terrainUniforms() {
   return { sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color(1, 1, 1) }, sunI: { value: 1 }, ambCol: { value: new THREE.Color(0.4, 0.45, 0.5) }, ambI: { value: 1 }, fogCol: { value: new THREE.Color(0.7, 0.8, 0.9) }, fogD: { value: 0.0002 }, zen: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, time: { value: 0 } };
 }
 
+// White-diamond Lake Ouachita Island Marker post (28-36) on o-p28..o-p36 (owned CanvasTexture disposed on spot exit).
+function makeIslandMarker(num, dBed = 4) {
+  const grp = new THREE.Group();
+  const timber = new THREE.MeshLambertMaterial({ color: 0x4e3e2d });
+  const rotM = new THREE.MeshLambertMaterial({ color: 0x2d3324 });
+  const backM = new THREE.MeshLambertMaterial({ color: 0x28323c });
+  const h = Math.max(4.5, dBed + 3.4);
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.21, h, 6), timber);
+  post.position.y = 3.4 - h * 0.5;
+  grp.add(post);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.21, 0.55, 6), rotM);
+  collar.position.y = 0.175;
+  grp.add(collar);
+  // 128x128 owned CanvasTexture drawing authentic white diamond with dark border & crisp black numeral
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const cx = cv.getContext('2d');
+  cx.fillStyle = '#f6f3ec'; cx.fillRect(0, 0, 128, 128);
+  cx.strokeStyle = '#14283a'; cx.lineWidth = 10; cx.strokeRect(8, 8, 112, 112);
+  cx.save();
+  cx.translate(64, 64);
+  cx.rotate(Math.PI / 4); // clockwise in canvas Y-down cancels Three.js +45 deg Z rotation so numeral reads upright
+  cx.fillStyle = '#14283a';
+  cx.font = 'bold 54px sans-serif';
+  cx.textAlign = 'center'; cx.textBaseline = 'middle';
+  cx.fillText(String(num), 0, 3);
+  cx.restore();
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.own = true;
+  const signBack = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.18, 0.06), backM);
+  signBack.position.set(0, 2.75, 0.14);
+  signBack.rotation.z = Math.PI / 4;
+  grp.add(signBack);
+  const signFace = new THREE.Mesh(new THREE.PlaneGeometry(1.14, 1.14), new THREE.MeshLambertMaterial({ map: tex }));
+  signFace.position.set(0, 2.75, 0.18);
+  signFace.rotation.z = Math.PI / 4;
+  grp.add(signFace);
+  grp.userData.marker = num;
+  return grp;
+}
+
+// Nov-Dec Garvan Woodland Gardens Holiday Lights peninsula points (warm multi-color festive glow at dusk, 1 draw call, 0 textures, 0 PointLights).
+function makeGarvanLights(shoreZ, H, r) {
+  const n = 52;
+  const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), sz = new Float32Array(n), ph = new Float32Array(n);
+  const palette = [
+    [0.95, 0.72, 0.40], // 2800K warm gold
+    [1.00, 0.95, 0.82], // warm white
+    [0.90, 0.39, 0.33], // holly crimson
+    [0.39, 0.77, 0.47], // pine green
+    [0.46, 0.68, 0.94], // winter blue
+  ];
+  for (let i = 0; i < n; i++) {
+    const X = -34 + (i / (n - 1)) * 68 + (r() - 0.5) * 3.0;
+    const back = 2.5 + Math.pow(r(), 1.2) * 20;
+    const Z = shoreZ(X) - back;
+    const Y = H(X, Z) + 0.6 + r() * 3.8;
+    pos[i * 3] = X; pos[i * 3 + 1] = Y; pos[i * 3 + 2] = Z;
+    const c = palette[i % palette.length];
+    col[i * 3] = c[0]; col[i * 3 + 1] = c[1]; col[i * 3 + 2] = c[2];
+    sz[i] = 1.15 + r() * 0.85;
+    ph[i] = r() * 6.283;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aCol', new THREE.BufferAttribute(col, 3));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(sz, 1));
+  geo.setAttribute('aPhase', new THREE.BufferAttribute(ph, 1));
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    uniforms: { alpha: { value: 0 }, scale: { value: 600 }, time: { value: 0 }, reduced: { value: 0 } },
+    vertexShader: `attribute vec3 aCol; attribute float aSize; attribute float aPhase; uniform float scale, time, reduced; varying vec3 vCol; varying float vTw;
+      void main(){ vCol = aCol; vTw = reduced > 0.5 ? 0.92 : (0.78 + 0.22 * sin(time * 2.2 + aPhase));
+        vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = clamp(aSize * scale / max(-mv.z, 1.0), 8.0, 56.0); gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform float alpha; varying vec3 vCol; varying float vTw;
+      void main(){ vec2 d = gl_PointCoord - 0.5; float r2 = dot(d, d); if (r2 > 0.25) discard;
+        float core = exp(-r2 * 64.0) * 0.95; float glow = exp(-r2 * 14.0) * 0.52;
+        vec3 c = mix(vCol, vec3(1.0, 0.97, 0.90), core * 0.55);
+        float a = (core + glow) * alpha * vTw;
+        gl_FragColor = vec4(c * a, a); }`,
+  });
+  const pts = new THREE.Points(geo, mat);
+  pts.frustumCulled = false; pts.renderOrder = 6; pts.visible = false;
+  pts.userData.count = n;
+  return pts;
+}
+
 // Emissive 2800K lamp bulbs + soft additive halos (2 draw calls total, zero textures).
 function makeLamps(anchors) {
   const grp = new THREE.Group();
@@ -670,8 +805,8 @@ function damFace(lakeId, sc, shoreZ, lightsOut) {
     fill.position.set(0, (hCrest - 2) * 0.5, zCrest - 6); g.add(fill);
     const top = new THREE.Mesh(new THREE.BoxGeometry(620, 1.4, 12), new THREE.MeshLambertMaterial({ color: 0x7d8c52, emissive: 0x1a1f10 })); top.position.set(0, hCrest - 0.5, zCrest); g.add(top);
     const road = new THREE.Mesh(new THREE.BoxGeometry(620, 0.28, 6), new THREE.MeshLambertMaterial({ color: 0x4e5054 })); road.position.set(0, hCrest + 0.3, zCrest); g.add(road);
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(620, 0.22, 0.2), new THREE.MeshLambertMaterial({ color: 0xd8d4cc, emissive: 0x303030 })); rail.position.set(0, hCrest + 0.95, zCrest + 2.8); g.add(rail);
-    for (let i = -40; i <= 40; i++) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.9, 0.16), rail.material); post.position.set(i * 7, hCrest + 0.6, zCrest + 2.8); g.add(post); }
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(620, 0.22, 0.2), new THREE.MeshLambertMaterial({ color: 0xd8d4cc, emissive: 0x303030 })); rail.position.set(0, hCrest + 1.15, zCrest + 2.8); g.add(rail);
+    for (let i = -40; i <= 40; i++) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.0, 0.16), rail.material); post.position.set(i * 7, hCrest + 0.72, zCrest + 2.8); g.add(post); }
     // Gated spillway + intake tower centered inside X in [-28, +28] so both frame cleanly on desktop & 390x844 mobile
     const spill = new THREE.Group(); const conc = new THREE.MeshLambertMaterial({ color: 0xd9d4c8 });
     const sw = new THREE.Mesh(boxUV(new THREE.BoxGeometry(28, hCrest + 2.4, 14), 28, hCrest + 2.4, 14, 12, 8), conc); sw.position.set(-4, (hCrest - 2.4) * 0.5, 0); sw.userData.texBucket = 'concrete'; spill.add(sw);
@@ -680,7 +815,7 @@ function damFace(lakeId, sc, shoreZ, lightsOut) {
     const cap = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.7, 7.6), dark); cap.position.set(19, hCrest + 1.1, -2); spill.add(cap);
     spill.position.set(0, 0, zCrest + 22); g.add(spill);
     if (lightsOut) {
-      lightsOut.info = { kind: 'earth', crestY: hCrest, maxTopY: hCrest + 1.45, crestZ: zCrest + 2.8, spillwayXRange: [-18, 23] };
+      lightsOut.info = { kind: 'earth', crestY: hCrest, maxTopY: hCrest + 1.45, crestZ: zCrest + 2.8, spillwayXRange: [-18, 23], guardrailH: 1.0, hasCatwalk: true };
       for (const lx of [-24, -12, 0, 12, 24]) lightsOut.lampAnchors.push({ x: lx, y: hCrest + 1.2, z: zCrest + 3.2, sz: 2.6 });
       for (const lx of [-14, -4, 6, 19]) lightsOut.lampAnchors.push({ x: lx, y: hCrest - 0.6, z: zCrest + 29.5, sz: 2.8 });
       lightsOut.poolAnchors.push([-16, 4.5, z - 6, 24], [16, 4.5, z - 6, 24]);
@@ -690,15 +825,20 @@ function damFace(lakeId, sc, shoreZ, lightsOut) {
     // Concrete gravity (Carpenter) or Ambursen buttress (Remmel) merged into shared form-board concrete bucket (<= 2 static draw calls)
     const tail = sc.type === 'tailrace';
     const concM = new THREE.MeshLambertMaterial({ color: 0xd8d2c6 });
+    const railM = new THREE.MeshLambertMaterial({ color: 0xbec2c4 });
     if (kind === 'buttress' && !tail) { // Ambursen flat-slab deck: sunlit concrete slab sloping up and away from water
       const h = 9.4, zw = z - 36, zCrest = zw - 28;
       const deckLen = Math.hypot(zw - zCrest, h + 2);
       const deck = new THREE.Mesh(boxUV(new THREE.BoxGeometry(280, 0.9, deckLen), 280, 0.9, deckLen, 16, 10), concM);
       deck.rotation.x = Math.atan2(h + 2, zw - zCrest); deck.position.set(0, (h - 2) * 0.5, (zw + zCrest) * 0.5); deck.userData.texBucket = 'concrete'; g.add(deck);
       const walk = new THREE.Mesh(boxUV(new THREE.BoxGeometry(280, 1.2, 3.2), 280, 1.2, 3.2, 16, 4), concM); walk.position.set(0, h - 0.4, zCrest); walk.userData.texBucket = 'concrete'; g.add(walk);
-      for (let i = -13; i <= 13; i++) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.9, 0.25), dark); post.position.set(i * 10, h + 0.55, zCrest + 1.2); g.add(post); }
+      // 1.1 m continuous catwalk guardrail + posts along Remmel crest
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(280, 0.14, 0.14), railM); topRail.position.set(0, h + 1.25, zCrest + 1.2); g.add(topRail);
+      const midRail = new THREE.Mesh(new THREE.BoxGeometry(280, 0.10, 0.10), railM); midRail.position.set(0, h + 0.76, zCrest + 1.2); g.add(midRail);
+      const postGeo = new THREE.BoxGeometry(0.18, 1.1, 0.18);
+      for (let i = -20; i <= 20; i++) { const post = new THREE.Mesh(postGeo, dark); post.position.set(i * 6.5, h + 0.75, zCrest + 1.2); g.add(post); }
       if (lightsOut) {
-        lightsOut.info = { kind: 'buttress', crestY: h, maxTopY: h + 1.0, crestZ: zCrest + 1.2, spillwayXRange: null };
+        lightsOut.info = { kind: 'buttress', crestY: h, maxTopY: h + 1.32, crestZ: zCrest + 1.2, spillwayXRange: null, guardrailH: 1.1, hasCatwalk: true };
         for (const lx of [-20, -10, 0, 10, 20]) lightsOut.lampAnchors.push({ x: lx, y: h + 0.9, z: zCrest + 1.6, sz: 2.6 });
         for (const lx of [-14, 0, 14]) lightsOut.lampAnchors.push({ x: lx, y: 4.2, z: zw + 1.0, sz: 2.4 });
         lightsOut.poolAnchors.push([-14, 4.0, z + 2.0, 26], [14, 4.0, z + 2.0, 26]);
@@ -713,12 +853,18 @@ function damFace(lakeId, sc, shoreZ, lightsOut) {
         const pier = new THREE.Mesh(pierGeo, concM); pier.position.set(i * 9, h + 0.0, zw); pier.userData.texBucket = 'concrete'; g.add(pier);
         const gate = new THREE.Mesh(gateGeo, dark); gate.position.set(i * 9 + 4.5, h - 1.2, zw + 3.1); g.add(gate);
       }
+      // 1.1 m crest catwalk deck + continuous horizontal guardrail & posts along Carpenter Dam crest
+      const catDeck = new THREE.Mesh(boxUV(new THREE.BoxGeometry(280, 0.35, 2.4), 280, 0.35, 2.4, 16, 4), concM); catDeck.position.set(0, h + 0.05, zw + 1.8); catDeck.userData.texBucket = 'concrete'; g.add(catDeck);
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(280, 0.14, 0.14), railM); topRail.position.set(0, h + 1.15, zw + 2.85); g.add(topRail);
+      const midRail = new THREE.Mesh(new THREE.BoxGeometry(280, 0.10, 0.10), railM); midRail.position.set(0, h + 0.68, zw + 2.85); g.add(midRail);
+      const cPostGeo = new THREE.BoxGeometry(0.14, 1.1, 0.14);
+      for (let i = -22; i <= 22; i++) { const cp = new THREE.Mesh(cPostGeo, dark); cp.position.set(i * 6, h + 0.60, zw + 2.85); g.add(cp); }
       if (tail) {
         const otGeo = new THREE.BoxGeometry(5.2, 3.4, 1.2);
         for (let i = 0; i < 5; i++) { const ot = new THREE.Mesh(otGeo, dark); ot.position.set(-24 + i * 12, 1.4, zw + 3.3); g.add(ot); }
       }
       if (lightsOut) {
-        lightsOut.info = { kind: tail ? 'tailrace' : 'gravity', crestY: h, maxTopY: h + 1.4, crestZ: zw + 3.0, spillwayXRange: [-54, 54] };
+        lightsOut.info = { kind: tail ? 'tailrace' : 'gravity', crestY: h, maxTopY: h + 1.4, crestZ: zw + 3.0, spillwayXRange: [-54, 54], guardrailH: 1.1, hasCatwalk: true };
         for (const i of [-4, -2, 0, 2, 4]) lightsOut.lampAnchors.push({ x: i * 9, y: h + 0.2, z: zw + 3.6, sz: 3.4 });
         for (const lx of [-18, 18]) lightsOut.lampAnchors.push({ x: lx, y: 5.8, z: zw + 3.6, sz: 2.9 });
         if (tail) {
@@ -767,7 +913,7 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
     ...terrainUniforms(), bedTex: { value: bedTex }, refl: { value: rt ? rt.texture : null }, useRefl: { value: rt ? 1 : 0 }, texMat: { value: new THREE.Matrix4() },
     reflMix: { value: baseReflMix }, reflTint: { value: 0.26 }, fresCap: { value: 0.52 },
     vis: { value: vis }, body: { value: new THREE.Color().setRGB(...body, THREE.SRGBColorSpace) }, wind: { value: 0.5 }, rain: { value: 0 },
-    rip: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -10, 0)) }, ripTime: { value: 0 }, reduced: { value: 0 }, current: { value: sc.current ? 1 : 0 }, gen: { value: 0 },
+    rip: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -10, 0)) }, ripTime: { value: 0 }, reduced: { value: 0 }, current: { value: sc.current ? 1 : 0 }, isTailrace: { value: sc.type === 'tailrace' ? 1 : 0 }, gen: { value: 0 },
     hasLedge: { value: sc.ledgeY != null ? 1 : 0 }, ledgeZ: { value: sc.ledgeY != null ? (sc.ledgeY - 1) * P : -9999 },
     lightPool: { value: lightPool }, poolCol: { value: new THREE.Color().setRGB(...LOOK.twilight.lampCol, THREE.SRGBColorSpace) }, poolI: { value: 0 },
   };
@@ -775,7 +921,7 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
     uniforms, transparent: true, depthWrite: false,
     vertexShader: `uniform mat4 texMat; varying vec3 vW; varying vec4 vR; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vR = texMat * w; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: `
-      uniform sampler2D bedTex, refl; uniform float useRefl, reflMix, reflTint, fresCap, vis, wind, rain, time, ripTime, reduced, sunI, ambI, fogD, current, gen, poolI, hasLedge, ledgeZ; uniform vec3 body, sunDir, sunCol, ambCol, fogCol, zen, hor, poolCol; uniform vec4 rip[8], lightPool[4];
+      uniform sampler2D bedTex, refl; uniform float useRefl, reflMix, reflTint, fresCap, vis, wind, rain, time, ripTime, reduced, sunI, ambI, fogD, current, isTailrace, gen, poolI, hasLedge, ledgeZ; uniform vec3 body, sunDir, sunCol, ambCol, fogCol, zen, hor, poolCol; uniform vec4 rip[8], lightPool[4];
       varying vec3 vW; varying vec4 vR;
       float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
       float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x), mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x), f.y); }
@@ -847,6 +993,17 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
           float foamK = streak * current * (0.14 + gen * 0.22) * fade * inside * step(bd.b, 0.5);
           col = mix(col, vec3(0.84, 0.88, 0.88) * max(lightCol, vec3(0.28)), foamK);
           a = max(a, foamK * 0.6);
+        }
+        // Carpenter Dam tailrace discharge boil foam below the 5 outlet portals (intensifies under generation; W3-S3-03)
+        if (isTailrace > 0.5) {
+          float boilZone = inside * step(bd.b, 0.5) * smoothstep(11.5, 0.2, shoreM) * smoothstep(34.0, 22.0, abs(vW.x));
+          float outletLobe = 0.55 + 0.45 * pow(0.5 + 0.5 * cos(vW.x * 0.5236), 2.0);
+          float bt = reduced > 0.5 ? 0.0 : time;
+          vec2 bp = vec2(vW.x * 0.52 - bt * (0.45 + gen * 0.9), vW.z * 0.68 - bt * (0.65 + gen * 1.1));
+          float boilN = n2(bp) * 0.6 + n2(bp * 2.4 + vec2(3.1, 7.4)) * 0.4;
+          float boilFoam = smoothstep(0.30, 0.74, boilN) * boilZone * outletLobe * (0.58 + gen * 0.36);
+          col = mix(col, vec3(0.93, 0.96, 0.96) * max(lightCol, vec3(0.35)), boilFoam);
+          a = max(a, boilFoam * 0.90);
         }
         if (poolI > 0.001) {
           vec3 poolW = vec3(0.0);
@@ -1008,6 +1165,16 @@ export function renderSpot3D(o) {
   }
   if (s.houseMat && s.houseMat.userData.sh) {
     s.houseMat.userData.sh.uniforms.uDusk.value = lt.lampI;
+  }
+  if (s.garvanLights) {
+    const gOn = lt.lampI > 0.005;
+    s.garvanLights.visible = gOn;
+    if (gOn) {
+      s.garvanLights.material.uniforms.alpha.value = lt.lampI;
+      s.garvanLights.material.uniforms.scale.value = o.H * 1.05;
+      s.garvanLights.material.uniforms.time.value = s.envTime;
+      s.garvanLights.material.uniforms.reduced.value = o.reduced ? 1 : 0;
+    }
   }
   s.lastLight = {
     day: lt.day, moon: lt.moon, ambI: lt.ambI, amb: lt.amb.slice(), zen: lt.zen.slice(), hor: lt.hor.slice(),
@@ -1310,7 +1477,7 @@ function renderUnderwater(s, r, o, F, lt) {
   const camDist = Math.hypot(c.position.x - X, c.position.y - Y, c.position.z - Z);
   const fogc = UW_FOG[clarity].map((v) => v * (0.35 + 0.65 * lt.day));
   const uwFogD = (clarity === 'muddy' ? 1.25 : 0.85) / vis;
-  const sky = s.sky.visible; const lampsVis = s.lamps ? s.lamps.visible : false;
+  const sky = s.sky.visible; const lampsVis = s.lamps ? s.lamps.visible : false; const garvanVis = s.garvanLights ? s.garvanLights.visible : false;
   const eagleVis = s.eagle ? s.eagle.visible : false; const schoolVis = s.school ? s.school.visible : false;
   const sprayVis = s.spray.visible, crossVis = s.cross.visible, lineVis = s.line.visible;
   const covAboveVis = s.coverAbove ? s.coverAbove.visible : false;
@@ -1326,6 +1493,7 @@ function renderUnderwater(s, r, o, F, lt) {
   if (s.boat) s.boat.visible = false;
   if (s.rod) s.rod.visible = false;
   if (s.lamps) s.lamps.visible = false;
+  if (s.garvanLights) s.garvanLights.visible = false;
   if (s.eagle) s.eagle.visible = false;
   if (s.school) s.school.visible = false;
   // Keep s.line visibly attached underwater with viewport-scaled screen width
@@ -1388,6 +1556,7 @@ function renderUnderwater(s, r, o, F, lt) {
   if (s.boat) s.boat.visible = boatVis;
   if (s.rod) s.rod.visible = rodVis;
   if (s.lamps) s.lamps.visible = lampsVis;
+  if (s.garvanLights) s.garvanLights.visible = garvanVis;
   if (s.eagle) s.eagle.visible = eagleVis;
   if (s.school) s.school.visible = schoolVis;
   return rect;
@@ -1543,14 +1712,27 @@ export function spotDebug() {
     },
     dam,
     riprap: S3.riprapInfo || null,
+    landmarks: {
+      islandMarker: S3.landmarksInfo ? S3.landmarksInfo.islandMarker : null,
+      islandMarkerScreen: S3.islandMarkerObj && S3.lastW > 0 && S3.lastH > 0 ? (() => {
+        V.a.set(S3.islandMarkerObj.position.x, 2.75, S3.islandMarkerObj.position.z).project(S3.camera);
+        return [Math.round((V.a.x + 1) / 2 * S3.lastW), Math.round((1 - V.a.y) / 2 * S3.lastH)];
+      })() : null,
+      novaculiteCount: S3.landmarksInfo ? S3.landmarksInfo.novaculiteCount : 0,
+      garvanLightsPresent: !!(S3.landmarksInfo && S3.landmarksInfo.garvanLightsPresent),
+      garvanLightsActive: !!(S3.garvanLights && S3.garvanLights.visible),
+      garvanLightsCount: S3.landmarksInfo ? S3.landmarksInfo.garvanLightsCount : 0,
+    },
     waterCfg: {
       reflMix: Math.round(S3.water.uniforms.reflMix.value * 1000) / 1000,
       reflTint: S3.water.uniforms.reflTint.value,
       fresCap: S3.water.uniforms.fresCap.value,
       current: S3.water.uniforms.current.value,
+      isTailrace: S3.water.uniforms.isTailrace.value,
       gen: S3.water.uniforms.gen.value,
       flowAxis: /vec2\s+flow\s*=\s*vec2\(\s*current\s*\*\s*\(0\.4\s*\+\s*gen\s*\*\s*1\.6\)\s*\*\s*time\s*,\s*0\.0\s*\)/.test(S3.water.mesh.material.fragmentShader) ? '+X' : '+Z',
       hasCurrentStreaks: /foamK/.test(S3.water.mesh.material.fragmentShader),
+      hasTailraceBoil: /boilFoam/.test(S3.water.mesh.material.fragmentShader),
       noFresnelBoost: /float\s+fres\s*=\s*min\(\s*0\.02\s*\+\s*0\.98/.test(S3.water.mesh.material.fragmentShader) && !/fres\s*\*\s*1\.25/.test(S3.water.mesh.material.fragmentShader),
     },
     fog: {

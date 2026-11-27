@@ -1450,4 +1450,76 @@ export const tests = [
       t.equal(s.gfx.gpuStats.sharedDisposed, 0, 'zero shared shore textures disposed by boathouse/house materials');
     },
   },
+  {
+    name: '3D dam guardrails/catwalks, Ouachita Island Markers 28-36, novaculite outcrops, Nov-Dec Garvan dusk lights, and tailrace boil foam (W3-S3-03)',
+    async run(t) {
+      // 1. Carpenter Dam Tailrace (c-tail): >=25% sky clearance, 1.1 m catwalk guardrail, +X water flow + tailrace outlet boil foam
+      await quick(t, { lake: 'catherine', month: 3, tier: 'club', hour: 10 * 60, weather: { sky: 'clear', clarity: 'stained' } });
+      await ready3d(t);
+      await fishAt(t, 'c-tail');
+      await t.waitFrames(4);
+      let s = await t.state();
+      const dmTail = s.gfx.spot && s.gfx.spot.dam;
+      t.expect(!!dmTail && dmTail.skyClearanceRect >= 0.25 && dmTail.hasCatwalk && dmTail.guardrailH >= 1.0 && dmTail.guardrailH <= 1.15, `Carpenter Dam tailrace frames >=25% sky with 1.1 m catwalk guardrail (${JSON.stringify(dmTail)})`);
+      t.equal([s.gfx.spot.waterCfg.isTailrace, s.gfx.spot.waterCfg.hasTailraceBoil, s.gfx.spot.waterCfg.flowAxis], [1, true, '+X'], 'Carpenter Dam tailrace renders outlet boil foam and +X horizontal current flow');
+      varied(t, await t.shot('58h-tailrace-catwalk-boil'), 'Carpenter Dam tailrace catwalk guardrail + boil foam');
+
+      // 2. Remmel Dam (c-riprap) & Blakely Mountain Dam (o-dam): 1.0-1.1 m catwalks/guardrails + >=25% sky clearance
+      await t.game('act', 'leave');
+      await fishAt(t, 'c-riprap');
+      await t.waitFrames(3);
+      s = await t.state();
+      t.expect(s.gfx.spot.dam.skyClearanceRect >= 0.25 && s.gfx.spot.dam.hasCatwalk && s.gfx.spot.dam.guardrailH >= 1.0, `Remmel Dam frames >=25% sky with 1.1 m catwalk rail (${JSON.stringify(s.gfx.spot.dam)})`);
+
+      // 3. Lake Ouachita Marker 28 Saddle (o-p28): white-diamond Island Marker post 28 visible on screen + owned CanvasTexture disposed on exit
+      await quick(t, { lake: 'ouachita', month: 10, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' } });
+      await ready3d(t);
+      await t.game('setState', { day: { revealed: ['o-p28'] } });
+      await fishAt(t, 'o-p28');
+      await t.waitFrames(4);
+      s = await t.state();
+      const lm28 = s.gfx.spot && s.gfx.spot.landmarks;
+      t.equal(lm28 && lm28.islandMarker, 28, 'o-p28 builds numbered white-diamond Ouachita Island Marker 28 post');
+      const lay28 = await t.game('act', 'layout');
+      t.expect(!!lm28.islandMarkerScreen && lm28.islandMarkerScreen[0] > lay28.water.x + 12 && lm28.islandMarkerScreen[0] < lay28.water.x + lay28.water.w - 12 && lm28.islandMarkerScreen[1] > lay28.water.y + 12 && lm28.islandMarkerScreen[1] < lay28.water.y + lay28.water.h - 12, `Island Marker 28 frames cleanly inside 3D water viewport (${JSON.stringify(lm28.islandMarkerScreen)} in ${JSON.stringify(lay28.water)})`);
+      varied(t, await t.shot('59d-ouachita-marker-28'), 'Lake Ouachita white-diamond Island Marker 28');
+      const ownBefore = s.gfx.gpuStats.ownTexDisposed;
+      const sharedBefore = s.gfx.gpuStats.sharedDisposed;
+      await t.game('act', 'leave');
+      await t.waitFrames(2);
+      s = await t.state();
+      t.expect(s.gfx.gpuStats.ownTexDisposed >= ownBefore + 3, `exiting o-p28 disposes shTex, bedTex, and owned Island Marker CanvasTexture (+${s.gfx.gpuStats.ownTexDisposed - ownBefore})`);
+      t.equal(s.gfx.gpuStats.sharedDisposed, sharedBefore, 'Island Marker disposal touches zero shared textures');
+
+      // 4. Garvan Point (h-garvan) in December: pale novaculite chert outcrops (#EDEAE2) + Nov-Dec Garvan Holiday Lights off at midday and glowing at dusk (0 extra PointLights)
+      await quick(t, { lake: 'hamilton', month: 12, hour: 12 * 60, weather: { sky: 'clear', clarity: 'stained' } });
+      await ready3d(t);
+      await fishAt(t, 'h-garvan');
+      await t.waitFrames(4);
+      s = await t.state();
+      const lmGDay = s.gfx.spot && s.gfx.spot.landmarks;
+      t.expect(lmGDay && lmGDay.novaculiteCount >= 6, `rocky point h-garvan builds pale novaculite chert outcrops (${lmGDay && lmGDay.novaculiteCount})`);
+      t.equal([lmGDay.garvanLightsPresent, lmGDay.garvanLightsActive], [true, false], 'Dec h-garvan prepares peninsula holiday lights and keeps them off at midday');
+      t.expect(lmGDay.garvanLightsCount >= 40, `Garvan peninsula holiday lights populate >= 40 warm multi-color points (${lmGDay.garvanLightsCount})`);
+      varied(t, await t.shot('59e-novaculite-point'), 'Garvan Point pale novaculite chert outcrops');
+
+      // Shift December h-garvan to dusk (5:45 PM, post-sunset in Dec) -> Garvan Holiday Lights glow with 0 extra PointLights
+      await t.game('setState', { day: { clock: 17 * 60 + 45 } });
+      await t.waitFrames(4);
+      s = await t.state();
+      t.equal(s.gfx.spot.landmarks.garvanLightsActive, true, 'Dec h-garvan activates Garvan Woodland Gardens Holiday Lights at dusk');
+      t.expect(s.gfx.spot.light.pointLights <= 2, `CD-WF3-03: Garvan peninsula lights add 0 dynamic PointLights (${s.gfx.spot.light.pointLights})`);
+      varied(t, await t.shot('59f-garvan-holiday-lights'), 'Garvan Woodland Gardens Dec dusk Holiday Lights');
+
+      // Non-holiday month (May) on h-garvan omits holiday lights while preserving novaculite outcrops
+      await quick(t, { lake: 'hamilton', month: 5, hour: 12 * 60, weather: { sky: 'clear', clarity: 'stained' } });
+      await ready3d(t);
+      await fishAt(t, 'h-garvan');
+      await t.game('setState', { day: { clock: 20 * 60 + 30 } });
+      await t.waitFrames(3);
+      s = await t.state();
+      t.equal(s.gfx.spot.landmarks.garvanLightsPresent, false, 'May h-garvan omits Nov-Dec Garvan Holiday Lights');
+      t.expect(s.gfx.spot.landmarks.novaculiteCount >= 6, 'May h-garvan keeps pale novaculite chert outcrops');
+    },
+  },
 ];
