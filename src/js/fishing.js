@@ -10,6 +10,8 @@ export const FT = 100;            // local unit = 100 ft
 export const BOAT = { x: 0.5, y: 1.0 };
 export const ROD = { x: 0.5, y: 0.94 };
 export const RING_PERIOD = 1.1;
+export const SPOOL_WARN = 155;
+export const SPOOL_MAX = 190;
 
 // ---------- local scene for a spot (deterministic per spot) ----------
 const scenes = new Map();
@@ -274,7 +276,7 @@ function startFight() {
   const d = dist(F.lureP.x, F.lureP.y, BOAT.x, BOAT.y) * FT;
   const Pw = (0.4 + 0.2 * Math.log(1 + F.bite.w)) * sp.fight;
   F.fight = { sp: F.bite.sp, w: F.bite.w, Pw, dist: d, d0: d, stamina: 1, tension: 0.35, heading: G.rng.range(-1, 1), surge: 0, surgeT: G.rng.range(0.6, 1.6), surgeMul: 1,
-    jumpT: sp.jumps ? G.rng.range(2.5, 5) : 1e9, jump: 0, slackT: 0, overT: 0, rodS: [0, 0, 0, 0, 0, 0], t: 0, x: F.lureP.x, y: F.lureP.y,
+    jumpT: sp.jumps ? G.rng.range(2.5, 5) : 1e9, jump: 0, slackT: 0, overT: 0, spoolWarn: false, rodS: [0, 0, 0, 0, 0, 0], t: 0, x: F.lureP.x, y: F.lureP.y,
     ang: Math.atan2(F.lureP.y - BOAT.y, F.lureP.x - BOAT.x) };
   F.phase = 'fight'; F.bite = null;
   bus.emit('hooked', F.fight);
@@ -305,14 +307,29 @@ function fight(dt) {
   const opposite = Math.abs(rod) > 0.25 && Math.sign(rod) === -Math.sign(f.heading);
   const same = Math.abs(rod) > 0.25 && Math.sign(rod) === Math.sign(f.heading);
   const side = opposite ? -0.1 : same ? 0.08 : 0;
-  let target = clamp(pull * (F.reel ? 0.75 : 0.45) + (F.reel ? 0.3 : 0.05) + side, 0, 1.4);
+  const dragCap = up.reel ? 0.76 : 0.82;
+  let target, excessSlip = 0;
+  if (F.reel) {
+    target = clamp(pull * 0.75 + 0.3 + side, 0, 1.4);
+  } else {
+    const rawDrag = Math.max(0, pull * 0.45 + 0.05 + side);
+    const dragKnee = 0.45;
+    target = rawDrag <= dragKnee
+      ? rawDrag
+      : dragKnee + (dragCap - dragKnee) * (1 - Math.exp(-(rawDrag - dragKnee) / (dragCap - dragKnee)));
+    target = Math.min(target, dragCap);
+    excessSlip = Math.max(0, rawDrag - dragCap);
+  }
   if (jumping && !F.reel) target = Math.max(target, 0.25); // the leap itself keeps a slack-free bow in the line if you just ease off
   f.tension += (target - f.tension) * Math.min(1, dt / 0.12);
-  const inBand = f.tension >= 0.15 && f.tension <= 0.85;
+  const inBand = (f.tension >= 0.15 && f.tension <= 0.85) || (!F.reel && f.tension >= 0.15);
   f.stamina = Math.max(0, f.stamina - ((0.05 + 0.14 * (inBand ? 1 : 0)) / f.Pw) * (opposite ? 1.8 : same ? 0.6 : 1) * dt);
   if (F.reel) f.dist -= Math.max(0.5, 6 * (1 - 0.55 * pull)) * dt;
-  else f.dist += Math.max(0, pull - 0.55) * 4 * dt;
-  f.dist = clamp(f.dist, 0, 140);
+  else f.dist += (Math.max(0, pull - 0.55) * 4 + excessSlip * 12) * dt;
+  if (f.dist >= SPOOL_WARN && !f.spoolWarn) { f.spoolWarn = true; bus.emit('spoolWarn', f); }
+  else if (f.dist < SPOOL_WARN - 5) f.spoolWarn = false;
+  if (f.dist >= SPOOL_MAX) { f.dist = SPOOL_MAX; return lose('spooled'); }
+  f.dist = clamp(f.dist, 0, SPOOL_MAX);
   // fish position for drawing: an angle from the boat that the fish's heading swings
   f.ang = clamp(f.ang + f.heading * 0.45 * dt * (f.surge > 0 ? 1.8 : 1), -Math.PI + 0.35, -0.35);
   const r = f.dist / FT;
@@ -335,7 +352,7 @@ function fight(dt) {
 function lose(why) {
   const S = G.S, F = S.fish, f = F.fight;
   F.phase = 'lost'; F.waitT = 1.4; F.reel = false;
-  const txt = { snap: 'Snap! Too much tension broke the line.', thrown: 'Slack line: it threw the hook.', pulled: 'It jumped and pulled the hook. Ease off when it jumps.' }[why];
+  const txt = { snap: 'Snap! Too much tension broke the line.', thrown: 'Slack line: it threw the hook.', pulled: 'It jumped and pulled the hook. Ease off when it jumps.', spooled: 'Spooled! It ran out all 190 ft of line.' }[why];
   say(txt, 2);
   F.lost = { why, sp: f.sp };
   endCast(2, 'lost');

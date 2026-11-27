@@ -1,7 +1,7 @@
 // Spot view rendering: top-down water with cover, boat bow, cast, line, fish, tension gauge, sonar strip.
 import { G } from './state.js';
 import { LURES, SPECIES } from './data.js';
-import { sceneFor, ringAt, ROD, BOAT, oddsHere } from './fishing.js';
+import { sceneFor, ringAt, ROD, BOAT, SPOOL_WARN, oddsHere } from './fishing.js';
 import { getLake, hex } from './lakes.js';
 import { makeRng, clamp, lerp, hash32 } from './util.js';
 import { makeLine, updateLine, drawLine } from './line.js';
@@ -310,8 +310,9 @@ function drawGaugeRadial(ctx, R, f, reduced) {
   ctx.font = `800 ${small ? 10 : 11}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#F6F3EC';
   const lab = (t, v, r2) => { const q = ang(v); ctx.fillText(t, cx + Math.cos(q) * r2, cy + Math.sin(q) * r2); };
   lab('SLACK', 0.03, rad + 4); lab('GOOD', 0.55, rad + 4); lab('DANGER', 1.05, rad + 4);
-  ctx.font = `800 ${small ? 16 : 20}px system-ui, sans-serif`; ctx.fillText(`${Math.round(f.dist)} ft`, cx, cy - 4);
-  ctx.font = `600 ${small ? 10 : 11}px system-ui, sans-serif`; ctx.fillStyle = '#C3D3DF'; ctx.fillText('line out', cx, cy + 13); ctx.fillText('TENSION', cx, cy + rad - 2);
+  const lowLine = f.dist >= SPOOL_WARN;
+  ctx.font = `800 ${small ? 16 : 20}px system-ui, sans-serif`; ctx.fillStyle = lowLine ? '#FF7B6B' : '#F6F3EC'; ctx.fillText(`${Math.round(f.dist)} ft`, cx, cy - 4);
+  ctx.font = `600 ${small ? 10 : 11}px system-ui, sans-serif`; ctx.fillStyle = lowLine ? '#FF7B6B' : '#C3D3DF'; ctx.fillText(lowLine ? 'LOW LINE' : 'line out', cx, cy + 13); ctx.fillStyle = '#C3D3DF'; ctx.fillText('TENSION', cx, cy + rad - 2);
   ctx.textBaseline = 'alphabetic';
   ctx.restore();
 }
@@ -335,7 +336,7 @@ function drawGauge(ctx, R, f) {
   ctx.font = '700 12px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#F6F3EC';
   ctx.fillText('DANGER', x + w + 18, zy(0.97) + 4); ctx.fillText('GOOD', x + w + 18, zy(0.5) + 4); ctx.fillText('SLACK', x + w + 18, zy(0.06) + 4);
   ctx.textAlign = 'center'; ctx.fillText('TENSION', x + w / 2 + 30, y - 12);
-  ctx.textAlign = 'left'; ctx.fillText(`${Math.round(f.dist)} ft`, x, y + h + 18);
+  ctx.textAlign = 'left'; ctx.fillStyle = f.dist >= SPOOL_WARN ? '#FF7B6B' : '#F6F3EC'; ctx.fillText(f.dist >= SPOOL_WARN ? `${Math.round(f.dist)} ft LOW` : `${Math.round(f.dist)} ft`, x, y + h + 18);
   ctx.fillStyle = '#C3D3DF'; ctx.fillRect(x + 50, y + h + 9, 52, 8); ctx.fillStyle = '#F2A541'; ctx.fillRect(x + 50, y + h + 9, 52 * f.stamina, 8);
   ctx.fillStyle = '#F6F3EC'; ctx.font = '600 11px system-ui, sans-serif'; ctx.fillText('fish', x + 50, y + h + 30);
 }

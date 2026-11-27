@@ -280,4 +280,71 @@ export const tests = [
       t.equal(s.ui.modal, null, 'card closed');
     },
   },
+  {
+    name: 'slipping drag clutch and 190 ft spool headroom',
+    viewports: ['desktop'],
+    async run(t) {
+      await quick(t, { lake: 'degray', month: 1, tier: 'derby', seed: 19 });
+      await fishAt(t, 'd-flats');
+      await t.game('pause');
+      // 1. Tier-1 slipping drag on 16 lb hybrid, 25 lb striper, and 34 lb muskie during 1.8x surge never snaps, caps <= 0.82, drains stamina, pays out line
+      for (const [sp, w] of [['hybrid', 16], ['striper', 25], ['muskie', 34]]) {
+        await hookFish(t, sp, w);
+        await t.game('setState', { profile: { upgrades: { reel: false } }, fish: { fight: { dist: 85, stamina: 1, heading: 1, surge: 0.9, surgeMul: 1.8, surgeT: 99, jumpT: 99 } } });
+        await t.game('act', 'reel', false);
+        await t.game('act', 'rod', -1);
+        let maxT = 0;
+        for (let i = 0; i < 9; i++) {
+          await t.game('step', 5);
+          const q = await t.state();
+          t.equal(q.fish.phase, 'fight', `${w} lb ${sp} does not snap during non-reel 1.8x surge (step ${(i + 1) * 5})`);
+          maxT = Math.max(maxT, q.fish.fight.tension);
+        }
+        const q = await t.state();
+        t.expect(maxT <= 0.821, `${w} lb ${sp} Tier-1 slipping drag caps <= 0.82 (${maxT.toFixed(3)})`);
+        t.expect(q.fish.fight.stamina < 0.88, `${w} lb ${sp} stamina drains cleanly under slipping drag (${q.fish.fight.stamina.toFixed(3)})`);
+        t.expect(q.fish.fight.dist > 88, `${w} lb ${sp} excess surge pull pays out line (${q.fish.fight.dist.toFixed(1)} ft)`);
+        await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null } });
+      }
+      // 2. Smooth-Drag Reel caps slipping drag <= 0.76 even on 34 lb muskie 1.8x surge
+      await hookFish(t, 'muskie', 34);
+      await t.game('setState', { profile: { upgrades: { reel: true } }, fish: { fight: { dist: 85, stamina: 1, heading: 1, surge: 0.9, surgeMul: 1.8, surgeT: 99, jumpT: 99 } } });
+      await t.game('act', 'reel', false);
+      await t.game('act', 'rod', 0);
+      let maxSmooth = 0;
+      for (let i = 0; i < 9; i++) {
+        await t.game('step', 5);
+        const q = await t.state();
+        t.equal(q.fish.phase, 'fight', '34 lb muskie survives 1.8x surge with Smooth-Drag Reel');
+        maxSmooth = Math.max(maxSmooth, q.fish.fight.tension);
+      }
+      t.expect(maxSmooth <= 0.761, `Smooth-Drag Reel caps slipping drag <= 0.76 (${maxSmooth.toFixed(3)})`);
+      await t.game('setState', { profile: { upgrades: { reel: false } }, fish: { phase: 'aim', fight: null, lureP: null } });
+      // 3. Reeling through an active surge on a 16 lb hybrid remains lethal
+      await hookFish(t, 'hybrid', 16);
+      await t.game('setState', { fish: { fight: { dist: 80, stamina: 1, surge: 0.9, surgeMul: 1.8, surgeT: 99, jumpT: 99 } } });
+      await t.game('act', 'reel', true);
+      await t.game('step', 45);
+      let s = await t.state();
+      t.equal([s.fish.phase, s.fish.lost && s.fish.lost.why], ['lost', 'snap'], 'reeling through a 16 lb hybrid surge still snaps');
+      await t.game('step', 100);
+      // 4. Base Tier-1 spool headroom reaches 190 ft, warns at 155 ft, and spools out at 190 ft
+      await hookFish(t, 'muskie', 34);
+      await t.game('setState', { fish: { fight: { dist: 152, stamina: 1, heading: 1, surge: 4.5, surgeMul: 1.8, surgeT: 99, jumpT: 99 } } });
+      await t.game('act', 'reel', false);
+      await t.game('act', 'rod', 0);
+      let warned = false, over150 = false;
+      for (let i = 0; i < 60; i++) {
+        await t.game('step', 6);
+        s = await t.state();
+        if (s.fish.phase !== 'fight') break;
+        if (s.fish.fight.dist > 150) over150 = true;
+        if (s.fish.fight.dist >= 155 && s.fish.fight.spoolWarn) warned = true;
+      }
+      t.equal(over150, true, 'spool extends cleanly past old 140 ft cap on Tier-1 gear');
+      t.equal(warned, true, 'spool warning activates at >= 155 ft');
+      t.equal([s.fish.phase, s.fish.lost && s.fish.lost.why], ['lost', 'spooled'], 'reaching 190 ft triggers spool-out loss');
+      await t.game('resume');
+    },
+  },
 ];

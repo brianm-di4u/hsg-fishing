@@ -330,7 +330,7 @@ export const CLARITY_COLOR = { clear: { natural: 1.2, bright: 0.8, dark: 1.0 }, 
 
 export const UPGRADES = {
   whetstone: { name: 'Novaculite whetstone', price: 250, effect: 'Sharper hooks: hook-set window +0.2 s.', fact: 'Novaculite, "razor stone" in Latin, is sold as Washita and Arkansas whetstones. Whetstone mining near Hot Springs began as early as 1818.' },
-  reel: { name: 'Smooth-drag reel', price: 400, effect: 'Line holds 8% more tension before it snaps, and slack lasts a bit longer.' },
+  reel: { name: 'Smooth-drag reel', price: 400, effect: 'Smoother slipping drag, 8% more tension before a snap, and slack lasts a bit longer.' },
   sonar: { name: 'Side-scan sonar', price: 500, effect: 'Shows fish marks on the sonar strip and doubles the brush-pile reveal radius.' },
   motor: { name: 'Bigger outboard', price: 600, effect: 'Runs at 60 mph instead of 50: less time on the water between spots.' },
 };
