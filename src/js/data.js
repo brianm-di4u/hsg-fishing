@@ -174,11 +174,11 @@ export const LAKES = {
       { id: 'caddo', label: 'Caddo River', x: 40, y: 225, kind: 'creek', text: 'The Caddo River feeds DeGray Lake, about eight miles above its confluence with the Ouachita.' },
     ],
     spots: [
-      { id: 'd-caddo', name: 'Caddo River Mouth', type: 'creek', x: 60, y: 240, depth: 8 },
-      { id: 'd-timber', name: 'Timber Cove', type: 'cove', x: 440, y: 175, depth: 8 },
+      { id: 'd-caddo', name: 'Caddo River Mouth', type: 'creek', x: 60, y: 240, depth: 8, note: 'Caddo inflow draws winter hybrid striped bass along with cruising pike and muskellunge.' },
+      { id: 'd-timber', name: 'Timber Cove', type: 'cove', x: 440, y: 175, depth: 8, note: 'Shallow laydown timber: ambush cover where DeGray\'s stocked northern pike and muskellunge prowl.' },
       { id: 'd-brushy', name: 'Brushy Creek Hump', type: 'brush', x: 480, y: 410, depth: 20 },
-      { id: 'd-flats', name: 'Hybrid Flats', type: 'open', x: 720, y: 380, depth: 18 },
-      { id: 'd-stump', name: 'Stump Edge Cove', type: 'cove', x: 690, y: 440, depth: 9 },
+      { id: 'd-flats', name: 'Hybrid Flats', type: 'open', x: 720, y: 380, depth: 18, note: 'Open-water flats: watch for circling eagles and schooling hybrid striped bass.' },
+      { id: 'd-stump', name: 'Stump Edge Cove', type: 'cove', x: 690, y: 440, depth: 9, note: 'Protected stump-line cove: prime ambush water for stocked northern pike and muskellunge.' },
       { id: 'd-channel', name: 'Channel Bend', type: 'channel', x: 620, y: 320, depth: 60 },
       { id: 'd-island', name: 'Island Point', type: 'island', x: 800, y: 380, depth: 14 },
       { id: 'd-lodge', name: 'Lodge Point', type: 'point', x: 830, y: 360, depth: 25 },
@@ -280,14 +280,14 @@ export const HABITAT = {
   },
   walleye: { other: { d: [15, 30], h: { brush: 1, point: 0.8, channel: 0.7, riprap: 0.7, island: 0.6 } } },
   trout: { other: { d: [2, 10], h: { tailrace: 1 } } },
-  pike: { other: { d: [4, 14], h: { grass: 1, shallow: 0.9, creek: 0.7, point: 0.6, island: 0.5 } } },
+  pike: { other: { d: [4, 14], h: { grass: 1, shallow: 1, creek: 0.85, point: 0.65, island: 0.55 } } },
   rough: { other: { d: [6, 20], h: { channel: 0.8, shallow: 0.8, creek: 1, flat: 0.8, riprap: 0.5, tailrace: 0.6 } } },
 };
 // Speed preference per phase or group (slow, med, fast). game logic.
 export const SPEED_PREF = {
   winter: [1.3, 0.8, 0.4], prespawn: [1.1, 1, 0.7], spawn: [1.3, 0.85, 0.5], postspawn: [1.1, 1, 0.8],
   summer: [0.9, 1.1, 1], fall: [0.7, 1.1, 1.3], crappie: [1.3, 0.9, 0.4], trout: [1.3, 0.8, 0.4],
-  temperate: [0.6, 1, 1.35], bait: [1.2, 0.7, 0.3],
+  temperate: [0.6, 1, 1.35], pike: [1.0, 1.15, 1.25], bait: [1.2, 0.7, 0.3],
 };
 export const SPEEDS = { slow: 3, med: 5, fast: 8 }; // ft/s while reeling
 
@@ -341,7 +341,7 @@ export const TIERS = {
   regional: { name: 'Regional', limit: 5, field: 40, start: 7 * 60, end: 14 * 60, target: 18.2, purse: [3000, 1800, 1300, 1000, 800, 700, 600, 500, 450, 400], big: 500 },
   finale: { name: 'Regional finale', limit: 5, field: 40, days: 2, start: 7 * 60, end: 14 * 60, target: 27.2, purse: [12000, 6000, 4000, 3000, 2500, 2000, 1500, 1200, 1000, 900], big: 800 },
   championship: { name: 'Championship', limit: 5, field: 30, days: 2, start: 7 * 60, end: 14 * 60, target: 26, purse: [50000, 20000, 12000, 9000, 7000, 6000, 5000, 4000, 3500, 3000], big: 1500 },
-  derby: { name: 'Big-fish derby', limit: 1, field: 30, derby: true, start: 7 * 60 + 30, end: 13 * 60 + 30, target: 16, purse: [1500, 800, 500], big: 0 },
+  derby: { name: 'Big-fish derby', limit: 1, field: 30, derby: true, start: 7 * 60 + 30, end: 13 * 60 + 30, target: 13, purse: [1500, 800, 500], big: 0 },
   free: { name: 'Free fishing', free: true, start: 0, end: 21 * 60 },
 };
 
@@ -355,7 +355,7 @@ export const CHAPTERS = [
   { id: 'ch4', lake: 'ouachita', month: 10, tier: 'championship', event: 'Ouachita Classic Championship', need: 1, gate: null,
     blurb: 'Two days on deep, clear Lake Ouachita. Slow down, find the brush, and win it all.' },
   { id: 'side', lake: 'degray', month: 1, tier: 'derby', event: 'DeGray Eagle Weekend Derby', need: 3, gate: null, side: true,
-    blurb: 'A side trip down the Caddo: one fish wins. Eagles circle the baitfish in January. Any game fish counts (no catfish, bream or rough fish).' },
+    blurb: 'A side trip down the Caddo: one fish wins. Follow circling eagles for winter hybrid striped bass, or hunt stocked northern pike and muskellunge in the timber coves. Any game fish counts (no catfish, bream or rough fish).' },
 ];
 
 // Fictional anglers. Hometowns are corpus places. Never real tournament anglers (tests check a banned list).

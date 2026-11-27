@@ -118,7 +118,7 @@ export function biteTable(ctx) {
       D = Math.exp(-Math.pow((ctx.lureDepth - fishDepth) / s, 2));
     }
     const L = (g === 'trout' ? lure.aff.trout : lure.aff[g]) ?? 0.05;
-    const prefKey = lure.kind === 'bait' ? 'bait' : g === 'trout' ? 'trout' : g === 'crappie' ? 'crappie' : g === 'temperate' ? 'temperate' : phase;
+    const prefKey = lure.kind === 'bait' ? 'bait' : g === 'trout' ? 'trout' : g === 'crappie' ? 'crappie' : g === 'temperate' ? 'temperate' : g === 'pike' ? 'pike' : phase;
     const pref = SPEED_PREF[prefKey] || [1, 1, 1];
     let V;
     if (ctx.speed === 'pause') V = (lure.kind === 'bottom' || lure.kind === 'bait' || lure.kind === 'jerk') ? pref[0] * 1.05 : pref[0] * 0.6;
@@ -174,10 +174,21 @@ export function fieldBag(rng, lake, month, tier, skill) {
   const ab = ABUNDANCE[lake];
   if (T.derby) {
     const ids = Object.keys(ab).filter((k) => DERBY_OK(k));
-    const n = 2 + rng.poisson(5 * (1 + 0.15 * skill));
+    const q = MONTH_Q[month - 1];
+    const winter = month === 12 || month <= 2;
+    const pairs = ids.map((k) => {
+      const g = SPECIES[k].group;
+      let w = ab[k];
+      if (k === 'muskie') w *= winter ? 0.16 : 0.25;
+      else if (k === 'pike') w *= winter ? 0.32 : 0.45;
+      else if (g === 'temperate') w *= winter ? 1.6 : 1.25;
+      else if (g === 'bass') w *= winter ? 0.8 : 1.0;
+      return [k, w];
+    });
+    const n = 1 + rng.poisson(7.0 * q * (1 + 0.15 * skill));
     let best = null;
     for (let i = 0; i < n; i++) {
-      const id = pickW(rng, ids.map((k) => [k, ab[k]]));
+      const id = pickW(rng, pairs);
       const w = sampleWeight(rng, id, { lake, month });
       if (!best || w > best.w) best = { sp: id, w };
     }

@@ -731,9 +731,21 @@ window.__game = {
       case 'waterTemp': return Math.round(waterTempBase(a[0]) * 10) / 10;
       case 'sun': return sunTimes(a[0]);
       case 'simField': {
-        const o = a[0] || {}; const T = TIERS[o.tier]; const seeds = o.seeds || 100; let sum = 0;
-        for (let s = 1; s <= seeds; s++) { const r = makeRng(s * 7919); const sk = Array.from({ length: T.field }, () => r.normal()); const tot = sk.map(() => 0); for (let d = 0; d < (T.days || 1); d++) sk.forEach((k, i) => { const b = fieldBag(r, o.lake, o.month, o.tier, k); tot[i] = T.derby ? Math.max(tot[i], b.total) : tot[i] + b.total; }); sum += Math.max(...tot); }
-        return { mean: sum / seeds, target: T.target };
+        const o = a[0] || {}; const T = TIERS[o.tier]; const seeds = o.seeds || 100; let sum = 0, sum3 = 0, over16 = 0; const bySpecies = {};
+        for (let s = 1; s <= seeds; s++) {
+          const r = makeRng(s * 7919); const sk = Array.from({ length: T.field }, () => r.normal());
+          const rows = sk.map(() => ({ total: 0, sp: null }));
+          for (let d = 0; d < (T.days || 1); d++) sk.forEach((k, i) => {
+            const b = fieldBag(r, o.lake, o.month, o.tier, k);
+            if (T.derby) { if (b.total >= rows[i].total) { rows[i].total = b.total; rows[i].sp = b.fish[0] ? b.fish[0].sp : null; } }
+            else { rows[i].total += b.total; if (b.fish[0] && !rows[i].sp) rows[i].sp = b.fish[0].sp; }
+          });
+          rows.sort((x, y) => y.total - x.total);
+          sum += rows[0].total; sum3 += (rows[2] ? rows[2].total : rows[0].total);
+          if (rows[0].total > 16) over16++;
+          if (rows[0].sp) bySpecies[rows[0].sp] = (bySpecies[rows[0].sp] || 0) + 1;
+        }
+        return { mean: sum / seeds, mean3rd: sum3 / seeds, over16Share: over16 / seeds, bySpecies, target: T.target };
       }
       case 'layout': render(0); return rects(); // draw a frame first, so pins come from the current camera
       case 'geo': { // real-lake checks for tests: frame, water area, spots on water and routable, landmarks in lon/lat

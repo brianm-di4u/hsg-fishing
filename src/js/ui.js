@@ -211,6 +211,7 @@ export function renderCard() {
   if (sp.id === 'ramp') extra.push(`${esc(L.ramp.name)} (fictional ramp). Weigh-in is here.`);
   else {
     extra.push(`${esc(ty.label)} · about ${sp.depth} ft · cover: ${esc(ty.cover.join(', ') || 'open water')}.`);
+    if (sp.note) extra.push(esc(sp.note));
     if (sp.marker) extra.push(`Cedar brush pile near Island Marker ${sp.marker}.`);
     if (sp.type === 'tailrace') extra.push(`Generation board (fictional): ${D.gen.map(([a, b]) => `${fmtClock(a)}–${fmtClock(b)}`).join(', ')}.${generating() ? ' <b>Generating now: closed.</b>' : ''}`);
     if (sp.type === 'grass') extra.push('Hydrilla and milfoil: treble-hook lures foul here; weedless baits come through.');

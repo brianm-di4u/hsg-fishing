@@ -147,6 +147,30 @@ export const tests = [
         t.log(`${tier}: mean winner ${r.mean.toFixed(2)} lb (target ${r.target})`);
         t.expect(Math.abs(r.mean / r.target - 1) <= 0.12, `${tier} winners within 12% of the target`);
       }
+      const d = await t.game('act', 'simField', { tier: 'derby', lake: 'degray', month: 1, seeds: 400 });
+      const hybShare = (d.bySpecies.hybrid || 0) / 400;
+      const musShare = (d.bySpecies.muskie || 0) / 400;
+      t.log(`derby: mean 1st ${d.mean.toFixed(2)} lb, 3rd ${d.mean3rd.toFixed(2)} lb (target ${d.target}), hybrid ${(hybShare * 100).toFixed(1)}%, muskie ${(musShare * 100).toFixed(1)}%, >16 lb ${(d.over16Share * 100).toFixed(1)}%`);
+      t.expect(d.target >= 12 && d.target <= 14, `derby target sits in fair 12-14 lb band (${d.target})`);
+      t.expect(d.mean >= 12 && d.mean <= 14, `derby mean 1st sits in 12-14 lb band (${d.mean.toFixed(2)} lb)`);
+      t.expect(hybShare >= 0.35, `hybrids win >= 35% of DeGray Derbies (${(hybShare * 100).toFixed(1)}%)`);
+      t.expect(musShare < 0.25, `muskies stay rare trophies < 25% (${(musShare * 100).toFixed(1)}%)`);
+      t.expect(d.over16Share < 0.2, `>16 lb unbeatable winners stay < 20% (${(d.over16Share * 100).toFixed(1)}%)`);
+      // DeGray scouting breadcrumbs & pike/muskie winter cove parity
+      await quick(t, { lake: 'degray', month: 1, tier: 'derby', seed: 5 });
+      await t.game('act', 'select', 'd-timber');
+      const timberCard = await t.page.locator('#card').innerText();
+      t.expect(/pike and muskellunge/i.test(timberCard), 'Timber Cove card gives pike/muskie scouting breadcrumb');
+      await t.game('act', 'select', 'd-flats');
+      const flatsCard = await t.page.locator('#card').innerText();
+      t.expect(/hybrid striped bass/i.test(flatsCard), 'Hybrid Flats card gives hybrid scouting breadcrumb');
+      const Tw = await t.game('act', 'waterTemp', 1);
+      const base = { lake: 'degray', month: 1, Tw, min: 600, sky: 'clear', clarity: 'clear', air: 45, lure: 'swim', color: 'shad', speed: 'fast', lureDepth: 7, nearCover: true, eagle: false, gen: false, pressure: 0, stocking: false };
+      const coveTab = await t.game('act', 'table', { ...base, spot: { type: 'cove', depth: 8 }, bottom: 8 });
+      const openTab = await t.game('act', 'table', { ...base, spot: { type: 'open', depth: 18 }, bottom: 18, nearCover: false });
+      const pikeCove = (coveTab.rows.find((r) => r.sp === 'pike')?.v || 0) + (coveTab.rows.find((r) => r.sp === 'muskie')?.v || 0);
+      const pikeOpen = (openTab.rows.find((r) => r.sp === 'pike')?.v || 0) + (openTab.rows.find((r) => r.sp === 'muskie')?.v || 0);
+      t.expect(pikeCove > pikeOpen * 4, `DeGray winter coves give clear pike/muskie parity over open water (${pikeCove.toFixed(3)} vs ${pikeOpen.toFixed(3)})`);
     },
   },
   {
