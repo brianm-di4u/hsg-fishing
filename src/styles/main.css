@@ -92,6 +92,7 @@ legend { font-weight: 800; margin-bottom: 6px; }
 .menu { display: flex; flex-direction: column; gap: 10px; align-items: stretch; max-width: 360px; margin: 0 auto; }
 .menu .row { justify-content: center; margin: 0; }
 .title-wrap .note { text-align: left; }
+.save-notice { max-width: 460px; margin: 10px auto 0; padding: 8px 14px; border-radius: 10px; background: rgba(14, 34, 51, 0.92); color: #F6F3EC; border: 1.5px solid #8A6A3A; border-left: 5px solid var(--gold); font-size: 0.88em; font-weight: 600; line-height: 1.35; text-align: left; }
 .credit { font-size: 0.8em; color: #F6F3EC; text-shadow: 0 1px 2px #14283A; }
 
 /* campaign chain */

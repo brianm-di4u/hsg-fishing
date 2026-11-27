@@ -615,7 +615,7 @@ window.addEventListener('keyup', (e) => {
 function snapshot() {
   const S = G.S;
   const s = clone({ scene: S.scene, settings: S.settings, profile: S.profile, event: S.event, day: S.day, fish: S.fish, ui: S.ui, resume: !!S.resume });
-  s.storage = G.storage; s.paused = G.paused; s.rng = G.rng.state; s.looping = !!st.raf;
+  s.storage = G.storage; s.newerSave = G.newerSave; s.paused = G.paused; s.rng = G.rng.state; s.looping = !!st.raf;
   s.gfx = { mode: GFX.mode, ready: GFX.ready, loading: GFX.loading, plates: PLATE_STATE.ready, tier: GFX.tier, gpu: GFX.gpu, error: GFX.error, map3d: !!(S.day && gl3d()), dbg: mapDebug(), spot: spotDebug(), fish3d: fishDebug() };
   s.audio = audioDebug();
   s.ui.card = ui.UI.cardFor; s.ui.sel = st.sel; s.ui.wi = ui.UI.wi; s.ui.catchPending = !!st.catchT;
@@ -726,7 +726,7 @@ window.__game = {
       case 'weather': { const r = makeRng(a[2] || 1); return makeWeather(r, a[0], LAKES[a[1] || 'hamilton']); }
       case 'spotScene': { const sc = fishing.sceneFor(getLake(S.day.lake).spot(a[0] || S.fish.spot)); return { cover: sc.cover, shore: sc.shore, ledgeY: sc.ledgeY ?? null, shoreMid: sc.shoreY(0.5), bottom: [0.2, 0.4, 0.6, 0.8].map((y) => Math.round(sc.bottom(0.5, y) * 10) / 10) }; }
       case 'revealAll': for (const id in S.day.spots) S.day.spots[id].revealed = true; return true;
-      case 'clear': clearCatchTimer(); try { localStorage.clear(); } catch (e) { /* ignore */ } G.S = freshState(); applySettings(); goScene('title'); return true;
+      case 'clear': clearCatchTimer(); try { localStorage.clear(); } catch (e) { /* ignore */ } G.newerSave = false; G.S = freshState(); applySettings(); goScene('title'); return true;
       default: throw new Error('unknown act ' + name);
     }
   },

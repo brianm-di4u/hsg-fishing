@@ -60,6 +60,11 @@ function focusFirst(sel) { const el = pickFocus($(sel)); if (el) try { el.focus(
 const R = {};
 R.title = () => {
   const S = G.S; const n = nextNote();
+  const saveNotice = G.newerSave
+    ? 'Saved by a newer version — leaving your save untouched; this visit will not save.'
+    : !G.storage
+      ? 'Browser storage is off — progress lasts for this session only.'
+      : '';
   return `<div class="title-wrap">
     <h1><span class="t1">Ouachita</span> <span class="t2">Bass Classic</span></h1>
     <p class="sub">A fishing tournament on the lakes around Hot Springs, Arkansas</p>
@@ -70,6 +75,7 @@ R.title = () => {
       <button class="btn" data-act="setup" data-mode="free">Free Fish</button>
       <div class="row"><button class="btn ghost" data-act="go" data-to="journal">Journal</button><button class="btn ghost" data-act="go" data-to="help">How to Play</button><button class="btn ghost" data-act="go" data-to="settings">Settings</button></div>
     </nav>
+    ${saveNotice ? `<p class="save-notice" role="status">${saveNotice}</p>` : ''}
     ${noteHTML(n)}
     <p class="credit">Hot Springs Games · MIT · Facts from the project's research files; spots, ramps, events and anglers are fictional.</p>
   </div>`;
@@ -506,7 +512,7 @@ R.settings = () => {
   <div class="set"><span>Assist mode <small>auto hook-set, wider tension band</small></span><div class="chips">${tog('assist', s.assist, s.assist ? 'On' : 'Off')}</div></div>
   <div class="set"><span>Theme</span><div class="chips">${opt('theme', 'auto', 'System')}${opt('theme', 'light', 'Light')}${opt('theme', 'dark', 'Dark')}</div></div>
   <div class="set"><span>Weights</span><div class="chips">${opt('units', 'lb-oz', 'lb and oz')}${opt('units', 'lb', 'decimal lb')}</div></div>
-  <p class="sm">${G.storage ? 'Settings and progress save in this browser.' : 'Storage is unavailable: progress lasts for this session only.'}</p></div>`;
+  <p class="sm">${G.newerSave ? 'Saved by a newer version — leaving your save untouched; this visit will not save.' : G.storage ? 'Settings and progress save in this browser.' : 'Storage is unavailable: progress lasts for this session only.'}</p></div>`;
 };
 
 export function ord(n) { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }

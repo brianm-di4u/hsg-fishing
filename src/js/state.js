@@ -5,7 +5,7 @@ import { START_LURES, LAKES, TIERS } from './data.js';
 export const SAVE_KEY = 'hsg.fishing.v1';
 
 // Mutable container: modules import G and read/write G.S (never reassign exported bindings).
-export const G = { S: null, rng: makeRng(1), storage: true, listeners: [] };
+export const G = { S: null, rng: makeRng(1), storage: true, newerSave: false, listeners: [] };
 
 export function defaultSettings() {
   return { sound: true, volume: 0.5, motion: 'auto', textScale: 1, assist: false, units: 'lb-oz', theme: 'auto' };
@@ -60,14 +60,20 @@ export function load() {
   const S = freshState();
   const ls = store();
   G.storage = false;
+  G.newerSave = false;
   if (ls) {
+    let raw = null;
     try {
-      const raw = ls.getItem(SAVE_KEY);
+      raw = ls.getItem(SAVE_KEY);
       ls.setItem(SAVE_KEY + '.probe', '1'); ls.removeItem(SAVE_KEY + '.probe');
       G.storage = true;
-      if (raw) {
+    } catch (e) { G.storage = false; }
+    if (G.storage && raw) {
+      try {
         const d = JSON.parse(raw);
-        if (d && d.v === 1) {
+        if (d && typeof d.v === 'number' && d.v > 1) {
+          G.newerSave = true;
+        } else if (d && d.v === 1) {
           Object.assign(S.settings, d.settings || {});
           Object.assign(S.profile, d.profile || {});
           S.profile.upgrades = { ...defaultProfile().upgrades, ...(d.profile && d.profile.upgrades) };
@@ -75,8 +81,8 @@ export function load() {
           S.profile.journal = { ...defaultProfile().journal, ...(d.profile && d.profile.journal) };
           if (validResume(d.resume)) S.resume = d.resume;
         }
-      }
-    } catch (e) { G.storage = false; }
+      } catch (e) { /* damaged JSON: leave fresh state with G.storage = true so it repairs cleanly */ }
+    }
   }
   G.S = S;
   return S;
@@ -84,6 +90,7 @@ export function load() {
 
 export function save() {
   const S = G.S; if (!S) return false;
+  if (G.newerSave) return false;
   const ls = store(); if (!ls) { G.storage = false; return false; }
   try {
     const resume = S.event && S.day && !S.event.over ? { event: clone(S.event), day: clone(S.day), rng: G.rng.state } : null;

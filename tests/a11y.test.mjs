@@ -755,4 +755,74 @@ export const tests = [
       t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.id), 'cv', 'closing catchCard on scene-fish returns focus to #cv');
     },
   },
+  {
+    name: 'title blocked-storage notice',
+    initScript: () => { Object.defineProperty(window, 'localStorage', { get() { throw new Error('storage blocked'); } }); },
+    async run(t) {
+      const s = await t.state();
+      t.equal([s.storage, s.newerSave], [false, false], 'blocked storage sets storage=false and newerSave=false');
+      const notice = t.page.locator('#scene-title .save-notice');
+      t.equal(await notice.count(), 1, 'Title renders a save-status notice when storage is blocked');
+      t.equal((await notice.innerText()).trim(), 'Browser storage is off — progress lasts for this session only.', 'Title blocked-storage notice matches exact copy');
+      for (const scheme of ['light', 'dark']) {
+        await t.game('setState', { settings: { theme: scheme } });
+        const bad = (await contrastReport(t, ['.save-notice'])).filter((r) => r.ratio < 4.5);
+        t.equal(bad, [], `${scheme} title blocked-storage notice contrast ≥ 4.5`);
+      }
+      await t.game('setState', { settings: { theme: 'light' } });
+      await t.shot('43b-title-no-storage');
+      await t.checkLayout({ allowScrollY: true });
+    },
+  },
+  {
+    name: 'newer-version save protection and title notice',
+    async run(t) {
+      const FUTURE_SAVE = JSON.stringify({ v: 2, settings: { sound: false, volume: 0.9 }, profile: { money: 99999, futureFlag: 'keep-me' }, resume: null });
+      await t.page.evaluate((payload) => { localStorage.clear(); localStorage.setItem('hsg.fishing.v1', payload); }, FUTURE_SAVE);
+      await t.reload();
+      await assetsReady(t);
+      let s = await t.state();
+      t.equal([s.storage, s.newerSave, s.profile.money], [true, true, 300], 'v > 1 save sets newerSave=true, keeps storage=true, and starts fresh in memory');
+      const notice = t.page.locator('#scene-title .save-notice');
+      t.equal(await notice.count(), 1, 'Title renders a save-status notice for newer-version saves');
+      t.equal((await notice.innerText()).trim(), 'Saved by a newer version — leaving your save untouched; this visit will not save.', 'Title newer-version notice matches exact copy');
+      for (const scheme of ['light', 'dark']) {
+        await t.game('setState', { settings: { theme: scheme } });
+        const bad = (await contrastReport(t, ['.save-notice'])).filter((r) => r.ratio < 4.5);
+        t.equal(bad, [], `${scheme} title newer-version notice contrast ≥ 4.5`);
+      }
+      await t.game('setState', { settings: { theme: 'light' } });
+      await t.shot('43c-title-newer-save');
+      await t.checkLayout({ allowScrollY: true });
+      // Settings also informs the player this visit will not save
+      await t.game('scene', 'settings');
+      t.expect(/Saved by a newer version — leaving your save untouched; this visit will not save\./.test(await t.page.locator('#scene-settings').innerText()), 'Settings shows newer-version read-only notice');
+      // Changing settings, launching an event, catching a fish, and finishing must NEVER overwrite or move the v > 1 save
+      await t.page.locator('[data-act="set"][data-k="sound"]').click();
+      await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 51 });
+      await fishAt(t, 'h-docks');
+      await catchFish(t, 'largemouth', 3.5);
+      await t.game('act', 'endDay');
+      await t.game('act', 'finishAnim');
+      await t.page.locator('[data-act="finish"]').click();
+      const stored = await t.page.evaluate(() => ({
+        raw: localStorage.getItem('hsg.fishing.v1'),
+        keys: Object.keys(localStorage).sort(),
+      }));
+      t.equal(stored.raw, FUTURE_SAVE, 'v > 1 save payload is completely untouched after settings change and full event');
+      t.equal(stored.keys, ['hsg.fishing.v1'], 'no .bad backup or stray keys created for v > 1 save');
+
+      // Damaged JSON repairs cleanly without falsely reporting storage as unavailable
+      await t.page.evaluate(() => { localStorage.clear(); localStorage.setItem('hsg.fishing.v1', '{broken-json'); });
+      await t.reload();
+      await assetsReady(t);
+      s = await t.state();
+      t.equal([s.storage, s.newerSave], [true, false], 'corrupt JSON keeps storage=true and newerSave=false');
+      t.equal(await t.page.locator('#scene-title .save-notice').count(), 0, 'normal Title has no save-notice banner when storage is healthy');
+      await t.game('scene', 'settings');
+      await t.page.locator('[data-act="set"][data-k="units"][data-v="lb"]').click();
+      const repaired = await t.page.evaluate(() => JSON.parse(localStorage.getItem('hsg.fishing.v1')));
+      t.equal([repaired.v, repaired.settings.units], [1, 'lb'], 'damaged save repairs cleanly on next write');
+    },
+  },
 ];
