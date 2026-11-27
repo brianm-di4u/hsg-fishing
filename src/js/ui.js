@@ -17,6 +17,17 @@ export function nextNote() { const n = NOTES[UI.noteIdx % NOTES.length]; UI.note
 const I_SUN = '<circle cx="12" cy="12" r="4.5" fill="#F2A541"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" stroke="#F2A541" stroke-width="2" stroke-linecap="round"/>';
 const I_CLOUD = '<path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.1 9.2 4.4 4.4 0 0 0 7 18z" fill="#C3D3DF" stroke="#14283A" stroke-width="1.2"/>';
 const icon = (inner) => `<svg class="wxi" viewBox="0 0 24 24" aria-hidden="true">${inner}</svg>`;
+const LM_ICON_PATHS = {
+  dam: 'M3 16V8h18v8M6 16v-5m4 5v-5m4 5v-5m4 5v-5M2 16h20',
+  park: 'M12 3L6 12h3.5L5 18h14l-4.5-6H18L12 3zM12 18v3',
+  house: 'M4 11l8-6 8 6v8H4v-8zM9 19v-5h6v5',
+  garden: 'M12 6a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM12 11v8M8 14c1.5 0 3 1 4 2M16 14c-1.5 0-3 1-4 2',
+  hatchery: 'M4 12c3-4 8-5 13-2l3-2v8l-3-2c-5 3-10 2-13-2z',
+  creek: 'M4 9c3-2 5 2 8 0s5 2 8 0M4 15c3-2 5 2 8 0s5 2 8 0',
+  town: 'M5 19V9l7-4 7 4v10H5zM10 14h4',
+  crystal: 'M12 3l6 6-6 12-6-12 6-6zM12 3v18',
+};
+export const lmSvg = (kind, sz = 18) => `<svg class="lm-ico" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${LM_ICON_PATHS[kind] || LM_ICON_PATHS.town}"/></svg>`;
 const SKY = {
   clear: [icon(I_SUN), 'Clear'],
   partly: [icon('<g transform="translate(-3 -3) scale(.8)">' + I_SUN + '</g>' + I_CLOUD), 'Partly cloudy'],
@@ -224,7 +235,7 @@ export function renderCard() {
   const L = getLake(D.lake);
   if (id.startsWith('lm:')) {
     const lm = L.def.landmarks.find((x) => 'lm:' + x.id === id); if (!lm) { el.hidden = true; return; }
-    el.innerHTML = `<h3>${esc(lm.label)}</h3><p>${esc(lm.text)}</p><div class="row"><button class="btn" data-act="closeCard" autofocus>Close</button></div>`;
+    el.innerHTML = `<h3 class="lm-head">${lmSvg(lm.kind, 18)}<span>${esc(lm.label)}</span></h3><p>${esc(lm.text)}</p><div class="row"><button class="btn" data-act="closeCard" autofocus>Close</button></div>`;
     el.hidden = false; return;
   }
   const sp = L.spot(id); if (!sp) { el.hidden = true; return; }
@@ -234,6 +245,13 @@ export function renderCard() {
   const min = here ? 0 : runMinutes(D.boat, sp);
   const cf = canFish(sp.id);
   const extra = [];
+  const rawSp = L.def.spots.find((s) => s.id === sp.id) || sp;
+  const adjLms = sp.id === 'ramp' ? [] : L.def.landmarks
+    .map((lm) => ({ lm, d: Math.hypot(lm.x - rawSp.x, lm.y - rawSp.y) }))
+    .filter((o) => o.d <= 55)
+    .sort((a, b) => a.d - b.d)
+    .slice(0, 2)
+    .map((o) => o.lm);
   if (sp.id === 'ramp') extra.push(`${esc(L.ramp.name)} (fictional ramp). Weigh-in is here.`);
   else {
     extra.push(`${esc(ty.label)} · about ${sp.depth} ft · cover: ${esc(ty.cover.join(', ') || 'open water')}.`);
@@ -244,7 +262,10 @@ export function renderCard() {
     if (D.eagle && D.eagle.spot === sp.id) extra.push('<b>A bald eagle is circling here.</b>');
     if (st.pressure > 0.3) extra.push('Pressured: you have worked this spot hard.');
   }
-  el.innerHTML = `<h3>${esc(sp.name || L.ramp.name)}</h3>${extra.map((x) => `<p>${x}</p>`).join('')}
+  const lmLinksHtml = adjLms.length
+    ? `<div class="lm-links">${adjLms.map((lm) => `<button type="button" class="btn ghost lm-link" data-act="selectPt" data-id="lm:${lm.id}">${lmSvg(lm.kind, 16)}<span>Landmark: ${esc(lm.label)}</span></button>`).join('')}</div>`
+    : '';
+  el.innerHTML = `<h3>${esc(sp.name || L.ramp.name)}</h3>${extra.map((x) => `<p>${x}</p>`).join('')}${lmLinksHtml}
     <div class="row">${here ? (sp.id === 'ramp' ? '' : `<button class="btn primary" data-act="fishHere" ${cf.ok ? '' : 'disabled'} autofocus>Fish here</button>`) : `<button class="btn primary" data-act="runTo" data-id="${sp.id}" autofocus>Run here <small>${min} min</small></button>`}
     <button class="btn ghost" data-act="closeCard">Close</button></div>${!cf.ok && here && sp.id !== 'ramp' ? `<p class="why">${esc(cf.why)}</p>` : ''}`;
   el.hidden = false;

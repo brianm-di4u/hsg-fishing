@@ -23,7 +23,7 @@ const TICK = 1 / 60;
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 const L = { W: 0, H: 0, dpr: 1, portrait: false, wide: true, hud: 56, view: null, map: null, mapKey: '', R: null, SR: null, pts: [] };
-const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false, lastPtr: null, uwExpanded: false, mapLabels: [], mapExclusions: null, routePreview: null, mapPins: [] };
+const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false, lastPtr: null, uwExpanded: false, mapLabels: [], mapExclusions: null, routePreview: null, mapPins: [], mapLandmarks: [], mapMarkers: [] };
 G.paused = false;
 
 // ---------- boot ----------
@@ -315,30 +315,132 @@ function drawMapScene(dt) {
     }
   }
   st.routePreview = routePreview;
-  // island markers
+  // project visible spots first so island markers and landmarks can de-collide against them deterministically
+  const visible = Lk.allPoints().filter((p) => p.id === 'ramp' || D.spots[p.id].revealed);
+  const spotProj = visible.map((p) => { const [x, y] = sp(p); return { p, x, y }; });
+  const mapMinX = 16, mapMaxX = L.W - 16, mapMinY = L.hud + 16, mapMaxY = L.H - (L.wide ? 16 : 76);
+  // island markers (deterministic pairwise collision offsetting so Ouachita 24/25, 31/32 never overlap)
+  const markerPos = Lk.markers.map((m) => { const [x, y] = sp(m); return { m, ax: x, ay: y, x, y }; });
+  const markerMinSep = 19;
+  for (let iter = 0; iter < 16; iter++) {
+    let moved = false;
+    for (let i = 0; i < markerPos.length; i++) {
+      for (let j = i + 1; j < markerPos.length; j++) {
+        const a = markerPos[i], b = markerPos[j];
+        let dx = b.x - a.x, dy = b.y - a.y;
+        const d = Math.hypot(dx, dy);
+        if (d < markerMinSep) {
+          const ux = d > 1e-3 ? dx / d : 1, uy = d > 1e-3 ? dy / d : 0;
+          const push = (markerMinSep - d) * 0.52;
+          a.x = clamp(a.x - ux * push, mapMinX, mapMaxX);
+          a.y = clamp(a.y - uy * push, mapMinY, mapMaxY);
+          b.x = clamp(b.x + ux * push, mapMinX, mapMaxX);
+          b.y = clamp(b.y + uy * push, mapMinY, mapMaxY);
+          moved = true;
+        }
+      }
+    }
+    if (!moved) break;
+  }
   const markerBoxes = [];
+  const markerMeta = [];
   ctx.font = '700 10px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (const m of Lk.markers) {
-    const [x, y] = sp(m);
+  for (const mk of markerPos) {
+    const { m, x, y, ax, ay } = mk;
     const mb = { x0: x - 11, y0: y - 11, x1: x + 11, y1: y + 11 };
     markerBoxes.push(mb); exclusions.push(mb);
-    ctx.fillStyle = '#F6F3EC'; ctx.beginPath(); ctx.moveTo(x, y - 8); ctx.lineTo(x + 8, y); ctx.lineTo(x, y + 8); ctx.lineTo(x - 8, y); ctx.closePath(); ctx.fill(); ctx.fillStyle = '#14283A'; ctx.fillText(String(m.n), x, y + 0.5);
+    markerMeta.push({ n: m.n, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, ax: Math.round(ax * 10) / 10, ay: Math.round(ay * 10) / 10 });
+    ctx.fillStyle = '#F6F3EC'; ctx.beginPath(); ctx.moveTo(x, y - 8); ctx.lineTo(x + 8, y); ctx.lineTo(x, y + 8); ctx.lineTo(x - 8, y); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(20,40,58,0.45)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = '#14283A'; ctx.fillText(String(m.n), x, y + 0.5);
   }
-  // landmarks
+  st.mapMarkers = markerMeta;
+  // landmarks: deterministic land-side screen-space repulsion (>= 24 px desktop / >= 34 px portrait mobile from spot pins),
+  // 1 px leader tick when displaced > 14 px, and elevated 18x18 inline-SVG-style badges at pri:5 for Hero Dams and Parks.
+  const lmSpotSep = L.portrait ? 35 : 25;
+  const lmPeerSep = L.portrait ? 26 : 22;
+  const placedLandmarks = [];
+  const landmarkMeta = [];
+  const toScreenLm = (lx, ly) => (three ? projectMap(lx, ly, mapHeight(lx, ly)) : v.toS(lx, ly));
   for (const lm of Lk.def.landmarks) {
-    const [x, y] = three ? projectMap(lm.x, lm.y, mapHeight(lm.x, lm.y)) : v.toS(lm.x, lm.y);
-    pts.push({ id: 'lm:' + lm.id, x, y, r: 20 });
-    ctx.fillStyle = '#5B4632'; ctx.strokeStyle = '#EDE3C8'; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.rect(x - 7, y - 7, 14, 14); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#EDE3C8'; ctx.font = '700 9px system-ui, sans-serif'; ctx.fillText({ dam: '≡', park: '▲', house: '⌂', garden: '✿', hatchery: 'H', creek: '~', town: '•', crystal: '◇' }[lm.kind] || 'i', x, y + 0.5);
-    if (L.wide || st.sel === 'lm:' + lm.id) labels.push({ text: lm.label, x, y, dy: 18, fg: '#EDE3C8', bg: 'rgba(62,53,40,0.85)', pri: st.sel === 'lm:' + lm.id ? 9 : 1 });
+    const [ax, ay] = toScreenLm(lm.x, lm.y);
+    const isHero = lm.kind === 'dam' || lm.kind === 'park';
+    const size = isHero ? 18 : 14;
+    let x = clamp(ax, mapMinX, mapMaxX), y = clamp(ay, mapMinY, mapMaxY);
+    const minSpotD = (cx, cy) => spotProj.reduce((bd, s) => Math.min(bd, Math.hypot(cx - s.x, cy - s.y)), 1e9);
+    const minLmD = (cx, cy) => placedLandmarks.reduce((bd, o) => Math.min(bd, Math.hypot(cx - o.x, cy - o.y)), 1e9);
+    const inBounds = (cx, cy) => cx >= mapMinX && cx <= mapMaxX && cy >= mapMinY && cy <= mapMaxY;
+    if (minSpotD(x, y) < lmSpotSep || minLmD(x, y) < lmPeerSep) {
+      // probe 16 lake-space directions around landmark to identify land-side screen vectors
+      const landDirs = [];
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2;
+        const px = lm.x + Math.cos(a) * 18, py = lm.y + Math.sin(a) * 18;
+        if (!Lk.water(px, py)) {
+          const [sx, sy] = toScreenLm(px, py);
+          const dl = Math.hypot(sx - ax, sy - ay);
+          if (dl > 1e-3) landDirs.push([(sx - ax) / dl, (sy - ay) / dl]);
+        }
+      }
+      // vector pointing away from nearest colliding spot pin
+      let nearS = null, nearD = 1e9;
+      for (const s of spotProj) { const d = Math.hypot(ax - s.x, ay - s.y); if (d < nearD) { nearD = d; nearS = s; } }
+      let awayX = 0, awayY = -1;
+      if (nearS && nearD > 1e-3) { awayX = (ax - nearS.x) / nearD; awayY = (ay - nearS.y) / nearD; }
+      let best = null;
+      for (let r = 8; r <= 96 && !best; r += 4) {
+        let bestScore = -1e9;
+        for (let k = 0; k < 24; k++) {
+          const ang = (k / 24) * Math.PI * 2;
+          const ux = Math.cos(ang), uy = Math.sin(ang);
+          const cx = ax + ux * r, cy = ay + uy * r;
+          if (!inBounds(cx, cy)) continue;
+          if (minSpotD(cx, cy) < lmSpotSep || minLmD(cx, cy) < lmPeerSep) continue;
+          let landAlign = 0;
+          if (landDirs.length) {
+            landAlign = -1;
+            for (const [lx2, ly2] of landDirs) { const dot = ux * lx2 + uy * ly2; if (dot > landAlign) landAlign = dot; }
+          }
+          const awayDot = ux * awayX + uy * awayY;
+          const score = landAlign * 2.5 + awayDot * 0.9 - (Math.hypot(cx - ax, cy - ay) * 0.01);
+          if (score > bestScore) { bestScore = score; best = { x: cx, y: cy }; }
+        }
+      }
+      if (best) { x = best.x; y = best.y; }
+    }
+    const displaced = Math.hypot(x - ax, y - ay);
+    const hasLeader = displaced > 14;
+    if (hasLeader) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(20,40,58,0.55)'; ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(x, y); ctx.stroke();
+      ctx.strokeStyle = '#EDE3C8'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(x, y); ctx.stroke();
+      ctx.fillStyle = '#EDE3C8'; ctx.strokeStyle = '#14283A'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(ax, ay, 2.2, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+    placedLandmarks.push({ id: lm.id, x, y });
+    pts.push({ id: 'lm:' + lm.id, x, y, r: isHero ? 22 : 20 });
+    drawLandmarkBadge(ctx, lm.kind, x, y, size, isHero, false);
+    const pri = st.sel === 'lm:' + lm.id ? 9 : isHero ? 5 : 1;
+    if (L.wide || isHero || st.sel === 'lm:' + lm.id) {
+      labels.push({ text: lm.label, x, y, dy: isHero ? 20 : 18, fg: '#EDE3C8', bg: isHero ? 'rgba(46,38,28,0.92)' : 'rgba(62,53,40,0.85)', pri });
+    }
+    landmarkMeta.push({
+      id: lm.id, label: lm.label, kind: lm.kind, hero: isHero, size, pri,
+      x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10,
+      ax: Math.round(ax * 10) / 10, ay: Math.round(ay * 10) / 10,
+      displaced: Math.round(displaced * 10) / 10, leader: hasLeader,
+      minSpotDist: Math.round(minSpotD(x, y) * 10) / 10,
+    });
   }
+  st.mapLandmarks = landmarkMeta;
   // eagle
   if (D.eagle) { const e = Lk.spot(D.eagle.spot); const [x, y] = sp(e); const a = S.ui.reduced ? 0 : st.t * 0.8; eagleIcon(x + Math.cos(a) * 26, y - 20 + Math.sin(a) * 10); }
   // spots (non-color-only state cues + muted ochre #D89A48 fresh fill per CD-WF2-03)
-  const visible = Lk.allPoints().filter((p) => p.id === 'ramp' || D.spots[p.id].revealed);
-  for (const p of visible) {
-    const [x, y] = sp(p); pts.push({ id: p.id, x, y, r: L.wide ? 22 : 26 });
+  for (const { p, x, y } of spotProj) {
+    pts.push({ id: p.id, x, y, r: L.wide ? 22 : 26 });
     const sel = st.sel === p.id;
     const isRamp = p.id === 'ramp';
     const closed = p.type === 'tailrace' && game.generating();
@@ -439,6 +541,49 @@ function drawMapScene(dt) {
   ctx.textAlign = 'center';
   L.pts = pts;
 }
+// Single-weight inline-SVG path icons for map landmark badges (matches ui.js LM_ICON_PATHS; zero raw Unicode symbols).
+const LM_PATHS = {
+  dam: 'M3 16V8h18v8M6 16v-5m4 5v-5m4 5v-5m4 5v-5M2 16h20',
+  park: 'M12 3L6 12h3.5L5 18h14l-4.5-6H18L12 3zM12 18v3',
+  house: 'M4 11l8-6 8 6v8H4v-8zM9 19v-5h6v5',
+  garden: 'M12 6a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM12 11v8M8 14c1.5 0 3 1 4 2M16 14c-1.5 0-3 1-4 2',
+  hatchery: 'M4 12c3-4 8-5 13-2l3-2v8l-3-2c-5 3-10 2-13-2z',
+  creek: 'M4 9c3-2 5 2 8 0s5 2 8 0M4 15c3-2 5 2 8 0s5 2 8 0',
+  town: 'M5 19V9l7-4 7 4v10H5zM10 14h4',
+  crystal: 'M12 3l6 6-6 12-6-12 6-6zM12 3v18',
+};
+const lmPathCache = {};
+function drawLandmarkBadge(c, kind, x, y, size, hero, visited) {
+  const half = size / 2;
+  c.save();
+  c.fillStyle = hero ? '#3E2F20' : '#5B4632';
+  c.strokeStyle = hero ? '#D89A48' : '#EDE3C8';
+  c.lineWidth = hero ? 1.8 : 1.4;
+  roundPill(c, x - half, y - half, size, size, hero ? 4 : 3);
+  c.fill(); c.stroke();
+  const d = LM_PATHS[kind] || LM_PATHS.town;
+  const sc = (size - 4) / 24;
+  c.translate(x - (size - 4) / 2, y - (size - 4) / 2);
+  c.scale(sc, sc);
+  c.strokeStyle = '#F6F3EC';
+  c.lineWidth = hero ? 2.2 : 2.5;
+  c.lineCap = 'round';
+  c.lineJoin = 'round';
+  if (typeof Path2D !== 'undefined') {
+    const p2d = lmPathCache[kind] || (lmPathCache[kind] = new Path2D(d));
+    c.stroke(p2d);
+  }
+  c.restore();
+  if (visited) {
+    const cx = x + half * 0.85, cy = y - half * 0.85;
+    c.save();
+    c.fillStyle = '#245C32'; c.strokeStyle = '#F6F3EC'; c.lineWidth = 1.3;
+    c.beginPath(); c.arc(cx, cy, 4.8, 0, 7); c.fill(); c.stroke();
+    c.strokeStyle = '#F6F3EC'; c.lineWidth = 1.5; c.lineCap = 'round'; c.lineJoin = 'round';
+    c.beginPath(); c.moveTo(cx - 2.2, cy + 0.2); c.lineTo(cx - 0.5, cy + 1.9); c.lineTo(cx + 2.4, cy - 1.8); c.stroke();
+    c.restore();
+  }
+}
 // Cover-type pictograms inside the map pins (shape, not just colour or a letter).
 function pinIcon(type, x, y, col) {
   ctx.save(); ctx.translate(x, y); ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.8; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -501,7 +646,7 @@ function placeLabels(list, pins, exclusions = []) {
     if (own && o.pin === own) return acc;
     const ox = Math.max(0, Math.min(b.x1, o.x1) - Math.max(b.x0, o.x0));
     const oy = Math.max(0, Math.min(b.y1, o.y1) - Math.max(b.y0, o.y0));
-    return acc + ox * oy;
+    return acc + ox * oy * (o.pin ? 1 : 12);
   }, 0);
   list.sort((a, b) => b.pri - a.pri);
   for (const l of list) {
@@ -510,6 +655,8 @@ function placeLabels(list, pins, exclusions = []) {
       [0, l.dy], [0, -l.dy], [w / 2 + 16, 0], [-w / 2 - 16, 0],
       [0, -l.dy - 14], [0, l.dy + 14],
       [w / 2 + 14, -l.dy], [-w / 2 - 14, -l.dy], [w / 2 + 14, l.dy], [-w / 2 - 14, l.dy],
+      [0, -l.dy - 28], [0, l.dy + 28],
+      [w / 2 + 22, -l.dy - 12], [-w / 2 - 22, -l.dy - 12], [w / 2 + 22, l.dy + 12], [-w / 2 - 22, l.dy + 12],
     ];
     let chosen = null, bestFall = null, bestOv = 1e9;
     for (const [dx, dy] of slots) {
@@ -783,6 +930,7 @@ function doAct(a, ds = {}) {
     case 'runTo': if (game.beginRun(ds.id)) { startMotor(); ui.UI.cardFor = null; ui.renderCard(); kick(); } break;
     case 'fishHere': { if (S.scene !== 'map' || !S.day || S.day.done) break; const sp = getLake(S.day.lake).spot(S.day.boat.at); const c = game.canFish(sp.id); if (!c.ok) { ui.toast(c.why); break; } fishing.enterSpot(sp); FX.line.init = false; ui.UI.cardFor = null; st.sel = null; goScene('fish'); break; }
     case 'closeCard': selectPoint(null, false); try { cv.focus({ preventScroll: true }); } catch (e) { /* ignore */ } break;
+    case 'selectPt': if (ds.id) selectPoint(ds.id); break;
     case 'scan': { const f = game.scan(); if (!f.length) ui.toast('Sonar scan: nothing new here.'); afterAction(); break; }
     case 'endDay': ui.closeModal(false); doEndDay(); break;
     case 'leave': if (S.fish && ['aim', 'back'].includes(S.fish.phase)) { S.fish = null; goScene('map'); afterAction(); } break;
@@ -1043,7 +1191,7 @@ function isIdle() {
 function rects() {
   const r = (sel) => { const el = document.querySelector(sel); if (!el || el.hidden) return null; const b = el.getBoundingClientRect(); return b.width ? { x: b.x, y: b.y, w: b.width, h: b.height } : null; };
   return { water: L.R, sonar: L.SR, points: L.pts.map((p) => ({ id: p.id, x: p.x, y: p.y })), action: r('#action'), steerLeft: r('#steer-left'), steerRight: r('#steer-right'), uwBtn: r('#btn-uw'), underwater: underwaterRect(), fishHud: clone(FX.hud), card: r('#card'), mapbar: r('#mapbar'), portrait: L.portrait, wide: L.wide,
-    mapOverlay: { labels: st.mapLabels, exclusions: st.mapExclusions, routePreview: st.routePreview, pins: st.mapPins },
+    mapOverlay: { labels: st.mapLabels, exclusions: st.mapExclusions, routePreview: st.routePreview, pins: st.mapPins, landmarks: st.mapLandmarks, markers: st.mapMarkers },
     toScreen: G.S.fish ? null : null };
 }
 

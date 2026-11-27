@@ -146,4 +146,68 @@ export const tests = [
       await t.shot('06d-pin-states-ch1');
     },
   },
+  {
+    name: 'map landmark repulsion, hero badges, Ouachita marker de-collision, and spot cross-links (W2-P-N02)',
+    async run(t) {
+      const minSep = t.viewport === 'mobile' ? 34 : 24;
+      let totalLandmarks = 0;
+      let leaderCount = 0;
+      for (const [lake, month, reveal] of [['catherine', 3, false], ['hamilton', 5, false], ['ouachita', 10, true], ['degray', 1, false]]) {
+        await quick(t, { lake, month, hour: 10 * 60, weather: { sky: 'clear' } });
+        await waitFor(t, (q) => q.gfx && q.gfx.map3d && !q.gfx.loading, 15000, `${lake} 3D map ready`);
+        if (reveal) await t.game('act', 'revealAll');
+        await t.waitFrames(2);
+        const lay = await t.game('act', 'layout');
+        const mo = lay.mapOverlay;
+        t.expect(mo.landmarks && mo.landmarks.length >= 3, `${lake}: exposes landmark layout metadata (${mo.landmarks && mo.landmarks.length})`);
+        totalLandmarks += mo.landmarks.length;
+        for (const lm of mo.landmarks) {
+          t.expect(lm.minSpotDist >= minSep - 0.1, `${lake} landmark "${lm.id}" clears every spot pin by >= ${minSep} px (got ${lm.minSpotDist} px)`);
+          if (lm.kind === 'dam' || lm.kind === 'park') {
+            t.equal([lm.hero, lm.size, lm.pri], [true, 18, 5], `${lake} Hero ${lm.kind} "${lm.id}" elevated to 18x18 at pri:5`);
+          }
+          if (lm.displaced > 14) {
+            t.equal(lm.leader, true, `${lake} displaced landmark "${lm.id}" (${lm.displaced} px) draws 1 px leader tick`);
+            leaderCount++;
+          }
+        }
+        if (lake === 'ouachita') {
+          const mks = mo.markers || [];
+          t.expect(mks.length >= 10, `Ouachita island markers reported (${mks.length})`);
+          let minMkDist = 1e9;
+          for (let i = 0; i < mks.length; i++) {
+            for (let j = i + 1; j < mks.length; j++) {
+              const d = Math.hypot(mks[i].x - mks[j].x, mks[i].y - mks[j].y);
+              if (d < minMkDist) minMkDist = d;
+              t.expect(d >= 18.5, `Ouachita island markers ${mks[i].n}/${mks[j].n} do not collide (${d.toFixed(1)} px)`);
+            }
+          }
+          t.log(`Ouachita min island-marker pair distance: ${minMkDist.toFixed(1)} px`);
+          // Tapping Blakely Mountain Dam (previously buried 10.4 u from o-dam) opens its landmark card
+          const blakely = mo.landmarks.find((l) => l.id === 'blakely');
+          if (t.viewport === 'mobile') await t.tap([blakely.x, blakely.y]); else await t.page.mouse.click(blakely.x, blakely.y);
+          let s = await t.state();
+          t.equal(s.ui.card, 'lm:blakely', 'Blakely Mountain Dam badge is directly tappable without hitting o-dam');
+          await t.shot('06e-ouachita-landmarks');
+        }
+        if (lake === 'degray') {
+          // DeGray State Park (previously 7.6 u from d-lodge) is tappable, and d-lodge cross-links to it
+          const lodge = mo.landmarks.find((l) => l.id === 'lodge');
+          if (t.viewport === 'mobile') await t.tap([lodge.x, lodge.y]); else await t.page.mouse.click(lodge.x, lodge.y);
+          let s = await t.state();
+          t.equal(s.ui.card, 'lm:lodge', 'DeGray State Park badge is directly tappable without hitting d-lodge');
+          await t.game('act', 'select', 'd-lodge');
+          const linkBtn = t.page.locator('#card .lm-link[data-id="lm:lodge"]');
+          t.equal(await linkBtn.count(), 1, 'd-lodge spot card cross-links to adjacent DeGray Lake Resort State Park');
+          await linkBtn.click();
+          s = await t.state();
+          t.equal(s.ui.card, 'lm:lodge', 'clicking spot-card landmark cross-link opens the landmark card');
+          await t.shot('06f-degray-landmarks');
+        }
+      }
+      t.equal(totalLandmarks, 16, 'all 16 landmarks across 4 lakes checked');
+      const minLeaders = t.viewport === 'mobile' ? 4 : 2;
+      t.expect(leaderCount >= minLeaders, `previously buried dams/landmarks displaced with 1 px leader ticks (${leaderCount} >= ${minLeaders})`);
+    },
+  },
 ];
