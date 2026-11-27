@@ -36,16 +36,25 @@ test('tools/make-notes.mjs resolves HSG_WORKSPACE audited trivia bank without re
     assert.equal(n140 && n140.a, 'Texas-rigged Zoom Speed Craw', 'hs-0140 wording preserved per Decision 97');
 
     // Repo-local fallback when HSG_WORKSPACE points to an empty directory
-    const fbOut = execFileSync(process.execPath, [path.join(ROOT, 'tools/make-notes.mjs'), '--check'], {
+    const fbOutPath = path.join(tmp, 'dock-notes-fallback.json');
+    const fbOut = execFileSync(process.execPath, [path.join(ROOT, 'tools/make-notes.mjs'), '--out', fbOutPath], {
       cwd: ROOT,
       env: { ...process.env, HSG_WORKSPACE: tmp },
       encoding: 'utf8',
     });
     assert.match(fbOut, /shared\/data\/trivia-questions\.json/, 'falls back cleanly to shared/data/trivia-questions.json');
+    const fbData = JSON.parse(fs.readFileSync(fbOutPath, 'utf8'));
+    assert.equal(fbData.from, 'shared/data/trivia-questions.json', 'fallback records repo-local bank provenance');
 
-    // Committed data/dock-notes.json matches freshly generated audited bank output (W1-S1-03 / CD-WF6-02)
+    // Retired hs-0136 must also be absent from the vendored fallback bank itself (Decision 63 / CD-WF6-02)
+    const localBank = JSON.parse(fs.readFileSync(path.join(ROOT, 'shared/data/trivia-questions.json'), 'utf8'));
+    assert.ok(!localBank.questions.some((q) => q.id === 'hs-0136'), 'retired hs-0136 absent from shared/data/trivia-questions.json');
+
+    // Committed data/dock-notes.json matches freshly generated notes from both primary and fallback banks (W1-S1-03 / CD-WF6-02)
     const committed = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/dock-notes.json'), 'utf8'));
-    assert.deepEqual(committed, data, 'committed data/dock-notes.json matches tools/make-notes.mjs audited output');
+    assert.ok(['repos/hsg-trivia/data/questions.json', 'shared/data/trivia-questions.json'].includes(data.from), 'valid bank provenance recorded');
+    assert.deepEqual(committed.notes, data.notes, 'committed data/dock-notes.json notes match tools/make-notes.mjs audited output');
+    assert.deepEqual(committed.notes, fbData.notes, 'committed data/dock-notes.json notes match repo-local fallback output');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

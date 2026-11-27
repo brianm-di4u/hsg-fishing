@@ -2226,7 +2226,7 @@
    "category": "Nature & Lakes",
    "difficulty": "medium",
    "era": "revival",
-   "question": "According to Wikipedia, DeGray Lake holds the distinction as the first Corps of Engineers impoundment able to do what?",
+   "question": "DeGray Lake is described as the first Corps of Engineers impoundment able to do what?",
    "answer": "Pump water back",
    "wrong": [
     "Cool a nuclear plant",
@@ -2302,23 +2302,6 @@
     "2, both largemouth"
    ],
    "explanation": "The possession limit is triple the daily limit.",
-   "source": "AGFC: Statewide lengths and daily limits",
-   "sourceUrl": "https://www.agfc.com/education/statewide-lengths-and-daily-limits/",
-   "confidence": "confirmed"
-  },
-  {
-   "id": "hs-0136",
-   "category": "Nature & Lakes",
-   "difficulty": "easy",
-   "era": "modern",
-   "question": "What is Arkansas's statewide daily crappie limit?",
-   "answer": "30",
-   "wrong": [
-    "5",
-    "10",
-    "100"
-   ],
-   "explanation": "Black and white crappie are combined in the limit; area-specific rules may differ.",
    "source": "AGFC: Statewide lengths and daily limits",
    "sourceUrl": "https://www.agfc.com/education/statewide-lengths-and-daily-limits/",
    "confidence": "confirmed"
