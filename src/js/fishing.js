@@ -214,7 +214,14 @@ function lureDepthStep(F, lure, bottom, dt) {
     case 'spinner': { const tgt = Math.min({ slow: 6, med: 3.5, fast: 1.5 }[F.speed], bottom - 0.3); if (reeling) p.depth += clamp(tgt - p.depth, -2 * dt, 2 * dt); else p.depth = Math.min(bottom, p.depth + 1.2 * dt); break; }
     case 'top': p.depth = 0; break;
     case 'jerk': { const tgt = Math.min(5, bottom - 0.3); if (reeling || p.depth < tgt * 0.5) p.depth += clamp(tgt - p.depth, -2.5 * dt, 2.5 * dt); break; }
-    case 'swim': { const tgt = Math.min(8, bottom - 0.5); if (reeling) p.depth += clamp(tgt - p.depth, -2 * dt, 2 * dt); else p.depth = Math.min(bottom, p.depth + 0.8 * dt); break; }
+    case 'swim': {
+      const tgt = Math.min({ slow: 22, med: 14, fast: 7 }[F.speed] ?? 14, Math.max(0.5, bottom - 1));
+      if (reeling) {
+        const rise = F.speed === 'slow' ? 1.0 : 2.0;
+        p.depth += clamp(tgt - p.depth, -rise * dt, 2.2 * dt);
+      } else p.depth = Math.min(bottom, p.depth + 2.2 * dt);
+      break;
+    }
     case 'tube': p.depth = reeling ? Math.max(0, p.depth - 0.25 * dt) : Math.min(bottom, p.depth + 1.2 * dt); break;
     default: break;
   }

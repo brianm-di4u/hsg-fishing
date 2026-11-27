@@ -310,7 +310,7 @@ export const LURES = {
   jerk: { name: 'Suspending jerkbait', short: 'Jerkbait', kind: 'jerk', treble: true, size: 1.0, colors: ['shad', 'chartreuse'],
     aff: { bass: 0.75, temperate: 0.7, walleye: 0.6, pike: 0.8, crappie: 0.3 }, tip: 'Hangs at about 5 ft. Pause it, or twitch it with a quick tap (Enter on a keyboard).' },
   swim: { name: 'Swimbait', short: 'Swimbait', kind: 'swim', weedless: true, size: 1.25, colors: ['shad', 'chartreuse'],
-    aff: { bass: 0.7, temperate: 1, pike: 0.85, walleye: 0.4, cat: 0.1 }, tip: 'Big profile for stripers, hybrids and big bass in open water.' },
+    aff: { bass: 0.7, temperate: 1, pike: 0.85, walleye: 0.4, cat: 0.1 }, tip: 'Big profile for stripers, hybrids and big bass in open water. Count it down on a pause, then slow-roll deep (slow ~22 ft, med ~14 ft, fast ~7 ft).' },
   tube: { name: 'Crappie tube jig', short: 'Tube jig', kind: 'tube', single: true, size: 0.7, colors: ['chartreuse', 'shad', 'black/blue'],
     aff: { crappie: 1, bream: 0.6, bass: 0.35, temperate: 0.5, walleye: 0.3, trout: 0.3 }, tip: 'Small jig for crappie and bream around brush.' },
   crawler: { name: 'Nightcrawler rig', short: 'Nightcrawler', kind: 'bait', single: true, size: 0.85, colors: ['natural'],

@@ -586,4 +586,86 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'swimbait speed-tiered depths and deep open-water countdown',
+    viewports: ['desktop'],
+    async run(t) {
+      // 1. DeGray January Hybrid Flats (18 ft): speed-tiered depths (slow ~bottom-1, med ~14 ft, fast ~7 ft) and 2.2 ft/s countdown sink
+      await quick(t, { lake: 'degray', month: 1, tier: 'derby', seed: 41 });
+      await fishAt(t, 'd-flats');
+      await t.game('pause');
+      await t.game('act', 'lure', 'swim', 'shad');
+      // Tooltip mentions counting down and slow-rolling deep
+      await t.page.locator('#fishbar [data-act="lureMenu"]').click();
+      const tipTxt = await t.page.locator('#modal .lure-row.on').innerText();
+      t.expect(/count it down|slow-roll/i.test(tipTxt), `swimbait tooltip explains countdown & slow-rolling (${tipTxt.replace(/\s+/g, ' ')})`);
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+
+      // Pause countdown sinks at 2.2 ft/s (4 s -> ~8.8 ft)
+      await castTo(t, 0.5, 0.15);
+      await t.game('act', 'reel', false);
+      await t.game('step', 240); // 4.0 s
+      let s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      t.expect(s.fish.lureP.depth >= 8.2 && s.fish.lureP.depth <= 9.4, `swimbait sinks at ~2.2 ft/s when paused (${s.fish.lureP.depth.toFixed(1)} ft in 4 s)`);
+
+      // Slow retrieve on ~18 ft Hybrid Flats runs near bottom - 1 (15.5..18 ft) instead of 8 ft ceiling
+      await t.game('act', 'speed', 'slow');
+      await t.game('act', 'reel', true);
+      await t.game('step', 360); // 6.0 s slow-roll
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      const dSlow = s.fish.lureP.depth;
+      t.expect(dSlow >= 15.0, `swimbait on slow reaches deep Hybrid Flats band (${dSlow.toFixed(1)} ft)`);
+
+      // Med retrieve settles near 14 ft; fast retrieve climbs toward 7 ft
+      await t.game('setState', { fish: { phase: 'aim', lureP: null, bite: null, fight: null } });
+      await castTo(t, 0.5, 0.12);
+      await t.game('act', 'speed', 'med');
+      await t.game('act', 'reel', true);
+      await t.game('step', 420); // 7.0 s
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      const dMed = s.fish.lureP.depth;
+      t.expect(dMed >= 12.5 && dMed <= 15.0, `swimbait on med runs near 14 ft (${dMed.toFixed(1)} ft)`);
+
+      await t.game('act', 'speed', 'fast');
+      await t.game('step', 240); // 4.0 s fast
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      const dFast = s.fish.lureP.depth;
+      t.expect(dFast >= 6.0 && dFast <= 8.5, `swimbait on fast climbs to ~7 ft (${dFast.toFixed(1)} ft)`);
+      t.expect(dSlow > dMed && dMed > dFast, `speed tiers order strictly slow (${dSlow.toFixed(1)}) > med (${dMed.toFixed(1)}) > fast (${dFast.toFixed(1)})`);
+
+      // Hybrid bite odds at slow depth beat the old 8 ft ceiling decisively
+      const oOld = await t.game('act', 'odds', { x: 0.5, y: 0.4, depth: 8, speed: 'slow', nearCover: false });
+      const oNew = await t.game('act', 'odds', { x: 0.5, y: 0.4, depth: dSlow, speed: 'slow', nearCover: false });
+      const hyOld = (oOld.rows.find((r) => r.sp === 'hybrid') || { v: 0 }).v;
+      const hyNew = (oNew.rows.find((r) => r.sp === 'hybrid') || { v: 0 }).v;
+      t.expect(hyNew > hyOld * 8, `DeGray Hybrid Flats hybrid odds jump at slow swimbait depth (${hyNew.toFixed(3)} vs ${hyOld.toFixed(3)} at 8 ft)`);
+
+      // 2. Summer Ouachita deep channel (July, 40+ ft): count down past 30 ft and slow-roll through 25-45 ft striper band
+      await quick(t, { lake: 'ouachita', month: 7, tier: 'regional', seed: 43 });
+      await fishAt(t, 'o-main');
+      await t.game('pause');
+      await t.game('act', 'lure', 'swim', 'shad');
+      await castTo(t, 0.5, 0.12);
+      await t.game('act', 'reel', false);
+      await t.game('step', 900); // 15 s countdown -> ~33 ft
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      const dCount = s.fish.lureP.depth;
+      t.expect(dCount >= 30, `swimbait counts down into summer 35 ft striper band (${dCount.toFixed(1)} ft)`);
+      await t.game('act', 'speed', 'slow');
+      await t.game('act', 'reel', true);
+      await t.game('step', 360); // 6 s slow-roll stays deep (22-30 ft)
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      t.expect(s.fish.lureP.depth >= 21.5, `slow-rolling stays >= 22 ft on deep open water (${s.fish.lureP.depth.toFixed(1)} ft)`);
+      const stOld = ((await t.game('act', 'odds', { x: 0.5, y: 0.5, depth: 8, speed: 'slow', nearCover: false })).rows.find((r) => r.sp === 'striper') || { v: 0 }).v;
+      const stNew = ((await t.game('act', 'odds', { x: 0.5, y: 0.5, depth: dCount, speed: 'slow', nearCover: false })).rows.find((r) => r.sp === 'striper') || { v: 0 }).v;
+      t.expect(stNew > 0.1 && stNew > stOld * 100, `summer Ouachita striper odds recover at counted-down depth (${stNew.toFixed(4)} vs ${stOld.toFixed(5)} at 8 ft)`);
+      await t.game('resume');
+    },
+  },
 ];
