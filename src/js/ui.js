@@ -77,7 +77,7 @@ R.title = () => {
     </nav>
     ${saveNotice ? `<p class="save-notice" role="status">${saveNotice}</p>` : ''}
     ${noteHTML(n)}
-    <p class="credit">Hot Springs Games · MIT · Facts from the project's research files; spots, ramps, events and anglers are fictional.</p>
+    <p class="credit">Hot Springs Games · MIT · Facts from the project's research files; spots, ramps, events and anglers are fictional. Species plates, title, weigh-in and dam art were generated with AI image tools.</p>
   </div>`;
 };
 
