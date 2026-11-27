@@ -590,7 +590,8 @@ export function renderSpot3D(o) {
       const fi = F.fight; const [X, Z] = toW(fi.x, fi.y); tension = fi.tension;
       const fm = fishFor(s, fi.sp, fi.w); fm.visible = true;
       const jumping = fi.jump > 0; const u = jumping ? 1 - fi.jump / 0.7 : 0;
-      const yy = jumping ? Math.sin(u * Math.PI) * (0.8 + Math.sqrt(fi.w) * 0.35) : -0.35 - (1 - fi.stamina) * 0.1;
+      const rise = fi.jumpWindup > 0 ? (1 - clamp(fi.jumpWindup / 0.4, 0, 1)) * 0.30 : 0;
+      const yy = jumping ? Math.sin(u * Math.PI) * (0.8 + Math.sqrt(fi.w) * 0.35) : -0.35 - (1 - fi.stamina) * 0.1 + rise;
       fm.position.set(X, yy, Z); if (jumping) fm.scale.multiplyScalar(1.35); fm.rotation.set(0, Math.atan2(fi.heading >= 0 ? 1 : -1, 0) * 0 + (fi.heading >= 0 ? 0 : Math.PI), jumping ? (u - 0.5) * 1.4 : 0);
       fm.material.uniforms.swim.value = jumping ? 2.5 : 1 + (fi.surge > 0 ? 1.5 : 0); fm.material.uniforms.murk.value = jumping ? 0 : 0.55;
       if (jumping && !s.wasJump) { if (!o.reduced) s.spray.burst(X, 0.05, Z, 70, 2.2, 3.5, 0.09); addRipple(s, X, Z, 1.6); }
@@ -614,7 +615,7 @@ export function renderSpot3D(o) {
   if (target) {
     const tipRest = V.a.clone().addScaledVector(rodDir, 2.1); const pull = target.clone().sub(tipRest).normalize();
     pull.addScaledVector(rodDir, -pull.dot(rodDir)); // keep only the part across the rod: that's what loads it into a curve
-    const surge = F && F.fight && F.fight.surge > 0 && !o.reduced ? Math.sin(s.animTime * 31) * 0.06 : 0;
+    const surge = F && F.fight && !o.reduced ? (F.fight.surge > 0 ? Math.sin(s.animTime * 31) * 0.06 : F.fight.surgeWindup > 0 ? Math.sin(s.animTime * 44) * 0.05 : 0) : 0;
     bend = pull.normalize().multiplyScalar(0.08 + tension * (0.85 + 0.35 * s.rodUp) + surge); bend.y -= tension * 0.35;
   }
   const tip = s.rod.pose(V.a.clone(), rodDir.clone(), 2.1, bend, F && F.reel ? s.animTime * 14 : 0, s.animTime);

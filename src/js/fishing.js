@@ -12,6 +12,8 @@ export const ROD = { x: 0.5, y: 0.94 };
 export const RING_PERIOD = 1.1;
 export const SPOOL_WARN = 155;
 export const SPOOL_MAX = 190;
+export const SURGE_WINDUP = 0.35;
+export const JUMP_WINDUP = 0.40;
 
 // ---------- local scene for a spot (deterministic per spot) ----------
 const scenes = new Map();
@@ -275,8 +277,9 @@ function startFight() {
   const S = G.S, F = S.fish; const sp = SPECIES[F.bite.sp];
   const d = dist(F.lureP.x, F.lureP.y, BOAT.x, BOAT.y) * FT;
   const Pw = (0.4 + 0.2 * Math.log(1 + F.bite.w)) * sp.fight;
-  F.fight = { sp: F.bite.sp, w: F.bite.w, Pw, dist: d, d0: d, stamina: 1, tension: 0.35, heading: G.rng.range(-1, 1), surge: 0, surgeT: G.rng.range(0.6, 1.6), surgeMul: 1,
-    jumpT: sp.jumps ? G.rng.range(2.5, 5) : 1e9, jump: 0, slackT: 0, overT: 0, spoolWarn: false, rodS: [0, 0, 0, 0, 0, 0], t: 0, x: F.lureP.x, y: F.lureP.y,
+  F.fight = { sp: F.bite.sp, w: F.bite.w, Pw, dist: d, d0: d, stamina: 1, tension: 0.35, heading: G.rng.range(-1, 1), nextHeading: null,
+    surge: 0, surgeWindup: 0, surgeT: G.rng.range(0.6, 1.6), surgeMul: 1,
+    jumpT: sp.jumps ? G.rng.range(2.5, 5) : 1e9, jump: 0, jumpWindup: 0, jumpSlack: null, slackT: 0, overT: 0, spoolWarn: false, rodS: [0, 0, 0, 0, 0, 0], t: 0, x: F.lureP.x, y: F.lureP.y,
     ang: Math.atan2(F.lureP.y - BOAT.y, F.lureP.x - BOAT.x) };
   F.phase = 'fight'; F.bite = null;
   bus.emit('hooked', F.fight);
@@ -294,18 +297,50 @@ function fight(dt) {
   f.rodS.push(F.rod); f.rodS.shift();
   const rod = f.rodS.reduce((a, b) => a + b, 0) / f.rodS.length;
   f.rodNow = rod;
-  // surges change heading
-  f.surgeT -= dt;
-  if (f.surgeT <= 0 && f.stamina < 0.2) f.surgeT = 0.5; // a spent fish no longer runs
-  if (f.surgeT <= 0) { f.heading = G.rng.range(-1, 1); f.surge = 0.8; f.surgeMul = G.rng.range(1, 1.8); f.surgeT = G.rng.range(1.2, 3); bus.emit('surge'); }
-  if (f.surge > 0) f.surge -= dt;
-  // jumps
-  f.jumpT -= dt;
-  if (f.jumpT <= 0 && f.jump <= 0 && f.dist < 60 && f.stamina > 0.25) { f.jump = 0.7; f.jumpT = G.rng.range(3, 6); f.jumpFrom = f.tension; bus.emit('jump', f); }
-  const jumping = f.jump > 0; if (jumping) f.jump -= dt;
+  // surges: 0.35 s windup pre-commits nextHeading while holding baseline pull before surgeMul activates
+  if (f.surgeWindup > 0) {
+    f.surgeWindup = Math.max(0, f.surgeWindup - dt);
+    if (f.surgeWindup <= 1e-6) {
+      f.surgeWindup = 0;
+      if (f.nextHeading != null) { f.heading = f.nextHeading; f.nextHeading = null; }
+      f.surge = 0.8; f.surgeMul = G.rng.range(1, 1.8); f.surgeT = G.rng.range(1.2, 3);
+      bus.emit('surge', f);
+    }
+  } else if (f.surge > 0) {
+    f.surge = Math.max(0, f.surge - dt);
+  } else {
+    f.surgeT -= dt;
+    if (f.surgeT <= 0 && f.stamina < 0.2) f.surgeT = 0.5; // a spent fish no longer runs
+    else if (f.surgeT <= 0) {
+      f.nextHeading = G.rng.range(-1, 1);
+      f.surgeWindup = SURGE_WINDUP;
+      bus.emit('surgeWindup', f);
+    }
+  }
+  // jumps: 0.40 s windup before airborne breach (0.75 s total reaction window before apex check)
+  if (f.jumpWindup > 0) {
+    f.jumpWindup = Math.max(0, f.jumpWindup - dt);
+    if (f.jumpWindup <= 1e-6) {
+      f.jumpWindup = 0;
+      f.jump = 0.7; f.jumpT = G.rng.range(3, 6); f.jumpChecked = false; f.jumpSlack = f.tension < 0.15;
+      bus.emit('jump', f);
+    }
+  } else if (f.jump <= 0) {
+    f.jumpT -= dt;
+    if (f.jumpT <= 0 && f.dist < 60 && f.stamina > 0.25) {
+      f.jumpWindup = JUMP_WINDUP;
+      bus.emit('jumpWindup', f);
+    }
+  }
+  const jumping = f.jump > 0;
+  if (jumping) {
+    if (f.jumpSlack == null) f.jumpSlack = f.tension < 0.15;
+    f.jump = Math.max(0, f.jump - dt);
+  }
   const pull = f.Pw * Math.sqrt(Math.max(0.05, f.stamina)) * (f.surge > 0 ? f.surgeMul : 0.6);
-  const opposite = Math.abs(rod) > 0.25 && Math.sign(rod) === -Math.sign(f.heading);
-  const same = Math.abs(rod) > 0.25 && Math.sign(rod) === Math.sign(f.heading);
+  const steerH = (f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading;
+  const opposite = Math.abs(rod) > 0.25 && Math.sign(rod) === -Math.sign(steerH);
+  const same = Math.abs(rod) > 0.25 && Math.sign(rod) === Math.sign(steerH);
   const side = opposite ? -0.1 : same ? 0.08 : 0;
   const dragCap = up.reel ? 0.76 : 0.82;
   let target, excessSlip = 0;
@@ -321,8 +356,9 @@ function fight(dt) {
     target = Math.min(target, dragCap);
     excessSlip = Math.max(0, rawDrag - dragCap);
   }
-  if (jumping && !F.reel) target = Math.max(target, 0.25); // the leap itself keeps a slack-free bow in the line if you just ease off
+  if (jumping && !F.reel && !f.jumpSlack) target = Math.max(target, 0.25); // a taut line stays slack-free through a leap if you ease off
   f.tension += (target - f.tension) * Math.min(1, dt / 0.12);
+  if (jumping && F.reel && f.tension >= 0.15) f.jumpSlack = false;
   const inBand = (f.tension >= 0.15 && f.tension <= 0.85) || (!F.reel && f.tension >= 0.15);
   f.stamina = Math.max(0, f.stamina - ((0.05 + 0.14 * (inBand ? 1 : 0)) / f.Pw) * (opposite ? 1.8 : same ? 0.6 : 1) * dt);
   if (F.reel) f.dist -= Math.max(0.5, 6 * (1 - 0.55 * pull)) * dt;
@@ -344,9 +380,9 @@ function fight(dt) {
   if (jumping && f.jump < 0.35 && !f.jumpChecked) {
     f.jumpChecked = true;
     if (f.tension > 0.9 && G.rng.chance(assist ? 0.2 : 0.5)) return lose('pulled');
-    if (f.tension < 0.15 || (f.jumpFrom != null && f.jumpFrom < 0.15)) return lose('thrown');
+    if (f.tension < 0.15) return lose('thrown');
   }
-  if (!jumping) f.jumpChecked = false;
+  if (!jumping) { f.jumpChecked = false; f.jumpSlack = null; }
   if (f.dist <= 4) land();
 }
 

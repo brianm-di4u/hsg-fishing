@@ -172,6 +172,8 @@ export const sfx = {
   hook: () => { noise(0.12, 3000, 0.25, 2); tone(220, 0.1, 'sawtooth', 0.12, 0.5); },
   snap: () => { noise(0.08, 5000, 0.35, 4); tone(1400, 0.15, 'square', 0.08, 0.3); },
   splash: () => noise(0.5, 700, 0.3, 0.7, 0.4),
+  surgeWindup: () => { tone(135, 0.14, 'triangle', 0.14, 0.72); noise(0.18, 1600, 0.08, 2.2, 1.35, 0.03); },
+  jumpWindup: () => { noise(0.28, 650, 0.14, 1.4, 2.2); tone(320, 0.24, 'sine', 0.1, 2.1, 0.04); },
   catch: () => { [523, 659, 784].forEach((f, i) => tone(f, 0.22, 'triangle', 0.18, 1, i * 0.09)); },
   lost: () => tone(300, 0.35, 'triangle', 0.18, 0.5),
   tick: () => tone(1200, 0.03, 'square', 0.05),

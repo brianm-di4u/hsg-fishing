@@ -146,7 +146,8 @@ export function drawSpot(ctx, R, SR, dt, opts) {
   ctx.beginPath(); ctx.moveTo(X(0.5), Y(1.0) - bh); ctx.quadraticCurveTo(X(0.5) + bw * 0.5, Y(1.0) - bh * 0.5, X(0.5) + bw * 0.52, Y(1.0) + 4); ctx.lineTo(X(0.5) - bw * 0.52, Y(1.0) + 4); ctx.quadraticCurveTo(X(0.5) - bw * 0.5, Y(1.0) - bh * 0.5, X(0.5), Y(1.0) - bh); ctx.closePath(); ctx.fill(); ctx.stroke();
   ctx.fillStyle = '#C8452B'; ctx.fillRect(X(0.5) - bw * 0.3, Y(1.0) - bh * 0.35, bw * 0.6, 6);
   ctx.fillStyle = '#5B4632'; ctx.fillRect(X(0.5) - bw * 0.22, Y(1.0) - bh * 0.25, bw * 0.44, bh * 0.25);
-  const tip = { x: X(ROD.x) + (F.fight ? (F.fight.rodNow || 0) * 40 : 0), y: Y(ROD.y) - 8 };
+  const shakeX = F.fight && F.fight.surgeWindup > 0 && !opts.reduced ? Math.sin(FX.time * 42) * 5 : 0;
+  const tip = { x: X(ROD.x) + (F.fight ? (F.fight.rodNow || 0) * 40 : 0) + shakeX, y: Y(ROD.y) - 8 };
   ctx.strokeStyle = '#14283A'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(X(0.5), Y(1.0)); ctx.lineTo(tip.x, tip.y); ctx.stroke();
   // aim
   if (F.phase === 'aim') {
@@ -200,13 +201,15 @@ export function drawSpot(ctx, R, SR, dt, opts) {
     } else {
       drawShadow(ctx, fx, fy, len, f.ang + Math.PI + f.heading * 0.6);
       lureS = { x: fx, y: fy };
+      if (f.surgeWindup > 0) { ctx.strokeStyle = 'rgba(242,165,65,0.85)'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(fx, fy, len * 0.55 + (opts.reduced ? 0 : Math.sin(FX.time * 36) * 4), 0, 7); ctx.stroke(); }
+      if (f.jumpWindup > 0) { const p = 1 - clamp(f.jumpWindup / 0.4, 0, 1); ctx.strokeStyle = 'rgba(246,243,236,0.9)'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(fx, fy, 8 + p * len * 0.55, 0, 7); ctx.stroke(); }
       if (f.surge > 0 && !opts.reduced) { ctx.strokeStyle = 'rgba(246,243,236,0.5)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(fx, fy, len * 0.6, 0, 7); ctx.stroke(); }
     }
     updateLine(FX.line, tip, lureS, f.tension, 0.3);
-    drawLine(ctx, FX.line, f.tension > 0.85 ? '#FF8A7A' : 'rgba(246,243,236,0.95)', 1.6);
-    // heading arrow cue
-    const dir = f.heading >= 0 ? 1 : -1;
-    ctx.fillStyle = 'rgba(246,243,236,0.9)'; ctx.beginPath(); ctx.moveTo(fx + dir * (len * 0.55 + 18), fy); ctx.lineTo(fx + dir * (len * 0.55), fy - 9); ctx.lineTo(fx + dir * (len * 0.55), fy + 9); ctx.closePath(); ctx.fill();
+    drawLine(ctx, FX.line, f.tension > 0.85 ? '#FF8A7A' : f.jumpWindup > 0 ? '#F2A541' : 'rgba(246,243,236,0.95)', 1.6);
+    // heading arrow cue (previews nextHeading during surgeWindup)
+    const dir = ((f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading) >= 0 ? 1 : -1;
+    ctx.fillStyle = (f.surge > 0 || f.surgeWindup > 0) ? '#F2A541' : 'rgba(246,243,236,0.9)'; ctx.beginPath(); ctx.moveTo(fx + dir * (len * 0.55 + 18), fy); ctx.lineTo(fx + dir * (len * 0.55), fy - 9); ctx.lineTo(fx + dir * (len * 0.55), fy + 9); ctx.closePath(); ctx.fill();
   }
   if (F.phase === 'landed' && F.catch) {
     drawFish(ctx, F.catch.sp, X(0.5), Y(0.62), clamp(R.w * 0.28, 120, 300), { dpr: opts.dpr });
@@ -263,11 +266,23 @@ function drawSpotHud(ctx, R, SR, F, sc, opts) {
   if (F.phase === 'fight' && F.fight) {
     const f = F.fight; const p = pr(f.x, f.y, f.jump > 0 ? -2 : 1);
     if (p && f.jump <= 0) { // which way the fish is running: a chevron pill beside it (pull the rod the other way)
-      const dir = f.heading >= 0 ? 1 : -1; const [fx, fy] = p; const cx = fx + dir * 48, w = 46, h = 22;
+      const dir = ((f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading) >= 0 ? 1 : -1; const [fx, fy] = p; const cx = fx + dir * 48, w = 46, h = 22;
       ctx.fillStyle = 'rgba(14,34,51,0.78)'; roundRect(ctx, cx - w / 2, fy - h / 2, w, h, 11); ctx.fill();
-      ctx.strokeStyle = f.surge > 0 ? '#F2A541' : '#F6F3EC'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.strokeStyle = (f.surge > 0 || f.surgeWindup > 0) ? '#F2A541' : '#F6F3EC'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       for (const k of [-7, 5]) { const x0 = cx + dir * k; ctx.beginPath(); ctx.moveTo(x0 - dir * 5, fy - 6); ctx.lineTo(x0 + dir * 2, fy); ctx.lineTo(x0 - dir * 5, fy + 6); ctx.stroke(); }
-      ctx.lineCap = 'butt'; }
+      ctx.lineCap = 'butt';
+      if (f.jumpWindup > 0) {
+        const bp = pr(f.x, f.y, 0);
+        if (bp) {
+          const [bx, by] = bp; const q = 1 - clamp(f.jumpWindup / 0.4, 0, 1);
+          ctx.strokeStyle = 'rgba(242,165,65,0.9)'; ctx.lineWidth = 2.5;
+          ctx.beginPath(); ctx.ellipse(bx, by, 12 + q * 22, (12 + q * 22) * 0.42, 0, 0, 7); ctx.stroke();
+          ctx.fillStyle = '#F2A541'; ctx.strokeStyle = 'rgba(14,34,51,0.85)'; ctx.lineWidth = 3;
+          ctx.font = '800 12px system-ui, sans-serif'; ctx.textAlign = 'center';
+          ctx.strokeText('RISING', bx, by - 18); ctx.fillText('RISING', bx, by - 18);
+        }
+      }
+    }
     drawGaugeRadial(ctx, R, f, opts.reduced);
   }
   const uw = opts.overlay.underwater;

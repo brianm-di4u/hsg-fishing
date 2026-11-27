@@ -370,15 +370,81 @@ export const tests = [
         t.expect(peak >= 0.68 && peak <= 0.845, `${w} lb ${sp} non-surge reeling sits in 0.70-0.84 GOOD (${peak.toFixed(3)})`);
         await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null } });
       }
-      // 2. 500-seed disciplined fight fairness across 16 lb hybrid, 25 lb striper, and 34 lb muskie on Tier-1 gear
+      // 2. 500-seed disciplined fight fairness across 16 lb hybrid, 25 lb striper, and 34 lb muskie on Tier-1 gear (200 ms human reaction)
       for (const [sp, w] of [['hybrid', 16], ['striper', 25], ['muskie', 34]]) {
-        const res = await t.game('act', 'simFight', { sp, w, seeds: 500, reelUp: false, dist: 85, reactSteps: 1 });
+        const res = await t.game('act', 'simFight', { sp, w, seeds: 500, reelUp: false, dist: 85, reactSteps: 12 });
         t.log(`500-seed ${w} lb ${sp}: ${JSON.stringify(res)}`);
         t.equal(res.snap, 0, `${w} lb ${sp}: 0 unavoidable snaps over 500 seeds`);
         t.expect(res.landed >= 475, `${w} lb ${sp}: >=95% disciplined landing rate (${res.landed}/500)`);
         t.expect(res.maxNonReelT <= 0.845, `${w} lb ${sp}: slipping drag stays below 0.85 (${res.maxNonReelT})`);
         t.expect(res.maxNonSurgeReelT <= 0.845, `${w} lb ${sp}: non-surge reeling stays below 0.85 (${res.maxNonSurgeReelT})`);
       }
+      await t.game('resume');
+    },
+  },
+  {
+    name: 'surge and jump anticipation windups',
+    viewports: ['desktop'],
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, seed: 29 });
+      await fishAt(t, 'h-hump');
+      await t.game('pause');
+      // 1. 0.35 s surgeWindup pre-commits nextHeading, holds baseline pull, then transitions cleanly into surge
+      await hookFish(t, 'hybrid', 16);
+      await t.game('setState', { fish: { fight: { dist: 75, stamina: 1, heading: 1, surge: 0, surgeWindup: 0, surgeT: 0.01, jumpT: 99 } } });
+      await t.game('act', 'reel', true);
+      await t.game('act', 'rod', -1);
+      await t.game('step', 1);
+      let s = await t.state();
+      const f1 = s.fish.fight;
+      t.expect(f1.surgeWindup > 0.30 && f1.surgeWindup <= 0.35, `surge enters 0.35 s surgeWindup (${f1.surgeWindup.toFixed(3)})`);
+      t.equal(f1.surge, 0, 'surge pull does not activate during windup');
+      t.expect(typeof f1.nextHeading === 'number', 'nextHeading is pre-committed during surgeWindup');
+      const committed = f1.nextHeading;
+      // Mid-windup (~0.18 s): still holding baseline pull with no snap even if still reeling
+      await t.game('step', 10);
+      s = await t.state();
+      t.equal(s.fish.phase, 'fight', 'holding reel briefly into surgeWindup does not snap');
+      t.expect(s.fish.fight.surgeWindup > 0 && s.fish.fight.surge === 0, 'still inside surgeWindup at 0.18 s');
+      t.expect(/Surging!/.test(s.derived.status), `status telegraphs surge windup (${s.derived.status})`);
+      // Release reel and steer against nextHeading before surge starts, then step past 0.35 s
+      await t.game('act', 'reel', false);
+      await t.game('act', 'rod', committed >= 0 ? -1 : 1);
+      await t.game('step', 12);
+      s = await t.state();
+      t.equal(s.fish.phase, 'fight', 'reacting during surgeWindup survives surge onset');
+      t.expect(s.fish.fight.surge > 0 && s.fish.fight.surgeWindup === 0, 'surge activates after 0.35 s windup');
+      t.equal(s.fish.fight.heading, committed, 'heading switches to pre-committed nextHeading at surge onset');
+      await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null } });
+
+      // 2. 0.40 s jumpWindup gives 0.75 s total reaction window before apex check and replaces hidden jumpFrom with active breach/apex slack check
+      await hookFish(t, 'largemouth', 4);
+      await t.game('setState', { fish: { fight: { dist: 40, stamina: 0.9, tension: 0.05, surgeT: 99, jump: 0, jumpWindup: 0, jumpT: 0.01 } } });
+      await t.game('act', 'reel', false);
+      await t.game('step', 1);
+      s = await t.state();
+      t.expect(s.fish.fight.jumpWindup > 0.35 && s.fish.fight.jumpWindup <= 0.40, `jump enters 0.40 s jumpWindup (${s.fish.fight.jumpWindup.toFixed(3)})`);
+      t.equal(s.fish.fight.jump, 0, 'fish stays submerged during jumpWindup');
+      t.expect(/Rising to jump/.test(s.derived.status), `status telegraphs jump windup (${s.derived.status})`);
+      // Player reacts during jumpWindup by reeling up out of slack before breach, then eases off on breach
+      await t.game('act', 'reel', true);
+      await t.game('step', 24);
+      s = await t.state();
+      t.equal(s.fish.phase, 'fight', 'reacting during jumpWindup recovers from slack before breach');
+      t.expect(s.fish.fight.jump > 0 && s.fish.fight.jumpWindup === 0, 'fish breaches after 0.40 s jumpWindup');
+      await t.game('act', 'reel', false);
+      await t.game('step', 30);
+      s = await t.state();
+      t.equal(s.fish.phase, 'fight', 'easing off after tightening during jumpWindup survives apex cleanly');
+      await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null } });
+
+      // 3. Stale jumpFrom < 0.15 never causes a false slack loss when active tension at breach/apex is tight
+      await hookFish(t, 'largemouth', 4);
+      await t.game('setState', { fish: { fight: { dist: 35, stamina: 0.8, tension: 0.45, jump: 0.7, jumpFrom: 0.02, jumpT: 99, surgeT: 99 } } });
+      await t.game('act', 'reel', false);
+      await t.game('step', 26);
+      s = await t.state();
+      t.equal(s.fish.phase, 'fight', 'stale jumpFrom < 0.15 does not throw hook when active tension is tight');
       await t.game('resume');
     },
   },

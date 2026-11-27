@@ -441,6 +441,8 @@ game.bus.on((type, d) => {
     case 'splash': sfx.plop(); addRipple(d.x, d.y); splash3D(d.x, d.y, false, S.ui.reduced); break;
     case 'bite': sfx.bite(); ui.announce('Bite! Set the hook.'); if (navigator.vibrate) try { navigator.vibrate(40); } catch (e) { /* ignore */ } break;
     case 'hooked': sfx.hook(); ui.announce(`Fish on! Keep the tension in the good zone.`); break;
+    case 'surgeWindup': sfx.surgeWindup(); if (d) addRipple(d.x, d.y, false); break;
+    case 'jumpWindup': sfx.jumpWindup(); if (d) { addRipple(d.x, d.y, false); splash3D(d.x, d.y, false, S.ui.reduced); } break;
     case 'jump': sfx.splash(); { const F = S.fish; if (F && F.fight) { addRipple(F.fight.x, F.fight.y, true); const [x, y] = [L.R.x + F.fight.x * L.R.w, L.R.y + F.fight.y * L.R.h]; if (!S.ui.reduced) for (let i = 0; i < 14; i++) FX.drops.push({ x, y, vx: (Math.random() - 0.5) * 220, vy: -Math.random() * 260, t: 0 }); } ui.announce('It jumped! Ease off but stay tight.'); } break;
     case 'lost': sfx[d === 'snap' ? 'snap' : 'lost'](); break;
     case 'spoolWarn': sfx.warn(); ui.announce('Low line! Almost spooled.'); break;
@@ -469,7 +471,7 @@ function statusHint() {
   const S = G.S, F = S.fish;
   if (S.scene !== 'fish' || !F) { ui.status(''); return; }
   if (F.msg) { ui.status(F.msg); return; }
-  if (F.phase === 'fight' && F.fight) { const f = F.fight; ui.status(f.jump > 0 ? 'JUMP! Ease off but stay tight.' : f.surge > 0 ? "It's running! Ease off the reel." : f.dist >= fishing.SPOOL_WARN ? 'Low line! Steer against the fish before it spools you.' : f.tension > 0.85 ? 'Too much tension: let go of the reel!' : f.tension < 0.15 ? 'Slack line: reel!' : `Pull the rod ${f.heading >= 0 ? 'left' : 'right'}, against the fish.`); return; }
+  if (F.phase === 'fight' && F.fight) { const f = F.fight; const dirH = (f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading; ui.status(f.jump > 0 ? 'JUMP! Ease off but stay tight.' : f.jumpWindup > 0 ? 'Rising to jump! Get ready to ease off.' : f.surge > 0 ? "It's running! Ease off the reel." : f.surgeWindup > 0 ? `Surging! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.` : f.dist >= fishing.SPOOL_WARN ? 'Low line! Steer against the fish before it spools you.' : f.tension > 0.85 ? 'Too much tension: let go of the reel!' : f.tension < 0.15 ? 'Slack line: reel!' : `Pull the rod ${dirH >= 0 ? 'left' : 'right'}, against the fish.`); return; }
   const t = { aim: 'Press and hold on the water, release when the ring is tightest.', flight: '', retrieve: 'Hold to reel; let go to pause. A quick tap (or Enter) twitches the lure.', bite: 'BITE! Tap to set the hook!', fight: 'Keep the marker in GOOD. Pull the rod against the arrow.', landed: '', lost: '', snag: '', back: '' }[F.phase];
   ui.status(t || '');
 }
