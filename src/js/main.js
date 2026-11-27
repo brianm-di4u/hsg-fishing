@@ -910,6 +910,7 @@ game.bus.on((type, d) => {
     case 'hooked': sfx.hook(); ui.announce(`Fish on! Keep the tension in the good zone.`); break;
     case 'surgeWindup': sfx.surgeWindup(); if (d) addRipple(d.x, d.y, false); break;
     case 'lastRun': ui.announce('Boat-side last run! Ease off the reel.'); break;
+    case 'softMouth': ui.announce('Soft mouth! Ease off to keep crappie hooked.'); break;
     case 'jumpWindup': sfx.jumpWindup(); if (d) { addRipple(d.x, d.y, false); splash3D(d.x, d.y, false, S.ui.reduced); } break;
     case 'jump': sfx.splash(); { const F = S.fish; if (F && F.fight) { addRipple(F.fight.x, F.fight.y, true); const [x, y] = [L.R.x + F.fight.x * L.R.w, L.R.y + F.fight.y * L.R.h]; if (!S.ui.reduced) for (let i = 0; i < 14; i++) FX.drops.push({ x, y, vx: (Math.random() - 0.5) * 220, vy: -Math.random() * 260, t: 0 }); } ui.announce('It jumped! Ease off but stay tight.'); } break;
     case 'lost': sfx[d === 'snap' ? 'snap' : 'lost'](); break;
@@ -1029,12 +1030,20 @@ function statusHint() {
   const onboard = onboardingActive() && !S.ui.modal;
   if (F.phase === 'fight' && F.fight) {
     const f = F.fight; const dirH = (f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading;
+    const surgeCue = f.arch === 'bottom_bulldog' ? 'Digging deep! Ease off the reel.'
+      : f.arch === 'temperate_open_water_runner' ? 'Screaming run! Let the drag work.'
+      : f.arch === 'ambush_sprinter' ? 'Explosive sprint! Ease off the reel.'
+      : f.arch === 'panfish_flutter' ? (f.softMouthWarn ? 'Soft mouth! Ease off — light tension keeps crappie hooked.' : 'Fluttering run! Ease off the reel.')
+      : "It's running! Ease off the reel.";
     const urgentCue = f.jump > 0 ? 'JUMP! Ease off but stay tight.'
       : f.jumpWindup > 0 ? 'Rising to jump! Get ready to ease off.'
       : f.lastRun && f.surge > 0 ? 'Boat-side last run! Ease off the reel!'
       : f.lastRun && f.surgeWindup > 0 ? `Boat-side last run! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.`
-      : f.surge > 0 ? "It's running! Ease off the reel."
+      : f.lunge && f.surge > 0 ? 'Boat-side lunge! Ease off the reel!'
+      : f.lunge && f.surgeWindup > 0 ? `Boat-side lunge! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.`
+      : f.surge > 0 ? surgeCue
       : f.surgeWindup > 0 ? `Surging! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.`
+      : f.softMouthWarn ? 'Soft mouth! Ease off — light tension keeps crappie hooked.'
       : f.dist >= fishing.SPOOL_WARN ? (touch ? 'Low line! Steer against the fish.' : 'Low line! Steer against the fish before it spools you.')
       : f.tension > 0.85 ? 'Too much tension: let go of the reel!'
       : f.tension < 0.15 ? 'Slack line: reel!'
@@ -1512,6 +1521,7 @@ window.__game = {
       case 'weights': { const o = a[0]; const r = makeRng(o.seed || 5); let sum = 0, big = 0; for (let i = 0; i < o.n; i++) { const w = sampleWeight(r, o.sp, o.opts || {}); sum += w; if (w >= (o.big || 6.5)) big++; } return { mean: sum / o.n, bigShare: big / o.n }; }
       case 'weather': { const r = makeRng(a[2] || 1); return makeWeather(r, a[0], LAKES[a[1] || 'hamilton']); }
       case 'spotScene': { const sc = fishing.sceneFor(getLake(S.day.lake).spot(a[0] || S.fish.spot)); return { cover: sc.cover, shore: sc.shore, ledgeY: sc.ledgeY ?? null, shoreMid: sc.shoreY(0.5), bottom: [0.2, 0.4, 0.6, 0.8].map((y) => Math.round(sc.bottom(0.5, y) * 10) / 10) }; }
+      case 'fightProfile': return a[0] ? fishing.fightProfile(a[0]) : Object.fromEntries(Object.keys(SPECIES).map((id) => [id, fishing.fightProfile(id)]));
       case 'simFight': {
         const o = a[0] || {};
         const seeds = o.seeds || 500;
@@ -1521,9 +1531,12 @@ window.__game = {
         const reactSteps = o.reactSteps ?? 12;
         const saved = { fish: clone(S.fish), day: clone(S.day), prof: clone(S.profile), rng: G.rng.state };
         const fns = game.bus.fns.splice(0);
-        const out = { landed: 0, snap: 0, spooled: 0, thrown: 0, pulled: 0, timeout: 0, maxDist: 0, maxNonReelT: 0, maxNonSurgeReelT: 0 };
+        const out = { arch: fishing.fightProfile(sp).id, landed: 0, snap: 0, spooled: 0, thrown: 0, pulled: 0, timeout: 0, maxDist: 0, maxNonReelT: 0, maxNonSurgeReelT: 0,
+          avgDur: 0, avgSurges: 0, avgSurgeDur: 0, avgFlips: 0, avgJumps: 0, avgGlides: 0, avgLunges: 0, downstreamShare: 0, avgTurnSpeed: 0, softMouthWarns: 0, avgHeadShake: 0 };
+        let totDur = 0, totSurges = 0, totSurgeSec = 0, totFlips = 0, totJumps = 0, totGlides = 0, totLunges = 0, totDown = 0, totTicks = 0, totTurn = 0, totShake = 0;
         try {
           if (o.reelUp != null) S.profile.upgrades.reel = !!o.reelUp;
+          if (o.spot) S.fish.spot = o.spot;
           for (let sd = 1; sd <= seeds; sd++) {
             G.rng.state = (sd * 1009 + Math.round(w * 13)) >>> 0;
             S.day.clock = S.day.start;
@@ -1534,7 +1547,7 @@ window.__game = {
             fishing.forceBite(sp, w);
             fishing.setHook();
             S.fish.fight.dist = startDist;
-            let res = 'timeout';
+            let res = 'timeout', prevSurge = 0, prevJump = 0, prevGlide = 0, prevLunge = false, prevSign = Math.sign(S.fish.fight.heading || 1), prevAng = S.fish.fight.ang, sawSoft = false, ticks = 0;
             for (let step = 0; step < 60 * 120; step++) {
               const F = S.fish;
               if (F.phase !== 'fight') { res = F.phase === 'landed' ? 'landed' : (F.lost && F.lost.why) || 'lost'; break; }
@@ -1545,13 +1558,29 @@ window.__game = {
                 fishing.setRod(h >= 0 ? -1 : 1);
               }
               fishing.tickFish(TICK);
+              ticks++;
               if (S.fish.phase === 'fight' && S.fish.fight) {
                 const ff = S.fish.fight;
                 if (ff.dist > out.maxDist) out.maxDist = ff.dist;
                 if (!S.fish.reel && ff.tension > out.maxNonReelT) out.maxNonReelT = ff.tension;
                 if (S.fish.reel && ff.surge <= 0 && ff.tension > out.maxNonSurgeReelT) out.maxNonSurgeReelT = ff.tension;
+                if (ff.surge > 0 && prevSurge <= 0) totSurges++;
+                if (ff.surge > 0) totSurgeSec += TICK;
+                if (ff.jump > 0 && prevJump <= 0) totJumps++;
+                if (ff.glide > 0 && prevGlide <= 0) totGlides++;
+                if (ff.lunge && !prevLunge) totLunges++;
+                const sgn = Math.sign(ff.heading || 1);
+                if (sgn !== prevSign) { totFlips++; prevSign = sgn; }
+                if (ff.heading > 0) totDown++;
+                if (ff.softMouthWarn) sawSoft = true;
+                totTurn += Math.abs(ff.ang - prevAng) / TICK;
+                totShake += Math.abs(ff.headShake || 0);
+                totTicks++;
+                prevSurge = ff.surge; prevJump = ff.jump; prevGlide = ff.glide; prevLunge = !!ff.lunge; prevAng = ff.ang;
               }
             }
+            totDur += ticks * TICK;
+            if (sawSoft) out.softMouthWarns++;
             out[res] = (out[res] || 0) + 1;
           }
         } finally {
@@ -1562,6 +1591,16 @@ window.__game = {
         out.maxDist = Math.round(out.maxDist * 10) / 10;
         out.maxNonReelT = Math.round(out.maxNonReelT * 1000) / 1000;
         out.maxNonSurgeReelT = Math.round(out.maxNonSurgeReelT * 1000) / 1000;
+        out.avgDur = Math.round((totDur / seeds) * 100) / 100;
+        out.avgSurges = Math.round((totSurges / seeds) * 100) / 100;
+        out.avgSurgeDur = Math.round((totSurges ? totSurgeSec / totSurges : 0) * 100) / 100;
+        out.avgFlips = Math.round((totFlips / seeds) * 100) / 100;
+        out.avgJumps = Math.round((totJumps / seeds) * 100) / 100;
+        out.avgGlides = Math.round((totGlides / seeds) * 100) / 100;
+        out.avgLunges = Math.round((totLunges / seeds) * 100) / 100;
+        out.downstreamShare = Math.round((totTicks ? totDown / totTicks : 0) * 1000) / 1000;
+        out.avgTurnSpeed = Math.round((totTicks ? totTurn / totTicks : 0) * 1000) / 1000;
+        out.avgHeadShake = Math.round((totTicks ? totShake / totTicks : 0) * 1000) / 1000;
         return out;
       }
       case 'holdPlate': {

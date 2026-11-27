@@ -1413,4 +1413,112 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: '6 biological species fight archetypes across all 20 Arkansas fish (W1-S5-03)',
+    viewports: ['desktop'],
+    async run(t) {
+      await quick(t, { lake: 'degray', month: 1, tier: 'derby', weather: { sky: 'clear' }, seed: 97 });
+      await fishAt(t, 'd-flats');
+      await t.game('pause');
+
+      // 1. All 20 species cleanly covered by the 6 canonical biological fight archetypes
+      const expectedArch = {
+        largemouth: 'acrobatic_black_bass', spotted: 'acrobatic_black_bass', smallmouth: 'acrobatic_black_bass',
+        striper: 'temperate_open_water_runner', hybrid: 'temperate_open_water_runner', whiteBass: 'temperate_open_water_runner', yellowBass: 'temperate_open_water_runner',
+        channelCat: 'bottom_bulldog', blueCat: 'bottom_bulldog', flathead: 'bottom_bulldog', drum: 'bottom_bulldog',
+        pike: 'ambush_sprinter', muskie: 'ambush_sprinter',
+        trout: 'tailrace_current_darter', walleye: 'tailrace_current_darter', gar: 'tailrace_current_darter',
+        whiteCrappie: 'panfish_flutter', blackCrappie: 'panfish_flutter', bluegill: 'panfish_flutter', redear: 'panfish_flutter',
+      };
+      const profiles = await t.game('act', 'fightProfile');
+      const spIds = Object.keys(profiles);
+      t.equal(spIds.length, 20, 'all 20 Arkansas species have biological fight profiles');
+      const archSet = new Set(spIds.map((id) => profiles[id].id));
+      t.equal(archSet.size, 6, 'all 6 biological fight archetypes are represented');
+      for (const id of spIds) t.equal(profiles[id].id, expectedArch[id], `${id} maps to ${expectedArch[id]}`);
+
+      // 2. Archetype 1 (acrobatic_black_bass): largemouth punchy cuts + jumps; smallmouth faster brawler flips + higher endurance
+      const lmb = await t.game('act', 'simFight', { sp: 'largemouth', w: 3.5, seeds: 80, dist: 60, reactSteps: 12 });
+      const smb = await t.game('act', 'simFight', { sp: 'smallmouth', w: 3.5, seeds: 80, dist: 60, reactSteps: 12 });
+      t.log(`acrobatic_black_bass LMB=${JSON.stringify(lmb)} SMB=${JSON.stringify(smb)}`);
+      t.expect(lmb.avgSurgeDur >= 0.70 && lmb.avgSurgeDur <= 1.12, `largemouth executes punchy 0.7-1.1 s cuts (${lmb.avgSurgeDur} s)`);
+      t.expect(lmb.avgJumps >= 0.35 && smb.avgJumps >= 0.60, `black bass execute telegraphed jumps (LMB=${lmb.avgJumps}, SMB=${smb.avgJumps})`);
+      t.expect(smb.avgFlips > lmb.avgFlips * 2.0, `smallmouth brawler flips heading >2x faster than largemouth (${smb.avgFlips} vs ${lmb.avgFlips})`);
+      t.expect(smb.avgDur > lmb.avgDur, `smallmouth has higher endurance than equal-weight largemouth (${smb.avgDur}s vs ${lmb.avgDur}s)`);
+
+      // 3. Archetype 2 (temperate_open_water_runner): sustained screaming drag runs, zero jumps, slipping-drag & non-surge reel safe
+      const hyb = await t.game('act', 'simFight', { sp: 'hybrid', w: 16, seeds: 80, dist: 85, reelUp: false, reactSteps: 12 });
+      const str = await t.game('act', 'simFight', { sp: 'striper', w: 25, seeds: 80, dist: 85, reelUp: false, reactSteps: 12 });
+      t.log(`temperate_open_water_runner HYB=${JSON.stringify(hyb)} STR=${JSON.stringify(str)}`);
+      t.expect(hyb.avgSurgeDur >= 1.15 && str.avgSurgeDur >= 1.15, `temperate runners sustain long screaming runs (hyb=${hyb.avgSurgeDur}s, str=${str.avgSurgeDur}s)`);
+      t.equal([hyb.avgJumps, str.avgJumps, hyb.snap, str.snap], [0, 0, 0, 0], 'temperate runners never jump and never unavoidably snap');
+      t.expect(hyb.maxNonReelT <= 0.825 && str.maxNonReelT <= 0.825 && hyb.maxNonSurgeReelT <= 0.845 && str.maxNonSurgeReelT <= 0.845, 'temperate runners obey slipping-drag & non-surge reel invariants');
+
+      // 4. Archetype 3 (bottom_bulldog): slow low-frequency deep digs, steady heading, zero jumps
+      const cat = await t.game('act', 'simFight', { sp: 'flathead', w: 25, seeds: 80, dist: 85, reelUp: false, reactSteps: 12 });
+      t.log(`bottom_bulldog CAT=${JSON.stringify(cat)}`);
+      t.expect(profiles.flathead.surgeInt[0] >= 2.0 && profiles.flathead.surgeInt[1] <= 3.5, `flathead uses slow 2.0-3.5 s dig interval (${JSON.stringify(profiles.flathead.surgeInt)})`);
+      t.expect(cat.avgFlips < 2.2 && cat.avgTurnSpeed < 0.16, `flathead holds steady heading with slow turns (flips=${cat.avgFlips}, turn=${cat.avgTurnSpeed})`);
+      t.expect(cat.avgJumps === 0 && cat.snap === 0 && cat.avgHeadShake > 0.3, `flathead digs deep without jumping (jumps=${cat.avgJumps}, digOsc=${cat.avgHeadShake})`);
+
+      // 5. Archetype 4 (ambush_sprinter): explosive short sprints + deceptive glides + boatside lunge, zero jumps
+      const pik = await t.game('act', 'simFight', { sp: 'pike', w: 7, seeds: 80, dist: 60, reelUp: false, reactSteps: 12 });
+      const mus = await t.game('act', 'simFight', { sp: 'muskie', w: 34, seeds: 80, dist: 85, reelUp: false, reactSteps: 12 });
+      t.log(`ambush_sprinter PIKE=${JSON.stringify(pik)} MUSKIE=${JSON.stringify(mus)}`);
+      t.expect(pik.avgSurgeDur <= 0.72 && mus.avgSurgeDur <= 0.72 && mus.avgSurgeDur < str.avgSurgeDur * 0.6, `ambush sprinters run explosive short sprints (pike=${pik.avgSurgeDur}s, muskie=${mus.avgSurgeDur}s vs striper=${str.avgSurgeDur}s)`);
+      t.expect(pik.avgGlides >= 0.4 && mus.avgGlides >= 0.4, `ambush sprinters enter deceptive glides between sprints (pike=${pik.avgGlides}, muskie=${mus.avgGlides})`);
+      t.expect(pik.avgLunges >= 0.9 && mus.avgLunges >= 0.9, `both sub-10 lb pike and trophy muskie execute boatside lunges (pike=${pik.avgLunges}, muskie=${mus.avgLunges})`);
+      t.equal([pik.avgJumps, mus.avgJumps, mus.snap], [0, 0, 0], 'ambush sprinters never jump and obey slipping-drag fairness');
+
+      // 6. Archetype 5 (tailrace_current_darter): trout responds to sc.current + light jumps; walleye steady deep head-shakes; gar surface slashes + thrash jumps
+      await quick(t, { lake: 'catherine', month: 3, tier: 'club', weather: { sky: 'clear' }, seed: 101 });
+      await t.game('setState', { day: { gen: [] } });
+      await fishAt(t, 'c-tail');
+      await t.game('pause');
+      const troutCur = await t.game('act', 'simFight', { sp: 'trout', w: 2, seeds: 80, dist: 60, spot: 'c-tail', reactSteps: 12 });
+      const troutStill = await t.game('act', 'simFight', { sp: 'trout', w: 2, seeds: 80, dist: 60, spot: 'c-bluff', reactSteps: 12 });
+      const wal = await t.game('act', 'simFight', { sp: 'walleye', w: 4, seeds: 80, dist: 60, spot: 'c-bluff', reactSteps: 12 });
+      const gar = await t.game('act', 'simFight', { sp: 'gar', w: 10, seeds: 80, dist: 60, spot: 'c-bluff', reactSteps: 12 });
+      t.log(`tailrace_current_darter TROUT_CUR=${JSON.stringify(troutCur)} TROUT_STILL=${JSON.stringify(troutStill)} WAL=${JSON.stringify(wal)} GAR=${JSON.stringify(gar)}`);
+      t.expect(troutCur.downstreamShare >= 0.72 && troutCur.downstreamShare > troutStill.downstreamShare + 0.18, `trout responds strongly to sc.current downstream (${troutCur.downstreamShare} in c-tail vs ${troutStill.downstreamShare} in still water)`);
+      t.expect(troutCur.avgJumps >= 0.2, `trout performs light jumps in tailrace (${troutCur.avgJumps})`);
+      t.expect(wal.avgJumps === 0 && wal.avgHeadShake > 0.3 && wal.avgTurnSpeed < 0.24, `walleye holds steady deep head-shakes without jumping (shake=${wal.avgHeadShake}, turn=${wal.avgTurnSpeed})`);
+      t.expect(gar.avgFlips >= 5.0 && gar.avgTurnSpeed > 0.32 && gar.avgJumps >= 0.7, `gar executes rapid surface slashes and thrash jumps (flips=${gar.avgFlips}, turn=${gar.avgTurnSpeed}, jumps=${gar.avgJumps})`);
+
+      // 7. Archetype 6 (panfish_flutter): rapid light zigzags, zero jumps, gentle soft-mouth over-tension cue on crappie only
+      const crap = await t.game('act', 'simFight', { sp: 'whiteCrappie', w: 1.2, seeds: 80, dist: 45, spot: 'c-bluff', reactSteps: 12 });
+      const bg = await t.game('act', 'simFight', { sp: 'bluegill', w: 0.6, seeds: 80, dist: 45, spot: 'c-bluff', reactSteps: 12 });
+      t.log(`panfish_flutter CRAPPIE=${JSON.stringify(crap)} BLUEGILL=${JSON.stringify(bg)}`);
+      t.expect(crap.avgFlips >= 7.0 && bg.avgFlips >= 7.0 && crap.avgTurnSpeed >= 0.45, `panfish flutter with rapid light zigzags (crappie flips=${crap.avgFlips}, bluegill=${bg.avgFlips}, turn=${crap.avgTurnSpeed})`);
+      t.equal([crap.avgJumps, bg.avgJumps], [0, 0], 'panfish never jump');
+
+      // Live status cues: crappie soft-mouth warning fires on over-tension (>0.48), bluegill stays silent; bulldog/runner/sprinter surge cues differentiate
+      await hookFish(t, 'whiteCrappie', 1.4);
+      await t.game('setState', { fish: { fight: { dist: 35, stamina: 0.9, tension: 0.62, surge: 0, surgeT: 99, jumpT: 99 } } });
+      await t.game('act', 'reel', true);
+      await t.game('step', 4);
+      let s = await t.state();
+      t.equal(s.fish.fight.softMouthWarn, true, 'crappie flags gentle softMouthWarn on over-tension');
+      t.expect(/Soft mouth!/i.test(s.derived.status), `status shows gentle crappie soft-mouth cue (${s.derived.status})`);
+
+      await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null } });
+      await hookFish(t, 'bluegill', 1.0);
+      await t.game('setState', { fish: { fight: { dist: 35, stamina: 0.9, tension: 0.62, surge: 0, surgeT: 99, jumpT: 99 } } });
+      await t.game('act', 'reel', true);
+      await t.game('step', 4);
+      s = await t.state();
+      t.equal(s.fish.fight.softMouthWarn, false, 'bluegill does not trigger crappie softMouthWarn');
+
+      for (const [sp, pat] of [['flathead', /Digging deep/i], ['striper', /Screaming run/i], ['pike', /Explosive sprint/i]]) {
+        await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null } });
+        await hookFish(t, sp, 12);
+        await t.game('setState', { fish: { fight: { dist: 50, stamina: 0.8, tension: 0.6, surge: 0.7, surgeMul: 1.4, surgeT: 99, jumpT: 99 } } });
+        await t.game('act', 'reel', false);
+        await t.game('step', 2);
+        s = await t.state();
+        t.expect(pat.test(s.derived.status), `${sp} displays archetype surge cue (${s.derived.status})`);
+      }
+      await t.game('resume');
+    },
+  },
 ];
