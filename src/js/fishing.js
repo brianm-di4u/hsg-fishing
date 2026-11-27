@@ -14,6 +14,7 @@ export const SPOOL_WARN = 155;
 export const SPOOL_MAX = 190;
 export const SURGE_WINDUP = 0.35;
 export const JUMP_WINDUP = 0.40;
+export const TWITCH_CD = 0.45;
 const LAST_RUN_SPECIES = new Set(['striper', 'hybrid', 'pike', 'muskie']);
 export function qualifiesLastRun(spId, w) {
   const sp = SPECIES[spId];
@@ -86,15 +87,19 @@ export function enterSpot(spot) {
   const lure = prev && lures.includes(prev.lure) ? prev.lure : lures[0];
   S.fish = {
     spot: spot.id, phase: 'aim', lure, color: prev ? prev.color : LURES[lure].colors[0], speed: prev ? prev.speed : 'med',
-    aim: { x: 0.5, y: 0.45 }, charge: null, lureP: null, flight: null, reel: false, rod: 0, wet: 0, stillT: 0, grassT: 0, fouled: false,
+    aim: { x: 0.5, y: 0.45 }, charge: null, lureP: null, flight: null, reel: false, rod: 0, wet: 0, stillT: 0, twitchCd: 0, grassT: 0, fouled: false,
     bite: null, fight: null, catch: null, msg: null, msgT: 0, follow: null, forced: null, t: 0, lastAcc: null,
   };
   S.scene = 'fish';
   bus.emit('enter', spot);
 }
+export function canSwapLure(F = G.S.fish) {
+  return !!(F && (F.phase === 'aim' || F.phase === 'back'));
+}
 export function setLure(id, color) {
-  const F = G.S.fish; if (!F || !LURES[id]) return;
+  const F = G.S.fish; if (!canSwapLure(F) || !LURES[id]) return false;
   F.lure = id; F.color = color && LURES[id].colors.includes(color) ? color : LURES[id].colors[0];
+  return true;
 }
 
 const ctxFor = (F, x, y, depth, speed, nearCover) => {
@@ -146,7 +151,7 @@ export function cast(x, y, acc = 1) {
   ly = clamp(ly, 0.03, 0.9);
   F.lastAcc = Math.round(acc * 100) / 100;
   F.flight = { x0: ROD.x, y0: ROD.y, x1: lx, y1: ly, t: 0, dur: 0.45 + 0.45 * d / maxD, bank };
-  F.phase = 'flight'; F.wet = 0; F.stillT = 0; F.grassT = 0; F.fouled = false; F.follow = null; F.reel = false;
+  F.phase = 'flight'; F.wet = 0; F.stillT = 0; F.twitchCd = 0; F.grassT = 0; F.fouled = false; F.follow = null; F.reel = false;
   S.day.casts++;
   bus.emit('cast', F.flight);
   return true;
@@ -157,6 +162,7 @@ export function tickFish(dt) {
   const S = G.S, F = S.fish; if (!F || S.scene !== 'fish') return;
   F.t += dt;
   if (F.msgT > 0) { F.msgT -= dt; if (F.msgT <= 0) F.msg = null; }
+  if (F.twitchCd > 0) F.twitchCd = Math.max(0, F.twitchCd - dt);
   if (F.charge != null) F.charge = CHARGE.start != null ? (performance.now() - CHARGE.start) / 1000 : F.charge + dt;
   switch (F.phase) {
     case 'flight': {
@@ -280,12 +286,15 @@ export function setHook() {
   const S = G.S, F = S.fish; if (!F) return false;
   if (F.phase === 'bite') { startFight(); return true; }
   if (F.phase === 'retrieve') {
+    if (F.fouled || (F.twitchCd || 0) > 0) return false;
+    F.twitchCd = TWITCH_CD;
     F.stillT = 0;
     const p = F.lureP; const dx = BOAT.x - p.x, dy = BOAT.y - p.y, d = Math.hypot(dx, dy) || 1;
     p.x += dx / d * 0.03; p.y += dy / d * 0.03; p.depth = Math.max(0, p.depth - 0.8);
     const lure = LURES[F.lure];
     if (F.follow && ['jerk', 'top', 'crank'].includes(lure.kind) && G.rng.chance(0.35)) {
-      const w = sampleWeight(G.rng, F.follow.sp, { lake: S.day.lake, month: S.day.month, lure: F.lure, color: F.color });
+      const spot = getLake(S.day.lake).spot(F.spot);
+      const w = sampleWeight(G.rng, F.follow.sp, { lake: S.day.lake, month: S.day.month, lure: F.lure, color: F.color, hab: SPOT_TYPES[spot.type].hab });
       strike(F.follow.sp, w);
     }
     bus.emit('twitch');

@@ -553,9 +553,9 @@ function doAct(a, ds = {}) {
     case 'endDay': ui.closeModal(false); doEndDay(); break;
     case 'leave': if (S.fish && ['aim', 'back'].includes(S.fish.phase)) { S.fish = null; goScene('map'); afterAction(); } break;
     case 'speed': if (S.fish) { S.fish.speed = ds.v; ui.renderFishbar(); } break;
-    case 'lureMenu': if (catchLocked()) break; ui.lureMenu(); break;
+    case 'lureMenu': if (catchLocked() || !fishing.canSwapLure()) break; ui.lureMenu(); break;
     case 'livewell': if (catchLocked()) break; ui.livewellDrawer(); break;
-    case 'pickLure': fishing.setLure(ds.id, ds.c); ui.lureMenu(); ui.renderFishbar(); break;
+    case 'pickLure': if (fishing.setLure(ds.id, ds.c)) { ui.lureMenu(); ui.renderFishbar(); } break;
     case 'closeModal': if (S.ui.modal === 'catch') break; ui.closeModal(); kick(); break;
     case 'keep': case 'release': { clearCatchTimer(); const r = fishing.resolveCatch(a === 'keep'); ui.closeModal(); ui.renderFishbar(); statusHint(); if (r && r.cull) ui.toast(`Culled a ${fmtW(r.cull.w, S.settings.units)} fish.`); kick(); afterAction(); break; }
     case 'skipWeigh': finishWeigh(); break;
@@ -663,8 +663,8 @@ window.addEventListener('keydown', (e) => {
   if (S.scene === 'fish' && S.fish) {
     const F = S.fish;
     if (k === ' ' || k === 'Spacebar') { if (buttonDeferSpace()) return; e.preventDefault(); if (!e.repeat) pDown(0, 0, true, e.timeStamp); return; }
-    if (k === 'Enter' && (F.phase === 'bite' || F.phase === 'retrieve')) { e.preventDefault(); fishing.setHook(); return; }
-    if (k === 'l' || k === 'L') { if (!catchLocked()) ui.lureMenu(); return; }
+    if (k === 'Enter' && (F.phase === 'bite' || F.phase === 'retrieve')) { e.preventDefault(); if (e.repeat) return; fishing.setHook(); return; }
+    if (k === 'l' || k === 'L') { if (!catchLocked() && fishing.canSwapLure()) ui.lureMenu(); return; }
     if (k === '1' || k === '2' || k === '3') { F.speed = ['slow', 'med', 'fast'][+k - 1]; ui.renderFishbar(); return; }
     if (k.startsWith('Arrow')) {
       e.preventDefault();

@@ -261,10 +261,11 @@ export function renderFishbar() {
   const sp = (k, t) => `<button class="seg ${F.speed === k ? 'on' : ''}" aria-pressed="${F.speed === k}" data-act="speed" data-v="${k}" title="${t} retrieve (${k === 'slow' ? 1 : k === 'med' ? 2 : 3})">${t}</button>`;
   const bar = $('#fishbar');
   const mapLabel = urgent ? `Back to the map — check-in alert (${Math.max(0, slack)} min slack) (Esc)` : 'Back to the map (Esc)';
-  const html = `<button class="btn lure" data-act="lureMenu" aria-label="Change lure (L)"><span class="lname">${esc(lure.short)}</span><small>${esc(F.color)}</small></button>
+  const canSwap = ['aim', 'back'].includes(F.phase);
+  const html = `<button class="btn lure" data-act="lureMenu" aria-label="Change lure (L)" ${canSwap ? '' : 'disabled'}><span class="lname">${esc(lure.short)}</span><small>${esc(F.color)}</small></button>
     <div class="segs" role="group" aria-label="Retrieve speed">${sp('slow', 'Slow')}${sp('med', 'Med')}${sp('fast', 'Fast')}</div>
     <button id="action" class="btn action ph-${F.phase}" aria-label="${label} (Space)">${label}</button>
-    <button class="btn ghost leave${urgent ? ' urgent' : ''}" data-act="leave" aria-label="${mapLabel}" ${['aim', 'back'].includes(F.phase) ? '' : 'disabled'}>Map</button>`;
+    <button class="btn ghost leave${urgent ? ' urgent' : ''}" data-act="leave" aria-label="${mapLabel}" ${canSwap ? '' : 'disabled'}>Map</button>`;
   if (bar.dataset.h !== html) { bar.innerHTML = html; bar.dataset.h = html; }
 }
 export function status(text) { const el = $('#status'); if (el.textContent !== text) el.textContent = text || ''; el.hidden = !text; }
@@ -451,7 +452,8 @@ export function livewellDrawer() {
 
 export function lureMenu() {
   if (isCatchLocked()) return;
-  const F = G.S.fish; const ids = lureList();
+  const F = G.S.fish; if (!F || !['aim', 'back'].includes(F.phase)) return;
+  const ids = lureList();
   showModal(`<h2>Tackle box</h2><div class="lures">${ids.map((id) => {
     const L = LURES[id];
     return `<div class="lure-row ${F.lure === id ? 'on' : ''}"><div><b>${esc(L.name)}</b><p>${esc(L.tip)}</p></div><div class="chips">${L.colors.map((c) => `<button class="chip ${F.lure === id && F.color === c ? 'on' : ''}" data-act="pickLure" data-id="${id}" data-c="${c}">${esc(c)}</button>`).join('')}</div></div>`;

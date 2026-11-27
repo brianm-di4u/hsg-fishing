@@ -279,6 +279,7 @@ body:not(.scene-fish) #status { display: none; }
   background: rgba(14, 34, 51, 0.86); color: #F6F3EC; border: 1px solid rgba(246, 243, 236, 0.45); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
 }
 .scene-fish #fishbar .btn.lure small { color: #C3D3DF; }
+.scene-fish #fishbar .btn.lure:disabled { opacity: 0.6; border-style: dashed; }
 .scene-fish .seg { color: #F6F3EC; }
 .scene-fish .seg.on { background: #F2A541; color: #14283A; }
 .scene-fish #fishbar .btn.ghost.urgent { background: #B83222; color: #FFFFFF; border: 2px solid #F2A541; }

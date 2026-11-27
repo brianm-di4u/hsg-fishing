@@ -668,4 +668,91 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'phase-locked lure swaps and guarded twitching (no repeat or fouled spam)',
+    viewports: ['desktop'],
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, seed: 47 });
+      await fishAt(t, 'h-hump');
+      await t.game('pause');
+      // 1. Lure swaps allowed in aim and back phases
+      await t.game('act', 'lure', 'craw', 'green pumpkin');
+      t.equal(await t.page.locator('#fishbar .btn.lure').isDisabled(), false, 'Lure button enabled in aim phase');
+      await t.page.keyboard.press('l');
+      let s = await t.state();
+      t.equal(s.ui.modal, 'tackle', 'L hotkey opens Tackle Box in aim phase');
+      await t.page.keyboard.press('Escape');
+      await t.game('setState', { fish: { phase: 'back', waitT: 0.5 } });
+      t.equal(await t.page.locator('#fishbar .btn.lure').isDisabled(), false, 'Lure button enabled in back phase');
+      await t.game('act', 'lure', 'jerk', 'shad');
+      s = await t.state();
+      t.equal([s.fish.lure, s.fish.color], ['jerk', 'shad'], 'setLure succeeds in back phase');
+      await t.game('setState', { fish: { phase: 'aim', lureP: null } });
+
+      // 2. Lure swaps blocked across flight, retrieve, bite, fight, snag, lost, and landed phases
+      const checkBlocked = async (label) => {
+        const before = (await t.state()).fish.lure;
+        const btn = t.page.locator('#fishbar .btn.lure');
+        if (await btn.count()) t.equal(await btn.isDisabled(), true, `Lure button disabled during ${label}`);
+        await t.page.keyboard.press('l');
+        await t.game('act', 'lure', 'crankD', 'chartreuse');
+        const q = await t.state();
+        t.equal([q.ui.modal === 'tackle', q.fish.lure], [false, before], `lure swap & L hotkey blocked during ${label}`);
+      };
+      await t.game('act', 'cast', 0.5, 0.25, 1);
+      await checkBlocked('flight');
+      await t.game('act', 'finishAnim');
+      await checkBlocked('retrieve');
+      await t.game('act', 'forceBite', 'largemouth', 3.0);
+      await checkBlocked('bite');
+      await t.game('act', 'setHook');
+      await checkBlocked('fight');
+      await t.game('setState', { fish: { phase: 'snag', waitT: 1.0 } });
+      await checkBlocked('snag');
+      await t.game('setState', { fish: { phase: 'lost', waitT: 1.0 } });
+      await checkBlocked('lost');
+      await t.game('setState', { fish: { phase: 'aim', lureP: null, fight: null, bite: null } });
+
+      // 3. Enter key-repeat is ignored and twitching enforces 0.45 s cooldown
+      await t.game('act', 'lure', 'jerk', 'shad');
+      await castTo(t, 0.5, 0.2);
+      await t.game('setState', { fish: { follow: { sp: 'largemouth', t: 5, ox: 0.02 } } });
+      const y0 = (await t.state()).fish.lureP.y;
+      await t.page.evaluate(() => {
+        for (let i = 0; i < 10; i++) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true }));
+      });
+      s = await t.state();
+      t.equal([s.fish.phase, s.fish.twitchCd, s.fish.lureP.y], ['retrieve', 0, y0], 'repeated Enter keydown events do not fire twitches');
+      // One clean non-repeat Enter fires a single twitch and starts 0.45 s cooldown
+      await t.page.evaluate(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: false, bubbles: true })); });
+      s = await t.state();
+      const y1 = s.fish.lureP.y;
+      t.expect(y1 > y0 + 0.02, `first non-repeat Enter twitches lure forward (${y0.toFixed(3)} -> ${y1.toFixed(3)})`);
+      t.expect(s.fish.twitchCd >= 0.44 && s.fish.twitchCd <= 0.45, `twitch sets 0.45 s cooldown (${s.fish.twitchCd.toFixed(3)})`);
+      // Return to retrieve if follow bit on the first twitch, keeping twitchCd active to test cooldown
+      if (s.fish.phase === 'bite') await t.game('setState', { fish: { phase: 'retrieve', bite: null, follow: { sp: 'largemouth', t: 5, ox: 0.02 }, twitchCd: 0.4 } });
+      else await t.game('setState', { fish: { follow: { sp: 'largemouth', t: 5, ox: 0.02 } } });
+      const yAfterFirst = (await t.state()).fish.lureP.y;
+      for (let i = 0; i < 6; i++) await t.game('act', 'setHook');
+      s = await t.state();
+      t.equal([s.fish.phase, s.fish.lureP.y], ['retrieve', yAfterFirst], 'rapid twitches during 0.45 s cooldown are ignored');
+      // After 0.46 s (28 frames), cooldown expires and the next twitch works
+      await t.game('step', 28);
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('setState', { fish: { phase: 'retrieve', bite: null } }); s = await t.state(); }
+      const yPreSecond = s.fish.lureP.y;
+      t.equal(s.fish.twitchCd, 0, 'twitch cooldown expires after 0.45 s');
+      await t.game('act', 'setHook');
+      s = await t.state();
+      t.expect(s.fish.lureP.y > yPreSecond + 0.02, 'twitch succeeds once 0.45 s cooldown clears');
+
+      // 4. Fouled lure cannot twitch or trigger follow strikes
+      await t.game('setState', { fish: { phase: 'retrieve', bite: null, fouled: true, twitchCd: 0, follow: { sp: 'largemouth', t: 5, ox: 0.02 } } });
+      const yFouled = (await t.state()).fish.lureP.y;
+      for (let i = 0; i < 5; i++) await t.game('act', 'setHook');
+      s = await t.state();
+      t.equal([s.fish.phase, s.fish.twitchCd, s.fish.lureP.y], ['retrieve', 0, yFouled], 'fouled lure blocks twitching and follow strikes');
+      await t.game('resume');
+    },
+  },
 ];

@@ -386,14 +386,14 @@ export const tests = [
       t.expect(dragStop && dragStop.hasWhen && dragStop.dt >= 0.035, `stopDrag() fades before osc.stop (got ${JSON.stringify(dragStop)})`);
       const dragFade = spy.expFades.find((x) => x.val <= 0.0002 && x.dt >= 0.035 && x.dt <= 0.05);
       t.expect(!!dragFade, `stopDrag() applies ~40 ms exponential fade (got ${JSON.stringify(spy.expFades)})`);
-      // Resume fight -> drag restarts; opening Tackle Box (showModal) stops it again
+      // Resume fight -> drag restarts; opening Livewell Drawer (showModal) stops it again (Tackle Box is phase-locked out of fight per W1-S2-04)
       await t.page.locator('#modal [data-act="closeModal"]').click();
       await waitFor(t, (q) => q.audio.dragActive === true, 2000, 'drag resumes after closing pause');
-      await t.page.locator('#fishbar [data-act="lureMenu"]').click();
-      s = await waitFor(t, (q) => q.ui.modal === 'tackle', 2000, 'tackle modal open');
+      await t.page.locator('#hud-well').click();
+      s = await waitFor(t, (q) => q.ui.modal === 'livewell', 2000, 'livewell modal open');
       t.equal(s.audio.dragActive, false, 'showModal() stops fight drag oscillator');
       await t.page.locator('#modal [data-act="closeModal"]').click();
-      await waitFor(t, (q) => q.audio.dragActive === true, 2000, 'drag resumes after closing tackle');
+      await waitFor(t, (q) => q.audio.dragActive === true, 2000, 'drag resumes after closing livewell');
       // 2. document visibilitychange (hidden): 25 ms master ramp to 0, stopAllContinuous, ac.suspend(), release held Space/Arrow
       await t.page.focus('#cv');
       await t.page.keyboard.down(' ');
@@ -665,17 +665,10 @@ export const tests = [
       t.equal(await inertState(), [false, false, false, false, false, false], 'inert cleared on all 6 background regions after closing Pause');
       t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.id), 'btn-menu', 'closing Pause on map restores priorFocus (#btn-menu)');
 
-      // 2. On scene-fish: Tackle Box traps Tab, preserves inert across pickLure re-render, flushes held inputs, returns focus to #cv on close, and Space casts cleanly
+      // 2. On scene-fish: Tackle Box (in aim phase per W1-S2-04) traps Tab, preserves inert across pickLure re-render, and returns focus to #cv on close; opening a modal mid-retrieve flushes held reel input
       await fishAt(t, 'h-docks');
-      await castTo(t, 0.5, 0.35);
-      // Hold Space (reel) and open Tackle Box via button click -> flushInputs clears F.reel
-      await t.page.focus('#cv');
-      await t.page.keyboard.down(' ');
-      await waitFor(t, (q) => q.fish.reel === true, 2000, 'reeling before Tackle Box');
       await t.page.locator('#fishbar [data-act="lureMenu"]').click();
       let s = await waitFor(t, (q) => q.ui.modal === 'tackle', 2000, 'tackle modal open');
-      await t.page.keyboard.up(' ');
-      t.equal(s.fish.reel, false, 'opening modal flushes held reel input');
       t.equal(await inertState(), [true, true, true, true, true, true], 'all 6 regions inert when Tackle Box is open');
       const tm = await modalMeta();
       t.equal([tm.labelledBy === tm.headingId, tm.headingText], [true, 'Tackle box'], 'Tackle Box links aria-labelledby to .sheet h2');
@@ -688,6 +681,18 @@ export const tests = [
       await waitFor(t, (q) => q.ui.modal === null, 2000, 'tackle modal closed');
       t.equal(await inertState(), [false, false, false, false, false, false], 'inert cleared after Tackle Box closes');
       t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.id), 'cv', 'closing Tackle Box on scene-fish returns focus to #cv');
+      // Hold Space (reel) during retrieve and open Livewell Drawer -> flushInputs clears F.reel
+      await castTo(t, 0.5, 0.35);
+      await t.page.focus('#cv');
+      await t.page.keyboard.down(' ');
+      await waitFor(t, (q) => q.fish.reel === true, 2000, 'reeling before Livewell Drawer');
+      await t.page.locator('#hud-well').click();
+      s = await waitFor(t, (q) => q.ui.modal === 'livewell', 2000, 'livewell modal open mid-retrieve');
+      await t.page.keyboard.up(' ');
+      t.equal(s.fish.reel, false, 'opening modal flushes held reel input');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+      await waitFor(t, (q) => q.ui.modal === null, 2000, 'livewell modal closed');
+      t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.id), 'cv', 'closing Livewell Drawer on scene-fish returns focus to #cv');
 
       // 3. Spacebar guard on scene-fish: mouse click on #btn-sound/.seg returns focus to #cv; a mouse-focused (:focus-visible === false) non-#action button does NOT hijack Spacebar; keyboard Tab (:focus-visible === true) DOES allow Space on the button
       await t.game('setState', { fish: { phase: 'aim', lureP: null, fight: null, bite: null } });
