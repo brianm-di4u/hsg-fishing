@@ -7,7 +7,7 @@ import { GFX, ensureSkyIBL } from './gl.js';
 import { lakeRes, terrainMaterial, seasonColors, applyLight } from './lake3d.js';
 import { lightFor, makeSky, setC, LOOK } from './sky.js';
 import { makeBoat, BOAT_LIVERY } from './models.js';
-import { foliageMaterial, pineGeo, hardwoodGeo, cedarGeo, rockGeo, bushGeo, houseGeo, makePrecip, scatter, boathouse, laydown, makeRod, makeLine, makeLure, makeSpray, fishGeo, fishMaterial, fishArchetype, shoreTextures, boxUV } from './props.js';
+import { foliageMaterial, setCanopyMask, pineGeo, hardwoodGeo, cedarGeo, rockGeo, bushGeo, houseGeo, makePrecip, scatter, boathouse, laydown, makeRod, makeLine, makeLure, makeSpray, fishGeo, fishMaterial, fishArchetype, shoreTextures, boxUV } from './props.js';
 import { fishTexture } from './fishtex.js';
 import { disposeTree, geoFromScene, GPU_STATS } from './util3d.js';
 import { MODELS } from './modelpack.js';
@@ -395,7 +395,7 @@ function build(o) {
       pile.position.set(X, -d, Z); rawSubmerged.add(pile);
       coverInfo.brushes.push({ x: X, z: Z, r: k.r * P, emergentTips: nTips, maxTipY, bedHaloPeak: 0 });
     }
-    else if (k.k === 'grass') { const [X, Z] = toW(k.x, k.y); const items = []; const R = k.r * P; for (let i = 0; i < (high ? 160 : 80); i++) { const a = r() * 6.28, rr = Math.sqrt(r()) * R; const x = X + Math.cos(a) * rr, z = Z + Math.sin(a) * rr * 0.8; const d = bedDepth(x, z); items.push({ x, y: -d, z, s: 1, sy: d * (0.75 + r() * 0.3), ry: r() * 6, c: new THREE.Color(0.25 + r() * 0.1, 0.42 + r() * 0.12, 0.18) }); } const blade = new THREE.CylinderGeometry(0.02, 0.06, 1, 4).translate(0, 0.5, 0); rawSubmerged.add(scatter(blade, fol, items)); }
+    else if (k.k === 'grass') { const [X, Z] = toW(k.x, k.y); const items = []; const R = k.r * P; for (let i = 0; i < (high ? 160 : 80); i++) { const a = r() * 6.28, rr = Math.sqrt(r()) * R; const x = X + Math.cos(a) * rr, z = Z + Math.sin(a) * rr * 0.8; const d = bedDepth(x, z); items.push({ x, y: -d, z, s: 1, sy: d * (0.75 + r() * 0.3), ry: r() * 6, c: new THREE.Color(0.25 + r() * 0.1, 0.42 + r() * 0.12, 0.18) }); } const blade = setCanopyMask(new THREE.CylinderGeometry(0.02, 0.06, 1, 4).translate(0, 0.5, 0), 1); rawSubmerged.add(scatter(blade, fol, items)); }
   }
   let damInfo = null;
   if (sc.type === 'tailrace' || sc.type === 'riprap') {
@@ -1540,7 +1540,34 @@ export function spotDebug() {
     foliage: {
       halfLambert: !!(S3.fol && S3.fol.userData.halfLambert),
       undersideLift: (S3.fol && S3.fol.userData.undersideLift) || 0,
+      canopyMask: !!(S3.fol && S3.fol.userData.canopyMask),
+      shaderMaskTint: !!(S3.fol && S3.fol.userData.sh && /mix\(\s*vec3\(\s*1\.0\s*\)\s*,\s*instanceColor\.xyz\s*,\s*uv\.x\s*\)/.test(S3.fol.userData.sh.vertexShader)),
+      shaderMaskSway: !!(S3.fol && S3.fol.userData.sh && /max\(\s*position\.y\s*,\s*0\.0\s*\)\s*\*\s*uv\.x/.test(S3.fol.userData.sh.vertexShader)),
       bush: S3.bushInfo || null,
+      maskCounts: (() => {
+        const countGeo = (g) => {
+          const uv = g && g.attributes && g.attributes.uv;
+          if (!uv) return { bark: 0, canopy: 0, other: 0 };
+          let bark = 0, canopy = 0, other = 0;
+          for (let i = 0; i < uv.count; i++) {
+            const u = uv.getX(i);
+            if (u === 0) bark++; else if (u === 1) canopy++; else other++;
+          }
+          return { bark, canopy, other };
+        };
+        let oak = null, bush = null, grass = null;
+        S3.trees.traverse((o) => {
+          if (!o.isInstancedMesh || o.material !== S3.fol) return;
+          if (o.geometry === MODELS.oak || o.geometry === MODELS.oak_bare) oak = countGeo(o.geometry);
+          else if (!bush && o.geometry !== MODELS.pine && o.geometry !== MODELS.cedar && o.geometry.attributes.position.count <= 320) bush = countGeo(o.geometry);
+        });
+        if (S3.coverSubmerged) {
+          S3.coverSubmerged.traverse((o) => {
+            if (o.isInstancedMesh && o.material === S3.fol) grass = countGeo(o.geometry);
+          });
+        }
+        return { oak, bush, grass };
+      })(),
     },
     modularKit: (() => {
       let instCount = 0, negDet = 0, anisoCount = 0, leanCount = 0;

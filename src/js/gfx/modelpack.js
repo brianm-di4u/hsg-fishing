@@ -23,7 +23,34 @@ export function loadModels() {
     if (!sc) return;
     if (n === 'boat') { MODELS.boat = markShared(sc); return; }
     if (n === 'rock') { MODELS.rocks = ['rock0', 'rock1', 'rock2'].map((k) => { const o = sc.getObjectByName(k); if (!o) return null; const c = o.clone(); c.position.set(0, 0, 0); return markShared(geoFromScene(c)); }).filter(Boolean); return; }
-    MODELS[n] = markShared(geoFromScene(sc));
+    // Encode a 1-bit canopy mask in the unused UV.x channel (0 = bark, 1 = canopy leaves/needles/foliage)
+    // so foliageMaterial() applies seasonal instanceColor and wind sway strictly to canopy vertices (W3-P-N05 / CD-WF3-05).
+    const isTree = n === 'pine' || n === 'oak' || n === 'oak_bare' || n === 'cedar';
+    let barkVerts = 0, canopyVerts = 0, barkR = 0, barkG = 0, barkB = 0;
+    const g = geoFromScene(sc, null, isTree ? (geo, _obj, mat) => {
+      const mName = (mat && mat.name) || '';
+      const isCanopy = /leaf|leaves|needle|foliage/i.test(mName) ? 1 : 0;
+      const cnt = geo.attributes.position.count;
+      const uvs = new Float32Array(cnt * 2);
+      if (isCanopy) {
+        for (let i = 0; i < cnt; i++) uvs[i * 2] = 1;
+        canopyVerts += cnt;
+      } else {
+        const vc = geo.attributes.color;
+        if (vc) for (let i = 0; i < cnt; i++) { barkR += vc.getX(i); barkG += vc.getY(i); barkB += vc.getZ(i); }
+        barkVerts += cnt;
+      }
+      geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    } : null);
+    if (g && isTree) {
+      const toSrgb = (v) => Math.round(Math.pow(Math.max(0, v), 1 / 2.2) * 1000) / 1000;
+      g.userData.canopyMask = {
+        barkVerts,
+        canopyVerts,
+        barkMeanSrgb: barkVerts ? [toSrgb(barkR / barkVerts), toSrgb(barkG / barkVerts), toSrgb(barkB / barkVerts)] : null,
+      };
+    }
+    MODELS[n] = markShared(g);
   })))).catch(() => null).then(() => { MODELS.loading = false; MODELS.ready = true; });
   return MODELS.p;
 }
@@ -42,5 +69,7 @@ export function modelsDebug() {
   const okGeo = (g) => !!(g && g.userData && g.userData.shared === true && !g.userData.own && g.attributes && g.attributes.position && g.attributes.position.count > 0);
   const geoms = { pine: okGeo(MODELS.pine), oak: okGeo(MODELS.oak), oak_bare: okGeo(MODELS.oak_bare), cedar: okGeo(MODELS.cedar) };
   if (MODELS.rocks) MODELS.rocks.forEach((g, i) => { geoms['rock' + i] = okGeo(g); });
-  return { ready: !!MODELS.ready, boat: { meshes: boatMeshes, sharedGeo: boatSharedGeo, sharedMat: boatSharedMat, verts: boatGeoVerts }, geoms };
+  const maskOf = (g) => (g && g.userData && g.userData.canopyMask ? { ...g.userData.canopyMask } : null);
+  const canopyMasks = { pine: maskOf(MODELS.pine), oak: maskOf(MODELS.oak), oak_bare: maskOf(MODELS.oak_bare), cedar: maskOf(MODELS.cedar) };
+  return { ready: !!MODELS.ready, boat: { meshes: boatMeshes, sharedGeo: boatSharedGeo, sharedMat: boatSharedMat, verts: boatGeoVerts }, geoms, canopyMasks };
 }

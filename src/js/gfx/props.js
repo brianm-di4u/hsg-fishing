@@ -143,21 +143,36 @@ function blob(r, x, y, z, detail = 1) {
   g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.translate(x, y, z); return g;
 }
 
-// Wind-swayed instanced foliage material (vertex colours × instance colour, sway grows with height,
-// warm half-Lambert wrap 0.35 + 0.65*dotNL + sky-ambient underside lift 0.18 per W2-S1-02 / W3-S2-02 / CD-WF3-05).
+// Encode a 1-bit canopy mask in UV.x (0 = bark, 1 = canopy/foliage/bush/grass) for foliageMaterial() (W3-P-N05).
+export function setCanopyMask(geo, mask) {
+  const n = geo.attributes.position.count, a = new Float32Array(n * 2);
+  if (mask) for (let i = 0; i < n; i++) a[i * 2] = mask;
+  geo.setAttribute('uv', new THREE.BufferAttribute(a, 2));
+  return geo;
+}
+
+// Wind-swayed instanced foliage material (vertex colours × masked instance colour, sway grows with height on canopy only,
+// warm half-Lambert wrap 0.35 + 0.65*dotNL + sky-ambient underside lift 0.18 per W2-S1-02 / W3-S2-02 / W3-P-N05 / CD-WF3-05).
 export function foliageMaterial() {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true });
   m.userData.halfLambert = true;
   m.userData.undersideLift = 0.18;
+  m.userData.canopyMask = true;
   m.onBeforeCompile = (sh) => {
     sh.uniforms.time = { value: 0 };
     sh.uniforms.wind = { value: 0.5 };
     sh.uniforms.uSkyAmb = { value: new THREE.Color(0.38, 0.44, 0.50) };
     m.userData.sh = sh;
-    sh.vertexShader = 'uniform float time; uniform float wind;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    const colorVert = THREE.ShaderChunk.color_vertex.replace(
+      'vColor.xyz *= instanceColor.xyz;',
+      'vColor.xyz *= mix(vec3(1.0), instanceColor.xyz, uv.x);',
+    );
+    sh.vertexShader = 'uniform float time; uniform float wind;\n' + sh.vertexShader
+      .replace('#include <color_vertex>', colorVert)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
       #ifdef USE_INSTANCING
         vec3 ip = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
-        float sway = (sin(time * 1.3 + ip.x * 0.37 + ip.z * 0.21) + 0.5 * sin(time * 2.7 + ip.z)) * wind * 0.02 * max(position.y, 0.0);
+        float sway = (sin(time * 1.3 + ip.x * 0.37 + ip.z * 0.21) + 0.5 * sin(time * 2.7 + ip.z)) * wind * 0.02 * max(position.y, 0.0) * uv.x;
         transformed.x += sway; transformed.z += sway * 0.6;
       #endif`);
     const lambertPars = THREE.ShaderChunk.lights_lambert_pars_fragment.replace(
@@ -173,22 +188,22 @@ export function foliageMaterial() {
 }
 // Shortleaf pine (the Ouachitas' native pine): tall bare trunk, a high irregular crown.
 export function pineGeo() {
-  const parts = [tint(new THREE.CylinderGeometry(0.12, 0.22, 9, 5).translate(0, 4.5, 0), C(0x4a3626))];
+  const parts = [setCanopyMask(tint(new THREE.CylinderGeometry(0.12, 0.22, 9, 5).translate(0, 4.5, 0), C(0x4a3626)), 0)];
   // clumped needle masses on a high crown
   const cl = [[0, 10.2, 0, 1.9], [1.2, 9.4, 0.5, 1.3], [-1.1, 9.6, -0.4, 1.4], [0.4, 11.6, -0.3, 1.4], [-0.5, 12.6, 0.3, 1.0], [0.9, 8.6, -0.8, 1.0]];
-  for (const [x, y, z, r] of cl) { const g = blob(r, x, y, z, 1); const c = g.attributes.color; for (let i = 0; i < c.count; i++) { const a = c.getX(i); c.setXYZ(i, a * 0.17, a * 0.29, a * 0.17); } parts.push(g); }
+  for (const [x, y, z, r] of cl) { const g = setCanopyMask(blob(r, x, y, z, 1), 1); const c = g.attributes.color; for (let i = 0; i < c.count; i++) { const a = c.getX(i); c.setXYZ(i, a * 0.17, a * 0.29, a * 0.17); } parts.push(g); }
   return mergeGeo(parts);
 }
 // Oak / hickory: a rounded crown of a few blobs.
 export function hardwoodGeo() {
-  const parts = [tint(new THREE.CylinderGeometry(0.16, 0.3, 5, 5).translate(0, 2.5, 0), C(0x4d3b2b))];
+  const parts = [setCanopyMask(tint(new THREE.CylinderGeometry(0.16, 0.3, 5, 5).translate(0, 2.5, 0), C(0x4d3b2b)), 0)];
   const blobs = [[0, 6.2, 0, 2.6], [1.3, 5.4, 0.4, 1.9], [-1.2, 5.6, -0.3, 2.0], [0.3, 7.2, -0.8, 1.7], [-0.4, 5.0, 1.2, 1.6]];
-  for (const [x, y, z, r] of blobs) parts.push(blob(r, x, y, z));
+  for (const [x, y, z, r] of blobs) parts.push(setCanopyMask(blob(r, x, y, z), 1));
   return mergeGeo(parts);
 }
 // Eastern redcedar (also the brush-pile cedar).
 export function cedarGeo() {
-  return mergeGeo([tint(new THREE.CylinderGeometry(0.1, 0.16, 2, 5).translate(0, 1, 0), C(0x5a4030)), tint(new THREE.ConeGeometry(1.4, 5.5, 8).translate(0, 4.2, 0), C(0x2c4a30))]);
+  return mergeGeo([setCanopyMask(tint(new THREE.CylinderGeometry(0.1, 0.16, 2, 5).translate(0, 1, 0), C(0x5a4030)), 0), setCanopyMask(tint(new THREE.ConeGeometry(1.4, 5.5, 8).translate(0, 4.2, 0), C(0x2c4a30)), 1)]);
 }
 // Understory bush: asymmetric low-poly organic shrub cluster (<= 140 tris, breaking up spherical blob silhouettes per W2-S1-02).
 function shrubLobe(rx, ry, rz, ox, oy, oz, seed) {
@@ -207,7 +222,7 @@ function shrubLobe(rx, ry, rz, ox, oy, oz, seed) {
   }
   g.computeVertexNormals();
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return g;
+  return setCanopyMask(g, 1);
 }
 export function bushGeo(variant = 0) {
   const v = ((variant | 0) % 3 + 3) % 3;

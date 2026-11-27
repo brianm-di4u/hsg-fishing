@@ -102,7 +102,7 @@ export function disposeTree(root) {
 
 // A glTF scene → one BufferGeometry (world transforms applied) with a colour attribute from each material's base
 // colour (or its vertex colours), ready for instancing with a vertex-colour material.
-export function geoFromScene(root, filter) {
+export function geoFromScene(root, filter, tagMesh) {
   root.updateMatrixWorld(true); const parts = [];
   root.traverse((o) => {
     if (!o.isMesh || (filter && !filter(o))) return;
@@ -112,7 +112,9 @@ export function geoFromScene(root, filter) {
     const n = g.attributes.position.count; const col = new Float32Array(n * 3); const vc = g.attributes.color;
     // vertex colours carry the shading when present (the Blender trees); otherwise the material's base colour
     for (let i = 0; i < n; i++) { col[i * 3] = vc ? vc.getX(i) : c.r; col[i * 3 + 1] = vc ? vc.getY(i) : c.g; col[i * 3 + 2] = vc ? vc.getZ(i) : c.b; }
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3)); parts.push(g);
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    if (tagMesh) tagMesh(g, o, m);
+    parts.push(g);
   });
   const out = parts.length ? mergeGeo(parts) : null;
   for (const g of parts) g.dispose();

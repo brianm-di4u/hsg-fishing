@@ -1313,4 +1313,51 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: '3D bark vs canopy UV mask preserves natural oak/pine/cedar bark across seasons (W3-P-N05)',
+    async run(t) {
+      // 1. Hamilton May (spring/summer green hardCol): MODELS.oak/pine/cedar split bark (uv.x=0) vs canopy (uv.x=1), foliageMaterial shader masks tint & sway
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'stained' } });
+      await ready3d(t);
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(4);
+      let s = await t.state();
+      const cm = s.gfx.shared.models.canopyMasks;
+      t.expect(!!cm && cm.oak && cm.oak.barkVerts > 100 && cm.oak.canopyVerts > 100, `MODELS.oak splits bark & canopy vertices in UV.x (${JSON.stringify(cm && cm.oak)})`);
+      t.expect(cm.pine && cm.pine.barkVerts > 50 && cm.pine.canopyVerts > 100, `MODELS.pine splits bark & needles (${JSON.stringify(cm.pine)})`);
+      t.expect(cm.cedar && cm.cedar.barkVerts > 10 && cm.cedar.canopyVerts > 100, `MODELS.cedar splits bark & foliage (${JSON.stringify(cm.cedar)})`);
+      t.expect(cm.oak_bare && cm.oak_bare.barkVerts > 100 && cm.oak_bare.canopyVerts === 0, `MODELS.oak_bare is 100% bark (uv.x=0, ${JSON.stringify(cm.oak_bare)})`);
+      const bm = cm.oak.barkMeanSrgb;
+      t.expect(!!bm && bm[0] >= 0.25 && bm[0] <= 0.48 && bm[0] >= bm[1] && bm[1] >= bm[2], `oak bark keeps natural warm brown-grey vertex color (${JSON.stringify(bm)})`);
+      const fol = s.gfx.spot && s.gfx.spot.foliage;
+      t.equal([fol.canopyMask, fol.shaderMaskTint, fol.shaderMaskSway], [true, true, true], 'foliageMaterial() masks both instanceColor tint and wind sway strictly by uv.x');
+      t.expect(fol.maskCounts.oak && fol.maskCounts.oak.bark > 100 && fol.maskCounts.oak.canopy > 100 && fol.maskCounts.oak.other === 0, `rendered oak geometry has strict 1-bit 0/1 UV.x mask (${JSON.stringify(fol.maskCounts.oak)})`);
+      t.expect(fol.maskCounts.bush && fol.maskCounts.bush.bark === 0 && fol.maskCounts.bush.canopy > 0 && fol.maskCounts.bush.other === 0, `rendered understory bushes stay 100% canopy-masked (${JSON.stringify(fol.maskCounts.bush)})`);
+      if (s.gfx.tier === 'high') {
+        t.expect(s.gfx.spot.perf.refl.calls <= 18, `UV canopy mask adds 0 extra reflection draw calls (${s.gfx.spot.perf.refl.calls} <= 18)`);
+      }
+      t.equal(s.gfx.gpuStats.sharedDisposed, 0, 'masked shared tree geometries suffer zero shared disposals');
+      varied(t, await t.shot('51j-oak-bark-spring'), 'Hamilton May spring oaks with natural brown bark');
+
+      // 2. Ouachita October (autumn orange/gold hardCol) on grass spot: autumn oaks preserve bark & grass blades keep 100% canopy mask
+      await quick(t, { lake: 'ouachita', month: 10, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' } });
+      await ready3d(t);
+      await fishAt(t, 'o-hydrilla');
+      await t.waitFrames(4);
+      s = await t.state();
+      const folOct = s.gfx.spot && s.gfx.spot.foliage;
+      t.equal([folOct.shaderMaskTint, folOct.shaderMaskSway], [true, true], 'autumn foliageMaterial() preserves bark tint & sway mask');
+      t.expect(folOct.maskCounts.grass && folOct.maskCounts.grass.bark === 0 && folOct.maskCounts.grass.canopy > 0 && folOct.maskCounts.grass.other === 0, `submerged grass blades stay 100% canopy-masked (${JSON.stringify(folOct.maskCounts.grass)})`);
+      varied(t, await t.shot('51k-oak-bark-autumn'), 'Ouachita October autumn oaks with natural brown bark');
+
+      // 3. DeGray January (winter bare oak): oak_bare stays 100% bark (uv.x=0) without winter dark double-multiply
+      await quick(t, { lake: 'degray', month: 1, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' } });
+      await ready3d(t);
+      await fishAt(t, 'd-timber');
+      await t.waitFrames(4);
+      s = await t.state();
+      const folWin = s.gfx.spot && s.gfx.spot.foliage;
+      t.expect(folWin.maskCounts.oak && folWin.maskCounts.oak.bark > 100 && folWin.maskCounts.oak.canopy === 0, `winter oak_bare renders 100% un-tinted bark (${JSON.stringify(folWin.maskCounts.oak)})`);
+    },
+  },
 ];
