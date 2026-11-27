@@ -1110,11 +1110,14 @@ function doAct(a, ds = {}) {
     case 'selectPt': if (ds.id) selectPoint(ds.id); break;
     case 'scan': {
       const f = game.scan();
-      const sc = S.day && S.day.lastScan ? S.day.lastScan.scanned : [];
+      const ls = S.day && S.day.lastScan;
+      const sc = ls ? ls.scanned : [];
+      const sec = ls && ls.sector;
+      const secTxt = sec && sec.best ? ` Sector (${sec.count} spots, ${sec.depthBand[0]}–${sec.depthBand[1]} ft): best at ${sec.best.name} (${sec.best.activity}).` : '';
       if (f.length) {
-        ui.toast(`Sonar scan: marked ${f.length === 1 ? 'a brush pile' : f.length + ' brush piles'} and logged 45-min intel on ${sc.length} nearby ${sc.length === 1 ? 'spot' : 'spots'}.`, 3600);
+        ui.toast(`Sonar scan: marked ${f.length === 1 ? 'a brush pile' : f.length + ' brush piles'} and logged 45-min intel on ${sc.length} nearby ${sc.length === 1 ? 'spot' : 'spots'}.${secTxt}`, 4000);
       } else if (sc.length) {
-        ui.toast(`Sonar scan: logged 45-min depth & activity intel on ${sc.length} nearby ${sc.length === 1 ? 'spot' : 'spots'}.`, 3200);
+        ui.toast(`Sonar scan: logged 45-min depth & activity intel on ${sc.length} nearby ${sc.length === 1 ? 'spot' : 'spots'}.${secTxt}`, 3600);
       }
       afterAction();
       break;

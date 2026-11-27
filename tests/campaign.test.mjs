@@ -287,4 +287,155 @@ export const tests = [
       t.equal(s.ui.card, 'h-garvan', 'Spot List drawer opens selected spot card cleanly');
     },
   },
+  {
+    name: 'Tier-2 Razorstone Tackle catalog, Conservation Endowment prestige, and Toolbox Sweet Spot synergy (W1-S4-11)',
+    async run(t) {
+      // 1. Before clearing Ch. 2: Tier-2 Pro Gear & Endowment are locked and cannot be bought
+      await t.game('act', 'clear');
+      await t.game('setState', { profile: { money: 25000, campaign: { unlocked: ['ch1', 'ch2'], passed: { ch1: 2 }, best: { ch1: 2 } } } });
+      await t.game('scene', 'shop');
+      t.equal(await t.page.locator('#scene-shop .t2-lock').count(), 1, 'before Ch. 2 clear, Shop displays Tier-2 lock banner');
+      t.equal(await t.page.locator('#scene-shop .t2-lock svg.ui-ico-lock').count(), 1, 'Tier-2 lock banner uses inline SVG padlock');
+      t.equal(await t.game('act', 'buy', 'proMotor'), false, 'cannot purchase Tier-2 proMotor before clearing Ch. 2');
+      t.equal(await t.game('act', 'buy', 'endow1'), false, 'cannot purchase Conservation Endowment before clearing Ch. 2');
+
+      // 2. Clearing Ch. 2 unlocks all 4 mechanical Tier-2 upgrades ($7,400 total) + Endowment prestige ($2,500 / $5,000)
+      await t.game('setState', { profile: { money: 20000, campaign: { unlocked: ['ch1', 'ch2', 'ch3'], passed: { ch1: 2, ch2: 4 }, best: { ch1: 2, ch2: 4 } } } });
+      await t.game('scene', 'shop');
+      t.equal(await t.page.locator('#scene-shop .t2-lock').count(), 0, 'after clearing Ch. 2, Tier-2 lock banner disappears');
+      const shopTxt = await t.page.locator('#scene-shop').innerText();
+      for (const name of ['70 mph Pro Outboard', 'HD Structure Chart', 'Carbon-Drag Tournament Reel', 'Tungsten Deep-Drop Kit', 'Conservation Endowment']) {
+        t.expect(shopTxt.includes(name), `Shop lists ${name}`);
+      }
+      await t.shot('32b-shop-tier2');
+      await t.checkLayout({ allowScrollY: true });
+
+      // Buy all 4 mechanical Tier-2 upgrades -> exact $7,400 sink
+      const money0 = (await t.state()).profile.money;
+      for (const id of ['proMotor', 'hdChart', 'carbonReel', 'tungstenKit']) {
+        await t.page.locator(`#scene-shop [data-act="buy"][data-id="${id}"]`).click();
+      }
+      let s = await t.state();
+      t.equal(money0 - s.profile.money, 7400, 'all 4 Tier-2 mechanical upgrades total $7,400');
+      t.equal([s.profile.upgrades.proMotor, s.profile.upgrades.hdChart, s.profile.upgrades.carbonReel, s.profile.upgrades.tungstenKit], [true, true, true, true], 'all 4 Tier-2 upgrades owned');
+
+      // Conservation Endowment: Patron ($5,000) requires Steward ($2,500) first
+      t.equal(await t.game('act', 'buy', 'endow2'), false, 'Patron ($5,000) blocked until Steward ($2,500) is owned');
+      await t.page.locator('#scene-shop [data-act="buy"][data-id="endow1"]').click();
+      t.equal((await t.state()).profile.upgrades.endow1, true, 'Steward ($2,500) purchased');
+      await t.page.locator('#scene-shop [data-act="buy"][data-id="endow2"]').click();
+      s = await t.state();
+      t.equal([s.profile.upgrades.endow2, s.profile.money], [true, 20000 - 7400 - 7500], 'Patron ($5,000) purchased; total Tier-2 + prestige sink = $14,900');
+
+      // 3. Mechanical proof A — 70 mph Pro Outboard shaves minutes off long Ouachita run vs 60 mph & 50 mph
+      await t.game('newGame', { mode: 'quick', lake: 'ouachita', month: 10, tier: 'championship', seed: 11, start: true });
+      const runCost = async (ups) => {
+        await t.game('setState', { profile: { upgrades: ups } });
+        await t.game('act', 'select', 'o-shad');
+        await t.game('act', 'select', 'o-upper');
+        return +(await t.page.locator('#card').innerText()).match(/(\d+) min/)[1];
+      };
+      const t50 = await runCost({ motor: false, proMotor: false });
+      const t60 = await runCost({ motor: true, proMotor: false });
+      const t70 = await runCost({ motor: true, proMotor: true });
+      t.log(`Ouachita ramp->o-upper run times: 50 mph=${t50}m, 60 mph=${t60}m, 70 mph=${t70}m`);
+      t.expect(t70 < t60 && t60 < t50, `70 mph Pro Outboard shaves long Ouachita run (${t70}m < ${t60}m < ${t50}m)`);
+
+      // 4. Mechanical proof B — HD Structure Chart expands Scan +50% AND logs multi-spot sector summary in toast & Spot List
+      await t.game('setState', { profile: { upgrades: { sonar: true, hdChart: false } } });
+      await t.game('act', 'scan');
+      const baseR = (await t.state()).day.lastScan.intelR;
+      t.equal((await t.state()).day.lastScan.sector, null, 'without HD Structure Chart, no sector summary attached');
+      await t.game('setState', { profile: { upgrades: { sonar: true, hdChart: true } } });
+      await t.page.locator('#mapbar [data-act="scan"]').click();
+      s = await t.state();
+      t.equal(s.day.lastScan.intelR, Math.round(baseR * 1.5), `HD Structure Chart expands scan radius +50% (${baseR} -> ${s.day.lastScan.intelR})`);
+      t.expect(!!(s.day.lastScan.sector && s.day.lastScan.sector.count >= 2 && s.day.lastScan.sector.best), `HD Structure Chart builds multi-spot sector summary (${JSON.stringify(s.day.lastScan.sector && s.day.lastScan.sector.best)})`);
+      t.expect(/Sector \(\d+ spots/i.test(await t.page.locator('#toast').innerText()), 'Scan toast surfaces HD Structure Chart sector summary');
+      await t.page.locator('#mapbar [data-act="spotList"]').click();
+      await waitFor(t, (q) => q.ui.modal === 'spotlist', 2000, 'spot list open with sector summary');
+      t.expect(/HD Structure Chart sector/i.test(await t.page.locator('#modal .sector-summary').innerText()), 'Spot List drawer displays HD Structure Chart sector summary');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+
+      // 5. Mechanical proof C — Tungsten Deep-Drop Kit (+15% sink on >=25 ft deep structure; 1.0x on shallow <25 ft)
+      await t.game('act', 'runTo', 'o-main'); await t.game('act', 'finishAnim');
+      await t.game('act', 'fishHere');
+      await t.game('pause');
+      const measureSink = async (lureId, tung) => {
+        await t.game('setState', { profile: { upgrades: { tungstenKit: tung } }, fish: { phase: 'aim', lureP: null, bite: null, fight: null } });
+        await t.game('act', 'lure', lureId);
+        await t.game('act', 'cast', 0.5, 0.25, 1);
+        await t.game('act', 'finishAnim');
+        await t.game('act', 'reel', false);
+        await t.game('step', 240); // 4.0 s
+        const q = await t.state();
+        return q.fish.lureP.depth;
+      };
+      const crawBase = await measureSink('craw', false);
+      const crawTung = await measureSink('craw', true);
+      const swimBase = await measureSink('swim', false);
+      const swimTung = await measureSink('swim', true);
+      t.log(`Deep 68 ft sink (4 s): craw ${crawBase.toFixed(2)}->${crawTung.toFixed(2)} ft (+${((crawTung / crawBase - 1) * 100).toFixed(1)}%), swim ${swimBase.toFixed(2)}->${swimTung.toFixed(2)} ft (+${((swimTung / swimBase - 1) * 100).toFixed(1)}%)`);
+      t.expect(Math.abs(crawTung / crawBase - 1.15) < 0.02, `Tungsten Kit speeds deep bottom sink by +15% (${crawBase.toFixed(2)} -> ${crawTung.toFixed(2)} ft)`);
+      t.expect(Math.abs(swimTung / swimBase - 1.15) < 0.02, `Tungsten Kit speeds deep swimbait countdown by +15% (${swimBase.toFixed(2)} -> ${swimTung.toFixed(2)} ft)`);
+
+      // 6. Mechanical proof D — Carbon-Drag Tournament Reel caps slipping drag <= 0.72 and adds +0.3 s slack forgiveness
+      await t.game('setState', { profile: { upgrades: { reel: true, carbonReel: true } }, fish: { phase: 'aim', lureP: null, bite: null, fight: null } });
+      await t.game('act', 'cast', 0.5, 0.25, 1); await t.game('act', 'finishAnim');
+      await t.game('act', 'forceBite', 'muskie', 34); await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { dist: 85, stamina: 1, heading: 1, surge: 0.9, surgeMul: 1.8, surgeT: 99, jumpT: 99 } } });
+      await t.game('act', 'reel', false); await t.game('act', 'rod', 0);
+      let maxCarbon = 0;
+      for (let i = 0; i < 9; i++) {
+        await t.game('step', 5);
+        const q = await t.state();
+        t.equal(q.fish.phase, 'fight', 'Carbon-Drag survives 34 lb muskie 1.8x surge');
+        maxCarbon = Math.max(maxCarbon, q.fish.fight.tension);
+      }
+      t.expect(maxCarbon <= 0.721, `Carbon-Drag Tournament Reel caps slipping drag <= 0.72 (${maxCarbon.toFixed(3)})`);
+      // Slack forgiveness: at 2.35 s slack, Smooth-Drag (2.2 s) throws while Carbon-Drag (2.5 s) still holds
+      await t.game('setState', { fish: { fight: { dist: 40, stamina: 0.01, tension: 0.05, slackT: 2.3, surge: 0, surgeT: 99, jumpT: 99 } } });
+      await t.game('step', 6); // +0.10 s -> slackT 2.40 < 2.50
+      t.equal((await t.state()).fish.phase, 'fight', 'Carbon-Drag +0.3 s slack buffer holds at 2.40 s');
+      await t.game('step', 10); // -> slackT > 2.50 -> thrown
+      t.equal((await t.state()).fish.phase, 'lost', 'Carbon-Drag still throws hook once extended 2.5 s slack window expires');
+      await t.game('resume');
+
+      // 7. Conservation Endowment commendation in Journal + gold Sponsor Ribbon on weigh-in scoreboard + save persistence
+      await t.game('act', 'endDay'); await t.game('act', 'finishAnim');
+      const wiRibbon = await t.page.locator('#scene-weighin .sponsor-ribbon.patron').innerText();
+      t.expect(/Conservation Endowment.*Patron Sponsor/i.test(wiRibbon), `Weigh-in scoreboard displays Patron Sponsor ribbon (${wiRibbon})`);
+      await t.shot('27e-weighin-sponsor-ribbon');
+      await t.game('scene', 'journal');
+      await t.page.locator('[data-act="jtab"][data-v="history"]').click();
+      const jEndow = await t.page.locator('#scene-journal .endow-card').innerText();
+      t.expect(/Conservation Commendation/i.test(jEndow) && /Patron \(\$5,000\)/i.test(jEndow), `Journal displays Patron Conservation Commendation (${jEndow})`);
+      await t.shot('35d-journal-endowment');
+
+      // Persistence across reload + lossless upgrade of legacy v1 save missing Tier-2 keys (CD-WF0-05)
+      await t.reload();
+      s = await t.state();
+      t.equal([s.profile.upgrades.proMotor, s.profile.upgrades.hdChart, s.profile.upgrades.carbonReel, s.profile.upgrades.tungstenKit, s.profile.upgrades.endow1, s.profile.upgrades.endow2], [true, true, true, true, true, true], 'all Tier-2 upgrades & endowments persist across reload');
+      await t.page.evaluate(() => {
+        const legacy = {
+          v: 1,
+          settings: { sound: true, volume: 0.5, motion: 'auto', textScale: 1, assist: false, units: 'lb-oz', theme: 'auto' },
+          profile: {
+            money: 1200,
+            upgrades: { whetstone: true, reel: true, sonar: false, motor: false },
+            lures: ['craw', 'jig', 'crankS', 'spinner', 'popper', 'tube', 'crawler'],
+            stocking: null,
+            campaign: { unlocked: ['ch1', 'ch2', 'side'], passed: { ch1: 3 }, best: { ch1: 3 }, champion: false },
+            journal: { species: {}, events: {}, notes: {} },
+            history: [],
+          },
+          resume: null,
+        };
+        localStorage.setItem('hsg.fishing.v1', JSON.stringify(legacy));
+      });
+      await t.reload();
+      s = await t.state();
+      t.equal([s.profile.money, s.profile.upgrades.whetstone, s.profile.upgrades.reel, s.profile.upgrades.proMotor, s.profile.upgrades.endow1], [1200, true, true, false, false], 'legacy v1 save upgrades losslessly with prior unlocks intact (CD-WF0-05)');
+    },
+  },
 ];

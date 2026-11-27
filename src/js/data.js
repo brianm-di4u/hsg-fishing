@@ -329,10 +329,16 @@ export const COLOR_CLASS = { 'green pumpkin': 'natural', shad: 'natural', 'red c
 export const CLARITY_COLOR = { clear: { natural: 1.2, bright: 0.8, dark: 1.0 }, stained: { natural: 1.0, bright: 1.1, dark: 1.05 }, muddy: { natural: 0.75, bright: 1.3, dark: 1.25 } };
 
 export const UPGRADES = {
-  whetstone: { name: 'Novaculite whetstone', price: 250, effect: 'Sharper hooks: hook-set window +0.2 s.', fact: 'Novaculite, "razor stone" in Latin, is sold as Washita and Arkansas whetstones. Whetstone mining near Hot Springs began as early as 1818.' },
-  reel: { name: 'Smooth-drag reel', price: 400, effect: 'Smoother slipping drag, 8% more tension before a snap, and slack lasts a bit longer.' },
-  sonar: { name: 'Side-scan sonar', price: 500, effect: 'Shows fish marks on the sonar strip and doubles the brush-pile reveal radius.' },
-  motor: { name: 'Bigger outboard', price: 600, effect: 'Runs at 60 mph instead of 50: less time on the water between spots.' },
+  whetstone: { tier: 1, name: 'Novaculite whetstone', price: 250, effect: 'Sharper hooks: hook-set window +0.2 s.', fact: 'Novaculite, "razor stone" in Latin, is sold as Washita and Arkansas whetstones. Whetstone mining near Hot Springs began as early as 1818.' },
+  reel: { tier: 1, name: 'Smooth-drag reel', price: 400, effect: 'Smoother slipping drag, 8% more tension before a snap, and slack lasts a bit longer.' },
+  sonar: { tier: 1, name: 'Side-scan sonar', price: 500, effect: 'Shows crisp fish arches on the sonar strip and doubles the brush-pile reveal radius.' },
+  motor: { tier: 1, name: 'Bigger outboard', price: 600, effect: 'Runs at 60 mph instead of 50: less time on the water between spots.' },
+  proMotor: { tier: 2, name: '70 mph Pro Outboard', price: 2400, effect: 'Runs at 70 mph instead of 60: shaves minutes off long Lake Hamilton and Lake Ouachita runs.' },
+  hdChart: { tier: 2, name: 'HD Structure Chart', price: 1800, effect: 'Expands Scan radius by 50% and logs a multi-spot sector depth-band summary.' },
+  carbonReel: { tier: 2, name: 'Carbon-Drag Tournament Reel', price: 2200, effect: 'Extra drag stability comfort: +4% GOOD tension headroom (slipping drag caps at 0.72) and +0.3 s slack forgiveness.' },
+  tungstenKit: { tier: 2, name: 'Tungsten Deep-Drop Kit', price: 1000, effect: '15% faster sink on bottom rigs and countdown swimbaits over deep (25–60 ft) structure.' },
+  endow1: { tier: 2, prestige: true, badge: 'Steward', name: 'Ouachita Conservation Endowment — Steward', price: 2500, effect: 'Optional prestige gift supporting Arkansas reservoir habitat. Unlocks Steward commendation in Journal and weigh-in sponsor ribbon.' },
+  endow2: { tier: 2, prestige: true, requires: 'endow1', badge: 'Patron', name: 'Ouachita Conservation Endowment — Patron', price: 5000, effect: 'Optional top prestige gift for Arkansas reservoir conservation. Unlocks Patron commendation in Journal and gold weigh-in sponsor ribbon.' },
 };
 
 // Tournament tiers (fictional rules and payouts; formats calibrated from the Tournaments table).

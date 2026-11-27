@@ -4,7 +4,7 @@ import { LAKES, LAKE_IDS, MONTHS, TIERS, CHAPTERS, SPECIES, ABUNDANCE, HABITAT, 
 import { getLake } from './lakes.js';
 import { fmtW, fmtWShort, fmtClock, fmtMoney, esc, clamp } from './util.js';
 import { airTemp, phaseOf, troutSeason, kickerActive, genAt } from './sim.js';
-import { runHome, runMinutes, limits, standings, playerBag, tournamentPace, generating, canFish, lureList, TOTAL_LANDMARKS } from './game.js';
+import { runHome, runMinutes, limits, standings, playerBag, tournamentPace, generating, canFish, lureList, TOTAL_LANDMARKS, tier2Unlocked, endowmentTier } from './game.js';
 import { drawFish, SCENES as ART_SCENES } from './art.js';
 import { stopAllContinuous } from './audio.js';
 
@@ -653,7 +653,12 @@ export function spotListDrawer() {
     <li><b>Double white ring + ★:</b> Ch. 1 Partner pick</li>
     <li><b>Framed square badge:</b> Historic landmark (✓ visited)</li>
   </ul></div>`;
+  const sec = D.lastScan && D.lastScan.sector && D.clock < D.lastScan.until ? D.lastScan.sector : null;
+  const secHtml = sec && sec.best
+    ? `<p class="sector-summary"><b>HD Structure Chart sector (${sec.count} spots · ${sec.depthBand[0]}–${sec.depthBand[1]} ft):</b> Strongest return at ${esc(sec.best.name)} (${esc(sec.best.activity)} activity, ${sec.best.depthBand[0]}–${sec.best.depthBand[1]} ft).</p>`
+    : '';
   showModal(`<h2>${esc(L.def.name)} spots &amp; legend</h2>
+    ${secHtml}
     <ul class="sl-list">${spotRows}</ul>
     <h3 class="sl-sub">Landmarks</h3><div class="chips sl-lms">${lmChips}</div>
     ${legend}
@@ -731,10 +736,15 @@ R.weighin = () => {
       <thead><tr><th>#</th><th>${T.pairs ? 'Team' : 'Angler'}</th><th>${T.derby ? 'Fish' : 'Total'}</th><th>Big</th></tr></thead><tbody>
       ${top.map((r) => `<tr class="${r.you ? 'you' : ''}"><td>${r.tied && !r.dq && r.oz > 0 ? 'T' + r.rank : r.rank}</td><td>${esc(r.name)}<small>${esc(r.town)}</small></td><td>${r.dq ? 'DQ' : fmtWShort(r.total)}</td><td>${fmtWShort(r.big)}</td></tr>`).join('')}</tbody></table>`;
   }
+  const endow = endowmentTier(S.profile);
+  const sponsorRibbon = endow
+    ? `<p class="sponsor-ribbon ${endow}">${uiSvg('trophy', 14)}<span>Ouachita Conservation Endowment · ${endow === 'patron' ? 'Patron' : 'Steward'} Sponsor</span></p>`
+    : '';
   return `<div class="page wi">
     <div class="scoreboard" role="group" aria-label="Weigh-in scoreboard">
       <div class="grille" aria-hidden="true"></div>
       <h2>${esc(E.name)}${E.days > 1 ? ` · Day ${E.day}` : ''}</h2>
+      ${sponsorRibbon}
       <div class="neon" aria-live="polite"><span class="sr-only">${digits}</span>${sevenSeg(digits)}</div>
       <p class="neon-sub">${T.derby ? 'heaviest fish' : `${bag.fish.length} fish`}${bag.penalty ? ` · late ${bag.late} min: −${W(bag.penalty)}` : ''}${bag.dq ? ' · DISQUALIFIED (over 15 min late)' : ''}</p>
       <ul class="bag">${bag.fish.slice(0, shown).map((f) => `<li><canvas data-fish="${f.sp}" data-w="${f.w}" width="96" height="44" aria-hidden="true"></canvas><span>${esc(SPECIES[f.sp].name)}</span><b>${fmtWShort(f.w)}</b></li>`).join('')}</ul>
@@ -784,13 +794,29 @@ R.results = () => {
 
 R.shop = () => {
   const P = G.S.profile;
-  const up = Object.entries(UPGRADES).map(([id, u]) => `<li class="shop-row"><div><b>${esc(u.name)}</b><p>${esc(u.effect)}</p>${u.fact ? `<p class="sm">${esc(u.fact)}</p>` : ''}</div>
-    ${P.upgrades[id] ? '<span class="owned">Owned</span>' : `<button class="btn" data-act="buy" data-id="${id}" ${P.money < u.price ? 'disabled' : ''}>Buy ${fmtMoney(u.price)}</button>`}</li>`).join('');
+  const t2Open = tier2Unlocked(P);
+  const row = ([id, u]) => {
+    const needReq = !!(u.requires && !P.upgrades[u.requires]);
+    const reqName = needReq && UPGRADES[u.requires] ? UPGRADES[u.requires].badge || UPGRADES[u.requires].name : '';
+    const act = P.upgrades[id]
+      ? '<span class="owned">Owned</span>'
+      : needReq
+        ? `<button class="btn" data-act="buy" data-id="${id}" disabled>Requires ${esc(reqName)}</button>`
+        : `<button class="btn" data-act="buy" data-id="${id}" ${P.money < u.price ? 'disabled' : ''}>Buy ${fmtMoney(u.price)}</button>`;
+    return `<li class="shop-row"><div><b>${esc(u.name)}</b><p>${esc(u.effect)}</p>${u.fact ? `<p class="sm">${esc(u.fact)}</p>` : ''}</div>${act}</li>`;
+  };
+  const up1 = Object.entries(UPGRADES).filter(([, u]) => u.tier !== 2).map(row).join('');
+  const up2 = Object.entries(UPGRADES).filter(([, u]) => u.tier === 2 && !u.prestige).map(row).join('');
+  const prestige = Object.entries(UPGRADES).filter(([, u]) => u.prestige).map(row).join('');
   const lures = Object.entries(LURE_PRICES).map(([id, pr]) => `<li class="shop-row"><div><b>${esc(LURES[id].name)}</b><p>${esc(LURES[id].tip)}</p></div>
     ${P.lures.includes(id) ? '<span class="owned">Owned</span>' : `<button class="btn" data-act="buy" data-id="${id}" ${P.money < pr ? 'disabled' : ''}>Buy ${fmtMoney(pr)}</button>`}</li>`).join('');
+  const t2Section = t2Open
+    ? `<h3>Pro Gear (Tier 2)</h3><p class="sm">Optional late-campaign upgrades unlocked after Chapter 2. Every tournament remains winnable on Tier-1 gear.</p><ul class="shop">${up2}</ul>
+       <h3>Conservation Endowment</h3><p class="sm">Optional prestige commendations supporting Arkansas reservoir conservation.</p><ul class="shop">${prestige}</ul>`
+    : `<h3>Pro Gear (Tier 2)</h3><p class="card t2-lock">${uiSvg('lock', 16)} Clear Spa City Regional, Event 1 (Chapter 2) to unlock Tier-2 Pro Gear (70 mph Pro Outboard, HD Structure Chart, Carbon-Drag Reel, Tungsten Deep-Drop Kit) and the Ouachita Conservation Endowment.</p>`;
   return `<div class="page"><header class="page-h"><button class="btn ghost back" data-act="go" data-to="campaign">← River Chain</button><h2>Razorstone Tackle</h2><span class="money">${fmtMoney(P.money)}</span></header>
     <p class="lede">Named for Hot Springs novaculite — Latin for "razor stone." Upgrades and lures carry through the campaign; Quick and Free modes use your upgrades and every lure.</p>
-    <h3>Upgrades</h3><ul class="shop">${up}</ul><h3>Lures</h3><ul class="shop">${lures}</ul></div>`;
+    <h3>Upgrades</h3><ul class="shop">${up1}</ul>${t2Section}<h3>Lures</h3><ul class="shop">${lures}</ul></div>`;
 };
 
 const HAB_LABEL = { shallow: 'coves/flats', docks: 'docks', point: 'points', brush: 'brush', grass: 'grass', channel: 'channels', riprap: 'riprap', tailrace: 'tailrace', creek: 'creeks', island: 'islands', open: 'open water' };
@@ -851,7 +877,13 @@ R.journal = () => {
     body = `<p class="notes-count"><b>${read.length} / ${NOTES.length} Dock Notes collected</b>${read.length < NOTES.length ? ' · New notes appear on the Title, Briefing, and Results screens.' : ' · All collected!'}</p>`
       + (read.length ? `<ul class="notes">${read.map((n) => `<li>${noteHTML(n)}</li>`).join('')}</ul>` : '<p class="sm">No Dock Notes collected yet.</p>');
   }
-  if (tab === 'history') body = G.S.profile.history.length ? `<table class="board"><thead><tr><th>Event</th><th>Place</th><th>Bag</th></tr></thead><tbody>${G.S.profile.history.map((h) => `<tr><td>${esc(h.name)}<small>${MONTHS[h.month - 1]}</small></td><td>${h.rank ? `${ord(h.rank)} / ${h.of}` : '—'}</td><td>${fmtWShort(h.total)}</td></tr>`).join('')}</tbody></table>` : '<p>No events yet.</p>';
+  if (tab === 'history') {
+    const endow = endowmentTier(G.S.profile);
+    const endowCard = endow
+      ? `<section class="card endow-card"><h3>${uiSvg('trophy', 18)} Conservation Commendation</h3><p><b>Ouachita Conservation Endowment — ${endow === 'patron' ? 'Patron ($5,000)' : 'Steward ($2,500)'}</b>: Recognized on the weigh-in scoreboard for supporting Arkansas reservoir habitat.</p></section>`
+      : '';
+    body = endowCard + (G.S.profile.history.length ? `<table class="board"><thead><tr><th>Event</th><th>Place</th><th>Bag</th></tr></thead><tbody>${G.S.profile.history.map((h) => `<tr><td>${esc(h.name)}<small>${MONTHS[h.month - 1]}</small></td><td>${h.rank ? `${ord(h.rank)} / ${h.of}` : '—'}</td><td>${fmtWShort(h.total)}</td></tr>`).join('')}</tbody></table>` : '<p>No events yet.</p>');
+  }
   return `<div class="page"><header class="page-h"><button class="btn ghost back" data-act="back">← Back</button><h2>Journal</h2></header>
     <div class="tabs" role="tablist">${tabs.map(([k, n]) => `<button role="tab" class="chip ${tab === k ? 'on' : ''}" aria-selected="${tab === k}" data-act="jtab" data-v="${k}">${n}</button>`).join('')}</div>${body}</div>`;
 };

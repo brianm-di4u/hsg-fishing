@@ -74,7 +74,7 @@ function moveEagle(r) {
 }
 
 // ---------- time ----------
-export const mph = () => (G.S.profile.upgrades.motor ? 60 : 50);
+export const mph = () => (G.S.profile.upgrades.proMotor ? 70 : G.S.profile.upgrades.motor ? 60 : 50);
 export function runMinutes(fromPt, toPt) {
   const L = getLake(G.S.day.lake);
   if (dist(fromPt.x, fromPt.y, toPt.x, toPt.y) < 2) return 0;
@@ -189,7 +189,18 @@ export function scan() {
     };
     scanned.push(sp.id);
   }
-  D.lastScan = { at: D.clock, until: D.clock + 45, found, scanned, intelR: Math.round(intelR) };
+  let sector = null;
+  if (S.profile.upgrades.hdChart && scanned.length) {
+    const items = scanned.map((id) => {
+      const spObj = L.spot(id);
+      const scObj = D.spots[id].scan;
+      return { id, name: spObj.name, depthBand: scObj.depthBand, activity: scObj.activity, total: scObj.total };
+    }).sort((a, b) => b.total - a.total);
+    const minD = Math.min(...items.map((x) => x.depthBand[0]));
+    const maxD = Math.max(...items.map((x) => x.depthBand[1]));
+    sector = { count: items.length, depthBand: [minD, maxD], best: items[0], spots: items };
+  }
+  D.lastScan = { at: D.clock, until: D.clock + 45, found, scanned, intelR: Math.round(intelR), sector };
   bus.emit('scan', D.lastScan);
   return found;
 }
@@ -464,9 +475,17 @@ export function nextDay() {
 }
 
 // ---------- shop ----------
+export const tier2Unlocked = (P = G.S && G.S.profile) => !!(P && P.campaign && (P.campaign.passed.ch2 || P.campaign.unlocked.includes('ch3')));
+export const endowmentTier = (P = G.S && G.S.profile) => (P && P.upgrades ? (P.upgrades.endow2 ? 'patron' : P.upgrades.endow1 ? 'steward' : null) : null);
 export function buy(id) {
   const P = G.S.profile;
-  if (UPGRADES[id]) { if (P.upgrades[id] || P.money < UPGRADES[id].price) return false; P.money -= UPGRADES[id].price; P.upgrades[id] = true; save(); return true; }
+  if (UPGRADES[id]) {
+    const u = UPGRADES[id];
+    if (P.upgrades[id] || P.money < u.price) return false;
+    if (u.tier === 2 && !tier2Unlocked(P)) return false;
+    if (u.requires && !P.upgrades[u.requires]) return false;
+    P.money -= u.price; P.upgrades[id] = true; save(); return true;
+  }
   if (LURE_PRICES[id] != null) { if (P.lures.includes(id) || P.money < LURE_PRICES[id]) return false; P.money -= LURE_PRICES[id]; P.lures.push(id); save(); return true; }
   return false;
 }

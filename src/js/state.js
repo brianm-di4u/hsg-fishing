@@ -12,7 +12,7 @@ export function defaultSettings() {
 }
 export function defaultProfile() {
   return {
-    money: 300, upgrades: { whetstone: false, reel: false, sonar: false, motor: false },
+    money: 300, upgrades: { whetstone: false, reel: false, sonar: false, motor: false, proMotor: false, hdChart: false, carbonReel: false, tungstenKit: false, endow1: false, endow2: false },
     lures: START_LURES.slice(), stocking: null, onboarded: false,
     campaign: { unlocked: ['ch1'], passed: {}, best: {}, champion: false },
     journal: { species: {}, events: {}, notes: {}, landmarks: {} },

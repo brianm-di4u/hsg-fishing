@@ -322,17 +322,18 @@ function resolveSnagMiss() {
 
 function lureDepthStep(F, lure, bottom, dt) {
   const p = F.lureP; const reeling = F.reel; const v = SPEEDS[F.speed];
+  const sinkMul = (G.S.profile.upgrades.tungstenKit && bottom >= 25) ? 1.15 : 1;
   switch (lure.kind) {
     case 'bottom': {
       if (F.lure === 'dropshot') {
         const tgt = Math.max(0.5, bottom - (reeling ? 1.8 : 1.5));
-        p.depth += clamp(tgt - p.depth, -4.0 * dt, 3.8 * dt);
+        p.depth += clamp(tgt - p.depth, -4.0 * dt, 3.8 * sinkMul * dt);
       } else if (reeling) {
         const hop = { slow: 0.9, med: 1.15, fast: 1.4 }[F.speed] ?? 1.15;
         const tgt = Math.max(0.5, bottom - hop);
-        p.depth += clamp(tgt - p.depth, -3.2 * dt, 2.6 * dt);
+        p.depth += clamp(tgt - p.depth, -3.2 * dt, 2.6 * sinkMul * dt);
       } else {
-        p.depth = Math.min(bottom, p.depth + 3.9 * dt);
+        p.depth = Math.min(bottom, p.depth + 3.9 * sinkMul * dt);
       }
       break;
     }
@@ -340,7 +341,7 @@ function lureDepthStep(F, lure, bottom, dt) {
       if (F.lure === 'dough') {
         // Weighted bottom-leader floating rig (CD-WF1-08): hits 6 ft tailrace trout in 8 ft water and deep 15-35 ft catfish
         const tgt = Math.min(bottom, Math.max(1.5, bottom - (reeling ? 2.4 : 2.0)));
-        p.depth += clamp(tgt - p.depth, -3.5 * dt, 3.8 * dt);
+        p.depth += clamp(tgt - p.depth, -3.5 * dt, 3.8 * sinkMul * dt);
       } else if (F.lure === 'eggfly') {
         // Neutral drift in 2-6 ft band riding current
         const lo = Math.min(2, Math.max(0.5, bottom - 0.4));
@@ -348,7 +349,7 @@ function lureDepthStep(F, lure, bottom, dt) {
         const tgt = reeling ? lo : hi;
         p.depth += clamp(tgt - p.depth, -1.2 * dt, 0.8 * dt);
       } else {
-        const sink = F.lure === 'waxworm' ? 2.5 : 3.8;
+        const sink = (F.lure === 'waxworm' ? 2.5 : 3.8) * sinkMul;
         if (reeling) {
           const tgt = Math.max(0.5, bottom - 0.6);
           p.depth += clamp(tgt - p.depth, -2.2 * dt, sink * 0.7 * dt);
@@ -366,11 +367,11 @@ function lureDepthStep(F, lure, bottom, dt) {
       const tgt = Math.min({ slow: 22, med: 14, fast: 7 }[F.speed] ?? 14, Math.max(0.5, bottom - 1));
       if (reeling) {
         const rise = F.speed === 'slow' ? 1.0 : 2.0;
-        p.depth += clamp(tgt - p.depth, -rise * dt, 2.2 * dt);
-      } else p.depth = Math.min(bottom, p.depth + 2.2 * dt);
+        p.depth += clamp(tgt - p.depth, -rise * dt, 2.2 * sinkMul * dt);
+      } else p.depth = Math.min(bottom, p.depth + 2.2 * sinkMul * dt);
       break;
     }
-    case 'tube': p.depth = reeling ? Math.max(0, p.depth - 0.25 * dt) : Math.min(bottom, p.depth + 1.2 * dt); break;
+    case 'tube': p.depth = reeling ? Math.max(0, p.depth - 0.25 * dt) : Math.min(bottom, p.depth + 1.2 * sinkMul * dt); break;
     default: break;
   }
   p.depth = clamp(p.depth, 0, bottom);
@@ -550,7 +551,7 @@ function fight(dt) {
   const opposite = Math.abs(rod) > 0.25 && Math.sign(rod) === -Math.sign(steerH);
   const same = Math.abs(rod) > 0.25 && Math.sign(rod) === Math.sign(steerH);
   const side = opposite ? -0.1 : same ? 0.08 : 0;
-  const dragCap = up.reel ? 0.76 : 0.82;
+  const dragCap = up.carbonReel ? 0.72 : up.reel ? 0.76 : 0.82;
   let target, excessSlip = 0;
   if (F.reel) {
     const reelBase = f.surge > 0 ? pull * 0.75 + 0.3 : 0.28 + 0.56 * (1 - Math.exp(-pull * 1.75));
@@ -567,7 +568,8 @@ function fight(dt) {
   if (jumping && !F.reel && !f.jumpSlack) target = Math.max(target, 0.25); // a taut line stays slack-free through a leap if you ease off
   f.tension += (target - f.tension) * Math.min(1, dt / 0.12);
   if (jumping && F.reel && f.tension >= 0.15) f.jumpSlack = false;
-  const inBand = (f.tension >= 0.15 && f.tension <= 0.85) || (!F.reel && f.tension >= 0.15);
+  const goodHi = up.carbonReel ? 0.89 : 0.85;
+  const inBand = (f.tension >= 0.15 && f.tension <= goodHi) || (!F.reel && f.tension >= 0.15);
   f.stamina = Math.max(0, f.stamina - ((0.05 + 0.14 * (inBand ? 1 : 0)) / f.Pw) * (opposite ? 1.8 : same ? 0.6 : 1) * dt);
   if (F.reel) f.dist -= Math.max(0.5, 6 * (1 - 0.55 * pull)) * dt;
   else f.dist += (Math.max(0, pull - 0.55) * 4 + excessSlip * 12) * dt;
@@ -581,11 +583,11 @@ function fight(dt) {
   const r = f.dist / FT;
   f.x = BOAT.x + Math.cos(f.ang) * r; f.y = BOAT.y + Math.sin(f.ang) * r;
   // break-offs
-  const snapAt = (assist ? 1.2 : 1.0) + (up.reel ? 0.08 : 0);
+  const snapAt = (assist ? 1.2 : 1.0) + (up.reel ? 0.08 : 0) + (up.carbonReel ? 0.04 : 0);
   if (f.tension > snapAt) f.overT += dt; else f.overT = Math.max(0, f.overT - dt);
   if (f.tension > snapAt + 0.15 || f.overT > 0.45) return lose('snap');
   if (f.tension < 0.15 && f.dist > 6) f.slackT += dt; else f.slackT = Math.max(0, f.slackT - dt * 0.5);
-  if (f.slackT > (assist ? 3 : 1.8) + (up.reel ? 0.4 : 0)) return lose('thrown');
+  if (f.slackT > (assist ? 3 : 1.8) + (up.reel ? 0.4 : 0) + (up.carbonReel ? 0.3 : 0)) return lose('thrown');
   if (jumping && f.jump < 0.35 && !f.jumpChecked) {
     f.jumpChecked = true;
     if (f.tension > 0.9 && G.rng.chance(assist ? 0.2 : 0.5)) return lose('pulled');
