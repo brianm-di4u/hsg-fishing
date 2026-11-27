@@ -1360,4 +1360,41 @@ export const tests = [
       t.expect(folWin.maskCounts.oak && folWin.maskCounts.oak.bark > 100 && folWin.maskCounts.oak.canopy === 0, `winter oak_bare renders 100% un-tinted bark (${JSON.stringify(folWin.maskCounts.oak)})`);
     },
   },
+  {
+    name: '3D water +X horizontal current flow, foam streaks, Checkerboard Fresnel cap, underwater clarity, and riprap/sky parity (W3-S2-03)',
+    async run(t) {
+      // 1. Carpenter Dam Tailrace (c-tail): +X horizontal current flow matching fishing.js:sc.current, subtle horizontal foam streaks, CD-WF2-01 water caps on both desktop high & mobile low
+      await quick(t, { lake: 'catherine', month: 3, hour: 10 * 60, weather: { sky: 'clear', clarity: 'stained', wind: 5 } });
+      await ready3d(t);
+      await fishAt(t, 'c-tail');
+      await t.waitFrames(4);
+      let s = await t.state();
+      const wc = s.gfx.spot && s.gfx.spot.waterCfg;
+      t.equal(wc.flowAxis, '+X', 'tailrace water shader scrolls current horizontally along +X matching fishing.js:sc.current');
+      t.equal(wc.hasCurrentStreaks, true, 'tailrace water shader includes subtle horizontal +X current foam streaks');
+      t.equal(wc.current, 1, 'tailrace activates water current uniform');
+      t.equal(wc.noFresnelBoost, true, 'CD-WF2-01: +0.05 floor and 1.25x Fresnel boost removed on both desktop and mobile');
+      t.expect(wc.reflMix <= 0.35 && wc.fresCap <= 0.52 && wc.reflTint >= 0.20 && wc.reflTint <= 0.30, `CD-WF2-01 water reflection/Fresnel/tint caps hold (${JSON.stringify(wc)})`);
+      // Riprap boulder compensation (0.62-0.84 sRGB) & warm daytime sky grading
+      const rr = s.gfx.spot.riprap;
+      t.expect(!!rr && rr.rockCount >= 200 && rr.finalRangeSrgb[0] >= 0.37 && rr.finalRangeSrgb[1] <= 0.55, `tailrace riprap boulders calibrated to 0.38-0.54 sRGB (${JSON.stringify(rr && rr.finalRangeSrgb)})`);
+      t.expect(s.gfx.spot.light.hor[0] > s.gfx.spot.light.hor[2] + 0.03, 'daytime horizon warmed toward Golden-Hour Field Guide North Star');
+      // Retrieve on c-tail -> verify 0.45-0.55 m uwCam standoff & 0.85/vis stained underwater fogD
+      await castTo(t, 0.48, 0.38);
+      await t.game('act', 'reel', true);
+      await t.waitFrames(3);
+      s = await t.state();
+      const uw = s.gfx.spot && s.gfx.spot.uw;
+      t.expect(!!uw && uw.dist >= 0.45 && uw.dist <= 0.55 && uw.fogD <= 0.34, `tailrace underwater inset uses 0.45-0.55 m standoff and 0.85/vis fogD (${JSON.stringify(uw && { dist: uw.dist, fogD: uw.fogD })})`);
+      varied(t, await t.shot('53h-tailrace-current-x', { wait: false }), 'Carpenter Dam tailrace with +X current flow & foam streaks');
+
+      // 2. Creek mouth (h-creek): also activates +X horizontal current flow
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'stained' } });
+      await ready3d(t);
+      await fishAt(t, 'h-creek');
+      await t.waitFrames(3);
+      s = await t.state();
+      t.equal([s.gfx.spot.waterCfg.current, s.gfx.spot.waterCfg.flowAxis], [1, '+X'], 'creek mouth activates +X horizontal current flow');
+    },
+  },
 ];
