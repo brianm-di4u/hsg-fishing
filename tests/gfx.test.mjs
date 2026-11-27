@@ -456,4 +456,27 @@ export const tests = [
       t.equal(s.gfx.spot.cues.jellyVis, false, '3D jellyfish hides cleanly after 18 s');
     },
   },
+  {
+    name: '3D dam riprap boulder albedo band and soft dam face contrast (W2-S1-04)',
+    async run(t) {
+      await quick(t, { lake: 'ouachita', month: 1, hour: 11 * 60, weather: { sky: 'rain' } });
+      await ready3d(t);
+      await fishAt(t, 'o-dam');
+      await t.waitFrames(3);
+      const s = await t.state();
+      const rr = s.gfx.spot && s.gfx.spot.riprap;
+      t.expect(!!rr && rr.rockCount >= 200, `Blakely Mountain Dam scatters waterline riprap boulders (${rr && rr.rockCount})`);
+      t.expect(rr.bankRockRangeSrgb[0] >= 0.38 && rr.bankRockRangeSrgb[1] <= 0.56, `bankMat rock stays in calm mid-value band (${JSON.stringify(rr.bankRockRangeSrgb)})`);
+      if (rr.hasGlbRocks) {
+        // CD-WF3-05: rock.glb vertex colors (~0.556 sRGB) require 0.62-0.84 sRGB instance tints to land final boulders in 0.38-0.54 sRGB
+        t.expect(rr.instanceRangeSrgb[0] >= 0.62 && rr.instanceRangeSrgb[1] <= 0.85, `CD-WF3-05 rock.glb instance tints compensated to 0.62-0.84 sRGB (${JSON.stringify(rr.instanceRangeSrgb)})`);
+      }
+      t.expect(rr.finalRangeSrgb[0] >= 0.37 && rr.finalRangeSrgb[1] <= 0.55, `final riprap boulder albedo lands inside 0.38-0.54 sRGB (${JSON.stringify(rr.finalRangeSrgb)})`);
+      const bankMid = (rr.bankRockRangeSrgb[0] + rr.bankRockRangeSrgb[1]) * 0.5;
+      const maxDelta = Math.max(Math.abs(rr.finalRangeSrgb[0] - bankMid), Math.abs(rr.finalRangeSrgb[1] - bankMid));
+      t.expect(maxDelta <= 0.18, `riprap boulders stay within <= 18% value delta vs bankMat rock (delta=${(maxDelta * 100).toFixed(1)}%)`);
+      t.expect(rr.damRiprapStrokeAlpha != null && rr.damRiprapStrokeAlpha <= 0.20, `earth dam riprap canvas stroke alpha softened <= 0.20 (${rr.damRiprapStrokeAlpha})`);
+      varied(t, await t.shot('53f-rain-dam-calm-riprap'), 'calm mid-value dam riprap');
+    },
+  },
 ];

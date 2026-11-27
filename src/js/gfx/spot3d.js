@@ -123,7 +123,7 @@ function build(o) {
         float n = n2(vW.xz * 0.35) * 0.6 + n2(vW.xz * 1.7) * 0.4;
         vec3 ground = mix(cA, cB, n) * (0.7 + 0.3 * n2(vW.xz * 4.0));                       // leaf litter and grass
         vec3 clay = lin(mix(vec3(0.46, 0.33, 0.24), vec3(0.58, 0.44, 0.32), n));               // red Ouachita clay
-        vec3 rock = lin(mix(vec3(0.40, 0.39, 0.37), vec3(0.66, 0.64, 0.60), n2(vW.xz * 2.3))); // shale and novaculite
+        vec3 rock = lin(mix(vec3(0.40, 0.39, 0.37), vec3(0.54, 0.52, 0.49), n2(vW.xz * 2.3))); // warm mid-value shale & novaculite (W2-S1-04)
         vec3 col = mix(ground, clay, smoothstep(0.9, 0.2, y));
         col = mix(col, rock, clamp(rockK * smoothstep(3.5, 0.0, y) + smoothstep(0.55, 0.8, 1.0 - N.y), 0.0, 1.0));
         if (y < 0.0) col = lin(mix(vec3(0.52, 0.45, 0.34), vec3(0.30, 0.30, 0.26), clamp(-y / 5.0, 0.0, 1.0))) * (0.8 + 0.4 * n);
@@ -171,9 +171,29 @@ function build(o) {
     // understory along the bank: dogwood, sumac and young pines
     for (let i = 0; i < (sc.type === 'riprap' || sc.type === 'tailrace' ? 0 : high ? 260 : 120); i++) { const X = rnd(r, -120, 120); const back = 1.2 + Math.pow(r(), 1.5) * 14; const Z = shoreZ(X) - back; bushes.push({ x: X, y: H(X, Z) - 0.1, z: Z, s: 0.5 + r() * 0.7, sy: 0.7 + r() * 0.5, ry: r() * 6.28, c: o.month <= 4 && o.month >= 3 && back > 6 && r() < 0.2 ? new THREE.Color().setRGB(0.80, 0.72, 0.76, THREE.SRGBColorSpace) : hardCol() }); }
     // rocks along the waterline: dense riprap on dams, scattered elsewhere
+    // CD-WF3-05 + W2-S1-04: rock.glb bakes ~0.556 sRGB vertex colors, so 0.68-0.84 sRGB instance tints land final boulders
+    // squarely in WF-2's 0.38-0.54 sRGB mid-value band (<= 18% value delta vs bankMat rock 0.40-0.54 sRGB).
+    const hasGlbRocks = !!(MODELS.rocks && MODELS.rocks.length);
     const nr = sc.type === 'riprap' || sc.type === 'tailrace' ? (high ? 420 : 220) : sc.type === 'point' || sc.type === 'island' ? 120 : 40;
-    for (let i = 0; i < nr; i++) { const X = rnd(r, -80, 80); const back = rnd(r, -1.5, sc.type === 'riprap' || sc.type === 'tailrace' ? 9 : 3); const Z = shoreZ(X) - back; const y = H(X, Z); const g = 0.2 + r() * 0.2, w = r() * 0.05; rocks.push({ x: X, y: y + 0.05, z: Z, s: 0.35 + r() * 0.6, ry: r() * 6, rx: r(), c: new THREE.Color().setRGB(g + w, g, g - w * 0.5, THREE.SRGBColorSpace) }); }
+    for (let i = 0; i < nr; i++) {
+      const X = rnd(r, -80, 80); const back = rnd(r, -1.5, sc.type === 'riprap' || sc.type === 'tailrace' ? 9 : 3); const Z = shoreZ(X) - back; const y = H(X, Z);
+      const g = hasGlbRocks ? (0.68 + r() * 0.16) : (0.40 + r() * 0.12);
+      const w = r() * 0.032;
+      rocks.push({ x: X, y: y + 0.05, z: Z, s: 0.35 + r() * 0.6, ry: r() * 6, rx: r(), c: new THREE.Color().setRGB(clamp(g + w, 0, 1), clamp(g, 0, 1), clamp(g - w * 0.5, 0, 1), THREE.SRGBColorSpace), _g: g });
+    }
   }
+  const hasGlbRocks = !!(MODELS.rocks && MODELS.rocks.length);
+  const rockVtxMean = hasGlbRocks ? 0.556 : 1.0;
+  let rockInstMin = 1, rockInstMax = 0;
+  for (const rk of rocks) { if (rk._g < rockInstMin) rockInstMin = rk._g; if (rk._g > rockInstMax) rockInstMax = rk._g; }
+  const riprapInfo = {
+    hasGlbRocks,
+    rockCount: rocks.length,
+    instanceRangeSrgb: rocks.length ? [Math.round(rockInstMin * 1000) / 1000, Math.round(rockInstMax * 1000) / 1000] : null,
+    finalRangeSrgb: rocks.length ? [Math.round(rockInstMin * rockVtxMean * 1000) / 1000, Math.round(rockInstMax * rockVtxMean * 1000) / 1000] : null,
+    bankRockRangeSrgb: [0.40, 0.54],
+    damRiprapStrokeAlpha: null,
+  };
   // trees (and, on developed land, houses) on the real terrain in front, out to ~800 m, by NLCD land cover
   const lcData = landcover(o.lakeId), lcG = L.geo && L.geo.landcover; const houses = [];
   const lcAt = (lx, ly) => (lcData && lcG ? lcData[Math.min(lcG.h - 1, Math.max(0, Math.floor(ly / 625 * lcG.h))) * lcG.w + Math.min(lcG.w - 1, Math.max(0, Math.floor(lx / 1000 * lcG.w)))] : 2);
@@ -305,6 +325,7 @@ function build(o) {
     const damOut = { lampAnchors, poolAnchors, pointAnchors, duskMats, info: null };
     cover.add(damFace(o.lakeId, sc, shoreZ, damOut));
     damInfo = damOut.info;
+    if (damOut.riprapStrokeAlpha != null) riprapInfo.damRiprapStrokeAlpha = damOut.riprapStrokeAlpha;
   }
   if (sc.type === 'docks') {
     // a developed shore: concrete seawall and more covered slips beyond the fishing water (unified 11-14.5 ft single-slip width)
@@ -360,7 +381,7 @@ function build(o) {
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, camera, sky, hemi, sun, terrain, bank, trees, fol, cover, coverInfo, groundingInfo, damInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, fishMesh: null, fishSp: null, fitKey: '', toLake, lastLight: null, lastRect: null, lastW: 0, lastH: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, camera, sky, hemi, sun, terrain, bank, trees, fol, cover, coverInfo, groundingInfo, damInfo, riprapInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, fishMesh: null, fishSp: null, fitKey: '', toLake, lastLight: null, lastRect: null, lastW: 0, lastH: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 // Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
@@ -512,11 +533,13 @@ function damFace(lakeId, sc, shoreZ, lightsOut) {
   const z = shoreZ(0);
   const kind = sc.type === 'tailrace' ? 'gravity' : { catherine: 'buttress', hamilton: 'gravity', ouachita: 'earth', degray: 'earth' }[lakeId];
   if (kind === 'earth') {
-    // Scenic earth embankment: toe at z - 44 m, sunlit riprap face sloping back to grassy crest road at z - 100 m (h = 12.6 m)
-    const cv = document.createElement('canvas'); cv.width = cv.height = 256; const x = cv.getContext('2d'); x.fillStyle = '#8b857a'; x.fillRect(0, 0, 256, 256);
+    // Scenic earth embankment: toe at z - 44 m, soft warm-grey shale/novaculite riprap face sloping back to grassy crest road at z - 100 m (h = 12.6 m)
+    const riprapStrokeAlpha = 0.16;
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256; const x = cv.getContext('2d'); x.fillStyle = '#7e7970'; x.fillRect(0, 0, 256, 256);
     let sd = 7; const rr = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
-    for (let i = 0; i < 420; i++) { const g0 = 132 + rr() * 82; x.fillStyle = `rgb(${g0 + 6},${g0},${g0 - 8})`; x.beginPath(); x.ellipse(rr() * 256, rr() * 256, 6 + rr() * 9, 4 + rr() * 6, rr() * 3, 0, 7); x.fill(); x.strokeStyle = 'rgba(40,36,32,0.35)'; x.lineWidth = 1.0; x.stroke(); }
-    const tex = new THREE.CanvasTexture(cv); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(48, 5); tex.colorSpace = THREE.SRGBColorSpace; tex.userData.own = true;
+    for (let i = 0; i < 360; i++) { const g0 = Math.round(108 + rr() * 44); x.fillStyle = `rgb(${g0 + 5},${g0},${g0 - 6})`; x.beginPath(); x.ellipse(rr() * 256, rr() * 256, 7 + rr() * 9, 4.5 + rr() * 6, rr() * 3, 0, 7); x.fill(); x.strokeStyle = `rgba(46,42,36,${riprapStrokeAlpha})`; x.lineWidth = 0.9; x.stroke(); }
+    const tex = new THREE.CanvasTexture(cv); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(36, 4); tex.colorSpace = THREE.SRGBColorSpace; tex.userData.own = true;
+    if (lightsOut) lightsOut.riprapStrokeAlpha = riprapStrokeAlpha;
     const zToe = z - 44, zCrest = z - 100, hCrest = 12.6;
     const slopeLen = Math.hypot(zToe - zCrest, hCrest + 2);
     const slopeAng = Math.atan2(hCrest + 2, zToe - zCrest); // +angle tilts front (+Z) down into water & faces sun
@@ -549,7 +572,7 @@ function damFace(lakeId, sc, shoreZ, lightsOut) {
     const cc = document.createElement('canvas'); cc.width = 256; cc.height = 256; const cx = cc.getContext('2d');
     cx.fillStyle = '#a49e92'; cx.fillRect(0, 0, 256, 256); let sd2 = 11; const rr2 = () => ((sd2 = (sd2 * 16807) % 2147483647) / 2147483647);
     for (let i = 0; i < 60; i++) { cx.fillStyle = `rgba(${rr2() < 0.5 ? '60,55,48' : '200,196,186'},${0.05 + rr2() * 0.12})`; cx.fillRect(rr2() * 256, 0, 2 + rr2() * 10, 256); }
-    cx.fillStyle = 'rgba(40,36,30,0.35)'; for (let y = 0; y < 256; y += 32) cx.fillRect(0, y, 256, 2);
+    cx.fillStyle = 'rgba(46,42,36,0.20)'; for (let y = 0; y < 256; y += 32) cx.fillRect(0, y, 256, 2);
     const ctex = new THREE.CanvasTexture(cc); ctex.wrapS = ctex.wrapT = THREE.RepeatWrapping; ctex.repeat.set(16, 2); ctex.colorSpace = THREE.SRGBColorSpace; ctex.userData.own = true;
     const concM = new THREE.MeshLambertMaterial({ map: ctex, color: 0xd8d2c6 });
     if (lightsOut) lightsOut.duskMats.push({ mat: concM, high: 0.05, low: 0.10 });
@@ -1139,6 +1162,7 @@ export function spotDebug() {
     coverInfo: S3.coverInfo || null,
     grounding: S3.groundingInfo || null,
     dam,
+    riprap: S3.riprapInfo || null,
     cues: {
       eagleVis: !!(S3.eagle && S3.eagle.visible),
       eaglePos: S3.eagle && S3.eagle.visible ? S3.eagle.position.toArray().map((v) => Math.round(v * 100) / 100) : null,
