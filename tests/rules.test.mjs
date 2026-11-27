@@ -209,6 +209,93 @@ export const tests = [
     },
   },
   {
+    name: 'tournament pace, livewell drawer, midday & final-hour pulses, and catch-card check-in alert',
+    async run(t) {
+      // 1. Free baseline from Ch. 1 (zero upgrades): #hud-well is a clickable button showing cut pace and opening Livewell & Pace Drawer
+      await t.seed(15);
+      await t.game('newGame', { mode: 'campaign', chapter: 'ch1', seed: 15, start: true });
+      let s = await t.state();
+      t.equal(s.profile.upgrades.sonar, false, 'Ch. 1 starts with zero upgrades (free baseline telemetry)');
+      const wellTag = await t.page.locator('#hud-well').evaluate((el) => el.tagName);
+      t.equal(wellTag, 'BUTTON', '#hud-well is a clickable button');
+      const hudTxt = await t.page.locator('#hud-well').innerText();
+      t.expect(/cut ~\d+lb/.test(hudTxt), `#hud-well exposes projected cut-line pace (${hudTxt})`);
+      // Keep 4 player bass + 1 partner bass so livewell is full with a partner tag and cull floor
+      for (const w of [2.5, 3.25, 1.75, 4.0]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+      await t.game('act', 'keepFish', { sp: 'spotted', w: 1.5, by: 'partner' });
+      await t.page.locator('#hud-well').click();
+      await waitFor(t, (q) => q.ui.modal === 'livewell', 2000, 'livewell drawer open');
+      const lwTxt = await t.page.locator('#modal').innerText();
+      t.expect(/Livewell & pace/.test(lwTxt), 'drawer heading');
+      t.expect(/Top-5 cut/.test(lwTxt) && /1st ~/.test(lwTxt), 'drawer shows projected cut-line and leader pace');
+      t.expect(/Partner/.test(lwTxt), 'drawer tags partner catch');
+      t.expect(/Smallest · next cull/.test(lwTxt) && /Beat 1 lb 8 oz/.test(lwTxt), 'drawer highlights smallest bass cull floor');
+      await t.shot('24b-livewell-drawer');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+      await waitFor(t, (q) => q.ui.modal === null, 2000, 'livewell drawer closed');
+
+      // 2. 50%-clock Midday Dock Report & Final-Hour (<=60m / <=30m) non-blocking urgency pulses
+      await t.game('setState', { day: { clock: s.day.start + 60, middayDone: false, finalHourDone: false, finalHalfDone: false, warned: false } });
+      const midTarget = s.day.start + Math.ceil((s.day.end - s.day.start) * 0.5);
+      await t.game('act', 'spend', midTarget - (s.day.start + 60) + 2);
+      let toastTxt = await t.page.locator('#toast').innerText();
+      t.expect(/Midday Dock Report/.test(toastTxt) && /cut/.test(toastTxt), `50%-clock fires Midday Dock Report (${toastTxt})`);
+      s = await t.state();
+      t.equal(s.day.middayDone, true, 'middayDone recorded');
+      t.equal(s.ui.modal, null, 'Midday Dock Report is non-blocking');
+      // Final hour (<= 60 min remaining)
+      const to60 = (s.day.end - 55) - s.day.clock;
+      await t.game('act', 'spend', to60);
+      toastTxt = await t.page.locator('#toast').innerText();
+      t.expect(/Final hour/.test(toastTxt), `<=60m fires Final hour urgency pulse (${toastTxt})`);
+      t.equal(await t.page.locator('#hud-clock').evaluate((el) => el.classList.contains('final-hour')), true, '#hud-clock shows .final-hour amber highlight');
+      // 30-min pulse (<= 30 min remaining)
+      s = await t.state();
+      await t.game('act', 'spend', (s.day.end - 25) - s.day.clock);
+      toastTxt = await t.page.locator('#toast').innerText();
+      t.expect(/30-minute warning/.test(toastTxt), `<=30m fires 30-minute urgency pulse (${toastTxt})`);
+
+      // 3. Persistent check-in countdown banner inside catchCard() when slack <= 15 min, staged Map/Head-in highlights, and un-wiped urgent toast
+      await t.game('act', 'runTo', 'c-bluff'); await t.game('act', 'finishAnim');
+      s = await t.state();
+      const home = s.derived.runHome;
+      // Put clock just above 15 min slack so landing a fish (+7 min) crosses into <= 15 min slack and fires 'warn' right before catchCard()
+      await t.game('setState', { day: { clock: s.day.end - home - 18, warned: false } });
+      await t.game('act', 'fishHere');
+      await hookFish(t, 'largemouth', 3.5);
+      await t.game('act', 'land');
+      await waitFor(t, (q) => q.ui.modal === 'catch', 3000, 'catch card open near check-in');
+      const cardAlert = await t.page.locator('#modal .checkin-alert').innerText();
+      t.expect(/Check-in alert:/.test(cardAlert) && /to spare/.test(cardAlert), `catchCard renders persistent check-in countdown banner (${cardAlert})`);
+      // Verify urgent check-in toast was NOT discarded by showModal()->clearToast()
+      const toastAlive = await t.page.locator('#toast').evaluate((el) => !el.hidden && el.classList.contains('urgent'));
+      t.equal(toastAlive, true, 'clearToast() does not discard active urgent check-in alert toast');
+      await t.shot('26b-catch-checkin-alert');
+      await t.page.locator('#modal [data-act="release"]').click();
+      await waitFor(t, (q) => q.ui.modal === null, 2000, 'catch card closed');
+      t.equal(await t.page.locator('#hud-clock').evaluate((el) => el.classList.contains('warn')), true, '#hud-clock has .warn at <=15m slack');
+      t.equal(await t.page.locator('#fishbar [data-act="leave"]').evaluate((el) => el.classList.contains('urgent')), true, '#fishbar Map button highlighted .urgent at <=15m slack');
+      await t.game('act', 'leave');
+      t.equal(await t.page.locator('#mapbar [data-act="endDay"]').evaluate((el) => el.classList.contains('urgent')), true, '#mapbar Head in button highlighted .urgent at <=15m slack');
+
+      // 4. Two-day finale Day 2 exposes Day-1 standing & leader deficit in Briefing, #hud-well, and Livewell Drawer
+      await quick(t, { lake: 'hamilton', month: 9, tier: 'finale', seed: 21 });
+      for (const w of [2, 2, 2, 2, 2]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+      await weighAndFinishAnim(t);
+      await t.page.locator('[data-act="nextDay"]').click();
+      const briefTxt = await t.page.locator('#scene-briefing').innerText();
+      t.expect(/Day 1 standing:/.test(briefTxt) && /(behind 1st|leading by)/.test(briefTxt), `Day-2 briefing exposes Day-1 standing and leader deficit (${briefTxt.slice(0, 120)})`);
+      await t.page.locator('[data-act="launch"]').click();
+      const d2Hud = await t.page.locator('#hud-well').innerText();
+      t.expect(/D1 #\d+/.test(d2Hud), `Day-2 #hud-well exposes Day-1 rank/deficit (${d2Hud})`);
+      await t.page.locator('#hud-well').click();
+      await waitFor(t, (q) => q.ui.modal === 'livewell', 2000, 'Day-2 livewell drawer');
+      const d2Lw = await t.page.locator('#modal').innerText();
+      t.expect(/Day 1 standing:/.test(d2Lw) && /Live 2-day total:/.test(d2Lw), 'Day-2 livewell drawer shows Day-1 deficit and live 2-day total');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+    },
+  },
+  {
     name: 'no real angler names',
     viewports: ['desktop'],
     async run(t) {

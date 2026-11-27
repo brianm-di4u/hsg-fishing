@@ -4,7 +4,7 @@ import { LAKES, LAKE_IDS, MONTHS, TIERS, CHAPTERS, SPECIES, LURES, SPOT_TYPES, U
 import { getLake } from './lakes.js';
 import { fmtW, fmtWShort, fmtClock, fmtMoney, esc, clamp } from './util.js';
 import { airTemp, troutSeason, kickerActive, genAt } from './sim.js';
-import { runHome, runMinutes, limits, standings, playerBag, generating, canFish, lureList } from './game.js';
+import { runHome, runMinutes, limits, standings, playerBag, tournamentPace, generating, canFish, lureList } from './game.js';
 import { drawFish, SCENES as ART_SCENES } from './art.js';
 import { stopAllContinuous } from './audio.js';
 
@@ -144,6 +144,11 @@ R.briefing = () => {
     lines.push(`${T.field} ${T.pairs ? 'teams' : 'boats'}${E.days > 1 ? `, two days: day ${E.day} of ${E.days}` : ''}. Late check-in costs 1 lb a minute; more than 15 minutes late is a DQ (fictional tournament rules).`);
   }
   const ev = [];
+  const pace = tournamentPace();
+  if (pace && pace.isDay2) {
+    const gapTxt = pace.day1Deficit > 0 ? `${W(pace.day1Deficit)} behind 1st (${W(pace.day1Leader)})` : `leading by ${W(pace.day1Lead)}`;
+    ev.push(['day2', `Day 1 standing: ${ord(pace.day1Rank)} of ${pace.fieldSize} (${W(pace.day1Total)}) — ${gapTxt}. Projected top-${pace.cutRank} cut: ~${W(pace.cutTarget)}.`]);
+  }
   if (D.snow) ev.push(['snow', EVENT_TEXT.snow]);
   if (w.clarity === 'muddy') ev.push(['mud', EVENT_TEXT.mud]);
   if (w.hi >= 90) ev.push(['heat', EVENT_TEXT.heat]);
@@ -174,13 +179,32 @@ export function renderHUD() {
   const S = G.S, D = S.day, E = S.event; if (!D) return;
   const T = TIERS[E.tier];
   const home = runHome(); const lm = limits(); const bag = playerBag();
+  const pace = tournamentPace();
   const sky = SKY[D.weather.sky];
   const left = D.end - D.clock;
-  $('#hud-clock').innerHTML = `<b>${fmtClock(D.clock)}</b><small>${T.free ? `until ${fmtClock(D.end)}` : `in by ${fmtClock(D.end)}`}${home ? ` · ${home}m run` : ''}</small>`;
-  $('#hud-clock').classList.toggle('warn', !T.free && left - home <= 15);
-  $('#hud-well').innerHTML = T.derby ? `<b>${bag.fish.length ? W(bag.big) : '—'}</b><small>derby fish</small>`
-    : T.free ? `<b>${lm.bass} bass · ${lm.crappie} crappie</b><small>limits 10 / 30</small>`
-      : `<b>${lm.bass} / ${T.limit} bass</b><small>${W(bag.raw)}</small>`;
+  const slack = left - home;
+  const clockEl = $('#hud-clock');
+  clockEl.innerHTML = `<b>${fmtClock(D.clock)}</b><small>${T.free ? `until ${fmtClock(D.end)}` : `in by ${fmtClock(D.end)}`}${home ? ` · ${home}m run` : ''}</small>`;
+  clockEl.classList.toggle('final-hour', !T.free && left <= 60 && slack > 15);
+  clockEl.classList.toggle('warn', !T.free && slack <= 15 && slack > 0);
+  clockEl.classList.toggle('late', !T.free && slack <= 0);
+  const wellEl = $('#hud-well');
+  if (T.derby) {
+    const cutLb = Math.round(pace.cutTarget);
+    wellEl.innerHTML = `<b>${bag.fish.length ? W(bag.big) : '—'}</b><small>top 3 ~${cutLb} lb</small>`;
+    wellEl.setAttribute('aria-label', `Livewell: ${bag.fish.length ? W(bag.big) : 'empty'}, derby top-3 pace about ${W(pace.cutTarget)}. Open breakdown.`);
+  } else if (T.free) {
+    wellEl.innerHTML = `<b>${lm.bass} bass · ${lm.crappie} crappie</b><small>limits 10 / 30</small>`;
+    wellEl.setAttribute('aria-label', `Livewell: ${lm.bass} bass, ${lm.crappie} crappie. Open breakdown.`);
+  } else if (pace && pace.isDay2) {
+    const gap = pace.day1Deficit > 0 ? `−${Math.round(pace.day1Deficit * 10) / 10}lb` : `+${Math.round(pace.day1Lead * 10) / 10}lb`;
+    wellEl.innerHTML = `<b>${lm.bass} / ${T.limit} bass</b><small>${fmtWShort(bag.raw)} · D1 #${pace.day1Rank} ${gap}</small>`;
+    wellEl.setAttribute('aria-label', `Livewell: ${lm.bass} of ${T.limit} bass, ${W(bag.raw)}. Day 1 ${ord(pace.day1Rank)}, ${pace.day1Deficit > 0 ? W(pace.day1Deficit) + ' behind leader' : 'leading by ' + W(pace.day1Lead)}. Open breakdown.`);
+  } else {
+    const cutLb = pace ? Math.round(pace.cutTarget) : 0;
+    wellEl.innerHTML = `<b>${lm.bass} / ${T.limit} bass</b><small>${fmtWShort(bag.raw)} · cut ~${cutLb}lb</small>`;
+    wellEl.setAttribute('aria-label', `Livewell: ${lm.bass} of ${T.limit} bass, ${W(bag.raw)}, projected top-${pace ? pace.cutRank : 5} cut about ${pace ? W(pace.cutTarget) : ''}. Open breakdown.`);
+  }
   $('#hud-wx').innerHTML = `<b><span aria-hidden="true">${sky[0]}</span> ${Math.round(airTemp(D.weather, D.clock))}°F</b><small>water ${Math.round(D.weather.water)}° est.</small>`;
 }
 
@@ -188,9 +212,11 @@ export function renderHUD() {
 export function renderMapbar() {
   const S = G.S, D = S.day, E = S.event, T = TIERS[E.tier];
   const atRamp = D.boat.at === 'ramp';
+  const slack = D.end - D.clock - runHome();
+  const urgent = !T.free && slack <= 15;
   $('#mapbar').innerHTML = `<span class="lakename">${esc(LAKES[D.lake].name)}${E.days > 1 ? ` · day ${E.day}/${E.days}` : ''}</span>
     <button class="btn" data-act="scan" title="Sonar scan here (10 min)">Scan <small>10 min</small></button>
-    <button class="btn ${D.clock >= D.end ? 'primary' : ''}" data-act="endDay">${T.free ? 'Call it a day' : atRamp ? 'Weigh in now' : 'Head in'} <small>${atRamp ? 'at ramp' : runHome() + ' min'}</small></button>`;
+    <button class="btn ${urgent ? 'urgent' : D.clock >= D.end ? 'primary' : ''}" data-act="endDay">${T.free ? 'Call it a day' : atRamp ? 'Weigh in now' : 'Head in'} <small>${atRamp ? 'at ramp' : runHome() + ' min'}</small></button>`;
 }
 export function renderCard() {
   const S = G.S, D = S.day; const el = $('#card');
@@ -228,23 +254,37 @@ export function renderCard() {
 export function renderFishbar() {
   const S = G.S, F = S.fish; if (!F) return;
   const lure = LURES[F.lure];
+  const D = S.day, T = S.event ? TIERS[S.event.tier] : null;
+  const slack = D && T && !T.free ? D.end - D.clock - runHome() : 999;
+  const urgent = slack <= 15;
   const label = { aim: 'Hold to cast', flight: 'Casting', retrieve: F.reel ? 'Reeling' : 'Hold to reel', bite: 'SET!', fight: F.reel ? 'Reeling' : 'Hold to reel', landed: 'Landed!', lost: 'Lost it', snag: 'Snagged', back: 'Reeling in' }[F.phase] || 'Wait';
   const sp = (k, t) => `<button class="seg ${F.speed === k ? 'on' : ''}" aria-pressed="${F.speed === k}" data-act="speed" data-v="${k}" title="${t} retrieve (${k === 'slow' ? 1 : k === 'med' ? 2 : 3})">${t}</button>`;
   const bar = $('#fishbar');
+  const mapLabel = urgent ? `Back to the map — check-in alert (${Math.max(0, slack)} min slack) (Esc)` : 'Back to the map (Esc)';
   const html = `<button class="btn lure" data-act="lureMenu" aria-label="Change lure (L)"><span class="lname">${esc(lure.short)}</span><small>${esc(F.color)}</small></button>
     <div class="segs" role="group" aria-label="Retrieve speed">${sp('slow', 'Slow')}${sp('med', 'Med')}${sp('fast', 'Fast')}</div>
     <button id="action" class="btn action ph-${F.phase}" aria-label="${label} (Space)">${label}</button>
-    <button class="btn ghost leave" data-act="leave" aria-label="Back to the map (Esc)" ${['aim', 'back'].includes(F.phase) ? '' : 'disabled'}>Map</button>`;
+    <button class="btn ghost leave${urgent ? ' urgent' : ''}" data-act="leave" aria-label="${mapLabel}" ${['aim', 'back'].includes(F.phase) ? '' : 'disabled'}>Map</button>`;
   if (bar.dataset.h !== html) { bar.innerHTML = html; bar.dataset.h = html; }
 }
 export function status(text) { const el = $('#status'); if (el.textContent !== text) el.textContent = text || ''; el.hidden = !text; }
 export function announce(text) { const el = $('#live'); el.textContent = ''; setTimeout(() => { el.textContent = text; }, 30); }
 let toastT = null;
-// One message region: a scene change or a modal clears it, so stale toasts never sit over other UI.
-export function clearToast() { const el = $('#toast'); clearTimeout(toastT); el.classList.remove('show'); el.hidden = true; }
-export function toast(text, ms = 2600) {
+let toastUrgentUntil = 0;
+// One message region: a scene change or a modal clears non-urgent toasts, while active check-in alerts persist until expired or forced clear.
+export function clearToast(force = false) {
+  if (!force && Date.now() < toastUrgentUntil) return;
+  toastUrgentUntil = 0;
+  const el = $('#toast'); clearTimeout(toastT); el.classList.remove('show', 'urgent'); el.hidden = true;
+}
+export function toast(text, ms = 2600, opts = {}) {
+  const now = Date.now();
+  if (!opts.urgent && now < toastUrgentUntil) return;
   const el = $('#toast'); el.textContent = text; el.hidden = false; el.classList.add('show');
-  clearTimeout(toastT); toastT = setTimeout(() => { el.classList.remove('show'); el.hidden = true; }, ms);
+  el.classList.toggle('urgent', !!opts.urgent);
+  toastUrgentUntil = opts.urgent ? now + ms : 0;
+  clearTimeout(toastT);
+  toastT = setTimeout(() => { toastUrgentUntil = 0; el.classList.remove('show', 'urgent'); el.hidden = true; }, ms);
 }
 
 // ---------- modals ----------
@@ -344,6 +384,14 @@ export function catchCard(fish) {
   // length from the largemouth standard-weight curve (log10 W[g] = −5.528 + 3.273 log10 L[mm]), shape-adjusted: a game estimate
   const lenIn = Math.pow(10, (Math.log10(fish.w * 453.6) + 5.528) / 3.273) / 25.4 * Math.cbrt(0.36 / sp.art.h);
   const spot = getLake(S.day.lake).spot(S.fish ? S.fish.spot : 'ramp');
+  const T = S.event ? TIERS[S.event.tier] : null;
+  const home = S.day ? runHome() : 0;
+  const slack = S.day && T && !T.free ? S.day.end - S.day.clock - home : 999;
+  const checkinBanner = slack <= 15
+    ? `<p class="checkin-alert${slack <= 0 ? ' late' : ''}" role="alert">${slack <= 0
+      ? `Late for check-in (${Math.abs(slack)} min over)! Head to the ramp now — 1 lb/min penalty, >15 min is a DQ.`
+      : `Check-in alert: ${slack} min to spare after the ${home}-min run home (check-in ${fmtClock(S.day.end)}).`}</p>`
+    : '';
   showModal(`<div class="catch-hero"><canvas id="catch-cv" aria-hidden="true"></canvas></div><h2>${esc(sp.name)}</h2>
     <p class="weight">${W(fish.w)}<span class="len">about ${Math.round(lenIn)} in</span></p>
     <p class="sm where">${esc(spot ? spot.name : '')} · ${esc(LAKES[S.day.lake].name)}</p>
@@ -351,6 +399,7 @@ export function catchCard(fish) {
     <p class="ribbons">${first ? '<span class="badge new">New species for your journal!</span>' : pb ? '<span class="badge new">New personal best!</span>' : ''}${sp.bass && fish.w >= 5 ? '<span class="badge kick">Kicker</span>' : ''}${S.day && S.day.livewell.length && fish.w > Math.max(...S.day.livewell.map((f) => f.w)) ? '<span class="badge big">Big fish of the day</span>' : ''}</p>
     <p class="sm">${esc(LURES[fish.lure].short)}, ${esc(fish.color)} · ${fmtClock(fish.t)}</p>
     ${info.ok ? '' : `<p class="why">${esc(info.why)}</p>`}
+    ${checkinBanner}
     <div class="row center">${info.ok ? `<button class="btn primary" data-act="keep" autofocus>${keepLabel}</button>` : ''}<button class="btn ${info.ok ? '' : 'primary'}" data-act="release" ${info.ok ? '' : 'autofocus'}>Release</button></div>`, 'catch');
   const cv = document.getElementById('catch-cv'); const dpr = Math.min(2, window.devicePixelRatio || 1);
   const cw = Math.min(520, window.innerWidth - 64), ch = Math.round(cw * 0.42);
@@ -358,6 +407,46 @@ export function catchCard(fish) {
   // the fish's size on the card grows with its weight relative to the species' range
   const k = clamp(Math.cbrt(fish.w / sp.max), 0.28, 1);
   const c = cv.getContext('2d'); c.scale(dpr, dpr); drawFish(c, fish.sp, cw / 2, ch / 2, (cw * (0.42 + 0.48 * k)) / (sp.art.len * 1.08), { dpr });
+}
+
+export function livewellDrawer() {
+  if (isCatchLocked()) return;
+  const S = G.S, D = S.day, E = S.event; if (!D || !E) return;
+  const T = TIERS[E.tier], lm = limits(), bag = playerBag(), pace = tournamentPace();
+  const home = runHome(), slack = D.end - D.clock - home;
+  const lw = D.livewell;
+  const bassFull = !T.free && !T.derby && lm.bass >= T.limit;
+  const cullIdx = bassFull ? lw.reduce((best, f, i) => (SPECIES[f.sp].bass && (best < 0 || f.w < lw[best].w) ? i : best), -1) : (T.derby && lw.length ? 0 : -1);
+  let paceHtml = '';
+  if (T.free) {
+    paceHtml = `<div class="lw-pace"><p><b>Statewide limits:</b> ${lm.bass} / 10 black bass (${lm.small} / 4 smallmouth) · ${lm.crappie} / 30 crappie.</p>
+      <p class="sm">Total kept weight: <b>${W(bag.raw)}</b> · Day ends at ${fmtClock(D.end)}.</p></div>`;
+  } else if (pace) {
+    const statusBadge = pace.inCut
+      ? `<span class="badge pace-ok">On top-${pace.cutRank} pace</span>`
+      : `<span class="badge pace-need">Need ~${W(pace.cutGap)} for top ${pace.cutRank}</span>`;
+    const day2Line = pace.isDay2
+      ? `<p><b>Day 1 standing:</b> ${ord(pace.day1Rank)} of ${pace.fieldSize} (${W(pace.day1Total)}) — ${pace.day1Deficit > 0 ? `${W(pace.day1Deficit)} behind 1st (${W(pace.day1Leader)})` : `leading by ${W(pace.day1Lead)}`}. Live 2-day total: <b>${W(pace.liveTotal)}</b>.</p>`
+      : '';
+    const checkinLine = slack <= 15
+      ? `<p class="checkin-alert${slack <= 0 ? ' late' : ''}" role="alert">${slack <= 0 ? `Late for check-in (${Math.abs(slack)} min over)! Head to the ramp now.` : `Check-in alert: ${slack} min to spare after the ${home}-min run home.`}</p>`
+      : `<p class="sm">Check-in ${fmtClock(D.end)} · ${home ? `${home} min run home · ` : ''}${slack} min to spare.</p>`;
+    paceHtml = `<div class="lw-pace">
+      <p><b>Today's bag:</b> ${W(bag.raw)} (${T.derby ? `${bag.fish.length} / 1 derby fish` : `${lm.bass} / ${T.limit} bass`}) ${statusBadge}</p>
+      <p><b>Projected pace:</b> Top-${pace.cutRank} cut ~<b>${W(pace.cutTarget)}</b> · 1st ~<b>${W(pace.leaderTarget)}</b>${pace.wxNote ? ` <span class="sm">${esc(pace.wxNote)}</span>` : ''}</p>
+      ${day2Line}
+      ${checkinLine}
+    </div>`;
+  }
+  const rowsHtml = lw.length
+    ? `<ul class="lw-list">${lw.map((f, i) => {
+      const isCull = i === cullIdx;
+      const tags = `${f.by === 'partner' ? '<span class="badge partner">Partner</span>' : ''}${isCull ? '<span class="badge cull-tag">Smallest · next cull</span>' : ''}`;
+      return `<li class="lw-row${isCull ? ' cull-floor' : ''}"><div><span class="lw-name">#${i + 1} ${esc(SPECIES[f.sp].name)}</span> <span class="lw-meta">${tags}</span></div><span class="lw-w">${W(f.w)}</span></li>`;
+    }).join('')}</ul>`
+    : `<p class="sm">Livewell is empty. ${T.free ? 'Catch and keep legal bass or crappie.' : T.derby ? 'Land your heaviest game fish.' : `Keep your best ${T.limit} black bass.`}</p>`;
+  const cullFoot = cullIdx >= 0 ? `<p class="sm">Beat <b>${W(lw[cullIdx].w)}</b> to upgrade your bag.${D.culled.length ? ` Culled today: ${D.culled.length}.` : ''}</p>` : (D.culled.length ? `<p class="sm">Culled today: ${D.culled.length}.</p>` : '');
+  showModal(`<h2>${T.free ? 'Livewell' : 'Livewell &amp; pace'}</h2>${paceHtml}${rowsHtml}${cullFoot}<div class="row center"><button class="btn primary" data-act="closeModal" autofocus>Close</button></div>`, 'livewell');
 }
 
 export function lureMenu() {

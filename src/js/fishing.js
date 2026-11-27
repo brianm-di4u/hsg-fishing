@@ -14,6 +14,13 @@ export const SPOOL_WARN = 155;
 export const SPOOL_MAX = 190;
 export const SURGE_WINDUP = 0.35;
 export const JUMP_WINDUP = 0.40;
+const LAST_RUN_SPECIES = new Set(['striper', 'hybrid', 'pike', 'muskie']);
+export function qualifiesLastRun(spId, w) {
+  const sp = SPECIES[spId];
+  if (!sp) return false;
+  if (sp.bass) return w >= 4.0;
+  return LAST_RUN_SPECIES.has(spId) && w >= 10.0;
+}
 
 // ---------- local scene for a spot (deterministic per spot) ----------
 const scenes = new Map();
@@ -279,6 +286,7 @@ function startFight() {
   const Pw = (0.4 + 0.2 * Math.log(1 + F.bite.w)) * sp.fight;
   F.fight = { sp: F.bite.sp, w: F.bite.w, Pw, dist: d, d0: d, stamina: 1, tension: 0.35, heading: G.rng.range(-1, 1), nextHeading: null,
     surge: 0, surgeWindup: 0, surgeT: G.rng.range(0.6, 1.6), surgeMul: 1,
+    lastRunDone: false, lastRun: false, lastRunAt: qualifiesLastRun(F.bite.sp, F.bite.w) ? G.rng.range(12, 18) : -1,
     jumpT: sp.jumps ? G.rng.range(2.5, 5) : 1e9, jump: 0, jumpWindup: 0, jumpSlack: null, slackT: 0, overT: 0, spoolWarn: false, rodS: [0, 0, 0, 0, 0, 0], t: 0, x: F.lureP.x, y: F.lureP.y,
     ang: Math.atan2(F.lureP.y - BOAT.y, F.lureP.x - BOAT.x) };
   F.phase = 'fight'; F.bite = null;
@@ -297,17 +305,30 @@ function fight(dt) {
   f.rodS.push(F.rod); f.rodS.shift();
   const rod = f.rodS.reduce((a, b) => a + b, 0) / f.rodS.length;
   f.rodNow = rod;
+  // Boat-side last run: one telegraphed climax strictly on quality/trophy fish (>=4 lb bass or >=10 lb striper/hybrid/pike/muskie) crossing 12–18 ft out
+  if (!f.lastRunDone && f.lastRunAt > 0 && f.dist <= f.lastRunAt && f.dist >= 8 && f.t >= 0.35 && f.surge <= 0 && f.surgeWindup <= 0 && f.jump <= 0 && f.jumpWindup <= 0) {
+    f.lastRunDone = true;
+    f.lastRun = true;
+    f.stamina = Math.max(f.stamina, 0.28);
+    f.nextHeading = f.heading >= 0 ? -G.rng.range(0.55, 1) : G.rng.range(0.55, 1);
+    f.surgeWindup = SURGE_WINDUP;
+    bus.emit('lastRun', f);
+    bus.emit('surgeWindup', f);
+  }
   // surges: 0.35 s windup pre-commits nextHeading while holding baseline pull before surgeMul activates
   if (f.surgeWindup > 0) {
     f.surgeWindup = Math.max(0, f.surgeWindup - dt);
     if (f.surgeWindup <= 1e-6) {
       f.surgeWindup = 0;
       if (f.nextHeading != null) { f.heading = f.nextHeading; f.nextHeading = null; }
-      f.surge = 0.8; f.surgeMul = G.rng.range(1, 1.8); f.surgeT = G.rng.range(1.2, 3);
+      f.surge = f.lastRun ? 0.85 : 0.8;
+      f.surgeMul = f.lastRun ? G.rng.range(1.25, 1.75) : G.rng.range(1, 1.8);
+      f.surgeT = G.rng.range(1.2, 3);
       bus.emit('surge', f);
     }
   } else if (f.surge > 0) {
     f.surge = Math.max(0, f.surge - dt);
+    if (f.surge === 0) f.lastRun = false;
   } else {
     f.surgeT -= dt;
     if (f.surgeT <= 0 && f.stamina < 0.2) f.surgeT = 0.5; // a spent fish no longer runs

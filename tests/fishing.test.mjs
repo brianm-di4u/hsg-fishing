@@ -448,4 +448,62 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'boat-side last run climax on quality and trophy fish',
+    viewports: ['desktop'],
+    async run(t) {
+      await quick(t, { lake: 'degray', month: 1, tier: 'derby', seed: 31 });
+      await fishAt(t, 'd-flats');
+      await t.game('pause');
+      // 1. Non-qualifying fish (<4 lb bass, <10 lb hybrid, catfish) do NOT trigger a boat-side last run
+      for (const [sp, w] of [['largemouth', 3.5], ['hybrid', 8.0], ['blueCat', 15.0]]) {
+        await hookFish(t, sp, w);
+        await t.game('setState', { fish: { fight: { dist: 20, stamina: 0.12, t: 2, surge: 0, surgeWindup: 0, surgeT: 99, jumpT: 99 } } });
+        await t.game('act', 'reel', true);
+        await t.game('step', 120);
+        const s = await t.state();
+        t.equal(s.fish.fight ? s.fish.fight.lastRunDone : false, false, `${w} lb ${sp} does not trigger Boat-Side Last Run`);
+        await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null, catch: null } });
+      }
+      // 2. Qualifying fish (>=4.0 lb bass and >=10 lb hybrid/muskie) crossing 12-18 ft trigger ONE telegraphed 0.35s last run safely capped by slipping drag
+      for (const [sp, w] of [['largemouth', 4.5], ['hybrid', 12.0], ['muskie', 18.0]]) {
+        await hookFish(t, sp, w);
+        let s = await t.state();
+        const triggerAt = s.fish.fight.lastRunAt;
+        t.expect(triggerAt >= 12 && triggerAt <= 18, `${w} lb ${sp} arms lastRunAt inside 12-18 ft (${triggerAt.toFixed(1)} ft)`);
+        // Drain stamina below 0.20 (where normal surges stop) and reel from 22 ft across 12-18 ft
+        await t.game('setState', { profile: { upgrades: { reel: false } }, fish: { fight: { dist: 22, stamina: 0.14, t: 2, surge: 0, surgeWindup: 0, surgeT: 99, jumpT: 99 } } });
+        await t.game('act', 'reel', true);
+        let windupSeen = false, surgeSeen = false, maxSlipT = 0;
+        for (let step = 0; step < 360; step++) {
+          await t.game('step', 2);
+          s = await t.state();
+          if (s.fish.phase !== 'fight') break;
+          const f = s.fish.fight;
+          if (f.lastRun && f.surgeWindup > 0 && !windupSeen) {
+            windupSeen = true;
+            t.expect(f.surgeWindup <= 0.35 && f.surgeWindup > 0.25, `${w} lb ${sp} last run opens 0.35s surgeWindup (${f.surgeWindup.toFixed(3)})`);
+            t.expect(/Boat-side last run/.test(s.derived.status), `status announces Boat-side last run (${s.derived.status})`);
+            // Disciplined player eases off and steers opposite during windup
+            await t.game('act', 'reel', false);
+            await t.game('act', 'rod', (f.nextHeading ?? f.heading) >= 0 ? -1 : 1);
+          }
+          if (f.lastRun && f.surge > 0) {
+            surgeSeen = true;
+            maxSlipT = Math.max(maxSlipT, f.tension);
+          }
+          if (surgeSeen && !f.lastRun && f.surge <= 0) {
+            // Resume reeling after last run finishes
+            await t.game('act', 'reel', true);
+          }
+        }
+        t.equal(windupSeen, true, `${w} lb ${sp} triggered telegraphed Boat-Side Last Run windup`);
+        t.equal(surgeSeen, true, `${w} lb ${sp} executed Boat-Side Last Run surge`);
+        t.expect(maxSlipT <= 0.821, `${w} lb ${sp} last run safely capped by Tier-1 slipping drag (${maxSlipT.toFixed(3)})`);
+        t.equal(s.fish.phase, 'landed', `${w} lb ${sp} lands cleanly after surviving Boat-Side Last Run`);
+        await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null, catch: null } });
+      }
+      await t.game('resume');
+    },
+  },
 ];

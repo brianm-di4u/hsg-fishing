@@ -178,8 +178,8 @@ function render(dt) {
   else drawTitle(ctx, L.W, L.H, st.t, S.ui.reduced || sc !== 'title');
   if (sc === 'fish' && S.fish && S.fish.phase === 'fight') statusHint();
   if (sc === 'map' || sc === 'fish') {
-    const h = JSON.stringify([S.day && S.day.clock, S.day && S.day.livewell.length, S.fish && S.fish.phase]);
-    if (h !== st.lastHUD) { st.lastHUD = h; ui.renderHUD(); if (sc === 'map') ui.renderMapbar(); }
+    const h = JSON.stringify([S.day && S.day.clock, S.day && S.day.boat.at, S.day && S.day.livewell.length, S.day && S.day.culled.length, S.fish && S.fish.phase]);
+    if (h !== st.lastHUD) { st.lastHUD = h; ui.renderHUD(); if (sc === 'map') ui.renderMapbar(); if (sc === 'fish') ui.renderFishbar(); }
   }
 }
 
@@ -381,7 +381,7 @@ function goScene(name) {
   const prev = S.scene;
   const leaving = prev !== name;
   if (leaving && !['help', 'settings', 'journal'].includes(name)) {
-    ui.clearToast();
+    ui.clearToast(!['map', 'fish'].includes(name));
     if (name !== 'fish') dropSpot();
   }
   if (leaving) { flushInputs(); stopAllContinuous(); }
@@ -399,6 +399,7 @@ function newGame(o = {}) {
   if (o.seed != null) G.rng.state = o.seed;
   clearCatchTimer();
   dropSpot();
+  ui.clearToast(true);
   ui.closeModal(false); S.fish = null; st.sel = null; ui.UI.cardFor = null; ui.UI.wi = null; S.resume = null;
   game.startEvent({ mode: o.mode, chapter: o.mode === 'campaign' ? (o.chapter || 'ch1') : o.chapter, lake: o.lake, month: o.month, tier: o.tier, seed: o.seed, weather: o.weather, hour: o.hour });
   if (o.start && !S.day.snow) launch(); else goScene('briefing');
@@ -442,6 +443,7 @@ game.bus.on((type, d) => {
     case 'bite': sfx.bite(); ui.announce('Bite! Set the hook.'); if (navigator.vibrate) try { navigator.vibrate(40); } catch (e) { /* ignore */ } break;
     case 'hooked': sfx.hook(); ui.announce(`Fish on! Keep the tension in the good zone.`); break;
     case 'surgeWindup': sfx.surgeWindup(); if (d) addRipple(d.x, d.y, false); break;
+    case 'lastRun': ui.announce('Boat-side last run! Ease off the reel.'); break;
     case 'jumpWindup': sfx.jumpWindup(); if (d) { addRipple(d.x, d.y, false); splash3D(d.x, d.y, false, S.ui.reduced); } break;
     case 'jump': sfx.splash(); { const F = S.fish; if (F && F.fight) { addRipple(F.fight.x, F.fight.y, true); const [x, y] = [L.R.x + F.fight.x * L.R.w, L.R.y + F.fight.y * L.R.h]; if (!S.ui.reduced) for (let i = 0; i < 14; i++) FX.drops.push({ x, y, vx: (Math.random() - 0.5) * 220, vy: -Math.random() * 260, t: 0 }); } ui.announce('It jumped! Ease off but stay tight.'); } break;
     case 'lost': sfx[d === 'snap' ? 'snap' : 'lost'](); break;
@@ -456,7 +458,38 @@ game.bus.on((type, d) => {
     case 'say': ui.status(d); break;
     case 'partner': ui.toast(`${S.event.partner.name} boated a ${fmtW(d.fish.w, S.settings.units)} ${SPECIES[d.fish.sp].name.toLowerCase()}${d.res.ok ? '' : ' (released: yours are bigger)'}.`); break;
     case 'reveal': ui.toast(`Sonar: ${d.length === 1 ? 'a brush pile' : d.length + ' brush piles'} marked on your map.`); break;
-    case 'warn': sfx.warn(); ui.toast(`Check-in soon: ${Math.max(0, d)} minutes to spare after the run home.`, 3500); break;
+    case 'midday': {
+      if (!d) break;
+      const u = S.settings.units;
+      const msg = d.isDay2
+        ? `Midday Dock Report: Day 1 leader at ${fmtW(d.day1Leader, u)}; top-${d.cutRank} cut ~${fmtW(d.cutTarget, u)}. Your 2-day total: ${fmtW(d.liveTotal, u)}.`
+        : d.derby
+          ? `Midday Dock Report: top-3 derby pace ~${fmtW(d.cutTarget, u)}. Your best: ${d.current ? fmtW(d.current, u) : 'none yet'}.`
+          : `Midday Dock Report: top-${d.cutRank} cut ~${fmtW(d.cutTarget, u)} (1st ~${fmtW(d.leaderTarget, u)}). You have ${fmtW(d.current, u)} — ${d.inCut ? 'on cut pace' : `${fmtW(d.cutGap, u)} off the cut`}.${d.wxNote ? ' ' + d.wxNote : ''}`;
+      ui.toast(msg, 4200);
+      ui.announce(msg);
+      break;
+    }
+    case 'finalHour': {
+      const msg = `Final hour: ${d.left} min until check-in (${Math.max(0, d.slack)} min to spare after the run home).`;
+      ui.toast(msg, 3500);
+      ui.announce(msg);
+      break;
+    }
+    case 'finalHalf': {
+      sfx.warn();
+      const msg = `30-minute warning: ${d.left} min until check-in (${Math.max(0, d.slack)} min to spare after the run home).`;
+      ui.toast(msg, 4000, { urgent: d.slack <= 15 });
+      ui.announce(msg);
+      break;
+    }
+    case 'warn': {
+      sfx.warn();
+      const msg = `Check-in soon: ${Math.max(0, d)} minutes to spare after the run home.`;
+      ui.toast(msg, 4500, { urgent: true });
+      ui.announce(msg);
+      break;
+    }
     case 'generation': sfx.siren(); game.journalEvent('generation'); if (S.scene === 'fish') { forceResolveLanded(); S.fish = null; goScene('map'); } ui.toast('Siren! Carpenter Dam is generating: leave the tailrace.', 4000); ui.announce(EVENT_TEXT.generation); break;
     case 'jelly': ui.toast('A harmless freshwater jellyfish drifts past (journal).', 3500); break;
     case 'lights': ui.toast('Garvan Holiday Lights glow across the water (journal).', 3500); break;
@@ -471,7 +504,7 @@ function statusHint() {
   const S = G.S, F = S.fish;
   if (S.scene !== 'fish' || !F) { ui.status(''); return; }
   if (F.msg) { ui.status(F.msg); return; }
-  if (F.phase === 'fight' && F.fight) { const f = F.fight; const dirH = (f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading; ui.status(f.jump > 0 ? 'JUMP! Ease off but stay tight.' : f.jumpWindup > 0 ? 'Rising to jump! Get ready to ease off.' : f.surge > 0 ? "It's running! Ease off the reel." : f.surgeWindup > 0 ? `Surging! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.` : f.dist >= fishing.SPOOL_WARN ? 'Low line! Steer against the fish before it spools you.' : f.tension > 0.85 ? 'Too much tension: let go of the reel!' : f.tension < 0.15 ? 'Slack line: reel!' : `Pull the rod ${dirH >= 0 ? 'left' : 'right'}, against the fish.`); return; }
+  if (F.phase === 'fight' && F.fight) { const f = F.fight; const dirH = (f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading; ui.status(f.jump > 0 ? 'JUMP! Ease off but stay tight.' : f.jumpWindup > 0 ? 'Rising to jump! Get ready to ease off.' : f.lastRun && f.surge > 0 ? 'Boat-side last run! Ease off the reel!' : f.lastRun && f.surgeWindup > 0 ? `Boat-side last run! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.` : f.surge > 0 ? "It's running! Ease off the reel." : f.surgeWindup > 0 ? `Surging! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.` : f.dist >= fishing.SPOOL_WARN ? 'Low line! Steer against the fish before it spools you.' : f.tension > 0.85 ? 'Too much tension: let go of the reel!' : f.tension < 0.15 ? 'Slack line: reel!' : `Pull the rod ${dirH >= 0 ? 'left' : 'right'}, against the fish.`); return; }
   const t = { aim: 'Press and hold on the water, release when the ring is tightest.', flight: '', retrieve: 'Hold to reel; let go to pause. A quick tap (or Enter) twitches the lure.', bite: 'BITE! Tap to set the hook!', fight: 'Keep the marker in GOOD. Pull the rod against the arrow.', landed: '', lost: '', snag: '', back: '' }[F.phase];
   ui.status(t || '');
 }
@@ -517,6 +550,7 @@ function doAct(a, ds = {}) {
     case 'leave': if (S.fish && ['aim', 'back'].includes(S.fish.phase)) { S.fish = null; goScene('map'); afterAction(); } break;
     case 'speed': if (S.fish) { S.fish.speed = ds.v; ui.renderFishbar(); } break;
     case 'lureMenu': if (catchLocked()) break; ui.lureMenu(); break;
+    case 'livewell': if (catchLocked()) break; ui.livewellDrawer(); break;
     case 'pickLure': fishing.setLure(ds.id, ds.c); ui.lureMenu(); ui.renderFishbar(); break;
     case 'closeModal': if (S.ui.modal === 'catch') break; ui.closeModal(); kick(); break;
     case 'keep': case 'release': { clearCatchTimer(); const r = fishing.resolveCatch(a === 'keep'); ui.closeModal(); ui.renderFishbar(); statusHint(); if (r && r.cull) ui.toast(`Culled a ${fmtW(r.cull.w, S.settings.units)} fish.`); kick(); afterAction(); break; }
@@ -651,7 +685,8 @@ function snapshot() {
   s.ui.card = ui.UI.cardFor; s.ui.sel = st.sel; s.ui.wi = ui.UI.wi; s.ui.catchPending = !!st.catchT;
   if (S.day && S.event) {
     const bag = game.playerBag();
-    s.derived = { bag: bag.total, raw: bag.raw, big: bag.big, limits: game.limits(), runHome: game.runHome(), generating: game.generating(), timeUp: game.timeUp(), status: document.getElementById('status').textContent };
+    const home = game.runHome();
+    s.derived = { bag: bag.total, raw: bag.raw, big: bag.big, limits: game.limits(), runHome: home, slack: S.day.end - S.day.clock - home, pace: game.tournamentPace(), generating: game.generating(), timeUp: game.timeUp(), status: document.getElementById('status').textContent };
   }
   return s;
 }
@@ -763,6 +798,8 @@ window.__game = {
       }
       case 'toScreen': if (S.scene === 'fish') render(0); return gl3dSpot() ? spotToScreen(a[0], a[1], a[2] || 0) : [L.R.x + a[0] * L.R.w, L.R.y + a[1] * L.R.h];
       case 'standings': return game.standings();
+      case 'pace': return game.tournamentPace();
+      case 'livewell': doAct('livewell'); return S.ui.modal;
       case 'forceTie': { const E = S.event; const res = E.results[E.day - 1]; const a0 = E.field[0]; a0.days[E.day - 1] = { total: res.player.total, big: Math.max(0, res.player.big - 0.25), n: 5 }; ui.renderScene(); return game.standings(); }
       case 'animAt': st.frozen = a[0]; if (a[0] == null) { st.frozen = null; kick(); } return true;
       case 'names': return { names: ANGLERS.slice(), field: S.event ? S.event.field.map((f) => f.name) : [] };

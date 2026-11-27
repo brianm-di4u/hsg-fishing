@@ -3,7 +3,7 @@ import { G, save } from './state.js';
 import { LAKES, TIERS, CHAPTERS, ANGLERS, HOMETOWNS, SPECIES, UPGRADES, LURE_PRICES, LURE_IDS } from './data.js';
 import { getLake, route } from './lakes.js';
 import { makeRng, hash32, clamp, dist } from './util.js';
-import { makeWeather, genSchedule, genAt, fieldBag, sunTimes, DERBY_OK, kickerActive } from './sim.js';
+import { makeWeather, genSchedule, genAt, fieldBag, weatherFactor, MONTH_Q, sunTimes, DERBY_OK, kickerActive } from './sim.js';
 
 export const bus = { fns: [], on(f) { this.fns.push(f); }, emit(type, data) { for (const f of this.fns) f(type, data); } };
 
@@ -49,7 +49,7 @@ export function startDay() {
     lake: E.lake, month: E.month, clock: start, start, end, weather, sun, snow: weather.sky === 'snow',
     boat: { x: L.ramp.x, y: L.ramp.y, at: 'ramp', ang: 0 }, run: null, spots: {}, livewell: [], culled: [], caught: 0, casts: 0,
     gen: E.lake === 'catherine' ? genSchedule(dr, start, end) : [], eagle: null, piles: {}, jelly: null, lightsSeen: false,
-    partnerNext: start + 45, late: 0, dq: false, done: false, log: [], seed: dr.state, warned: false, eventsSeen: {},
+    partnerNext: start + 45, late: 0, dq: false, done: false, log: [], seed: dr.state, warned: false, middayDone: false, finalHourDone: false, finalHalfDone: false, eventsSeen: {},
   };
   for (const sp of L.spots) S.day.spots[sp.id] = { pressure: 0, revealed: !sp.hidden };
   if ((E.lake === 'ouachita' || E.lake === 'degray') && (E.month === 12 || E.month <= 2)) moveEagle(dr);
@@ -106,7 +106,26 @@ export function spend(min, why) {
   if (D.jelly && before < D.jelly && D.clock >= D.jelly && D.boat.at !== 'ramp') { D.jelly = null; journalEvent('jelly'); bus.emit('jelly'); }
   if (E.lake === 'hamilton' && (E.month === 12 || E.month === 11) && D.clock > D.sun.set + 20 && !D.lightsSeen) { D.lightsSeen = true; journalEvent('lights'); bus.emit('lights'); }
   const slack = D.end - D.clock - runHome();
-  if (!D.warned && slack <= 15 && !TIERS[E.tier].free && why !== 'home') { D.warned = true; bus.emit('warn', slack); }
+  const left = D.end - D.clock;
+  if (!TIERS[E.tier].free && why !== 'home' && !D.done) {
+    const mid = D.start + (D.end - D.start) * 0.5;
+    if (!D.middayDone && D.clock >= mid && D.clock < D.end) {
+      D.middayDone = true;
+      bus.emit('midday', tournamentPace());
+    }
+    if (!D.finalHalfDone && left <= 30 && left > 0) {
+      D.finalHalfDone = true;
+      D.finalHourDone = true;
+      bus.emit('finalHalf', { left, slack, pace: tournamentPace() });
+    } else if (!D.finalHourDone && left <= 60 && left > 30) {
+      D.finalHourDone = true;
+      bus.emit('finalHour', { left, slack, pace: tournamentPace() });
+    }
+    if (!D.warned && slack <= 15) {
+      D.warned = true;
+      bus.emit('warn', slack);
+    }
+  }
   bus.emit('clock', { why, min });
 }
 export const timeUp = () => G.S.day && G.S.day.clock >= G.S.day.end;
@@ -236,6 +255,56 @@ export function weighIn() {
   S.scene = 'weighin';
   bus.emit('weighin', res);
   save();
+}
+
+// Baseline tournament progress telemetry (free from Ch. 1, CD-WF1-05): weather-adjusted cut-line & Day-2 leader deficit.
+const REF_MONTH = { club: 3, regional: 5, finale: 9, championship: 10, derby: 1 };
+export function tournamentPace() {
+  const S = G.S, D = S && S.day, E = S && S.event;
+  if (!D || !E) return null;
+  const T = TIERS[E.tier];
+  if (!T || T.free) return null;
+  const ch = E.chapter ? CHAPTERS.find((c) => c.id === E.chapter) : null;
+  const days = E.days || 1;
+  const cutRank = ch ? ch.need : (T.derby ? 3 : (T.purse ? T.purse.length : 5));
+  const wf = weatherFactor(D.weather, E.month, E.lake);
+  const refM = REF_MONTH[E.tier] || 5;
+  const monthScale = 0.7 + 0.3 * (MONTH_Q[E.month - 1] / MONTH_Q[refM - 1]);
+  const wxScale = T.derby ? (0.85 + 0.15 * wf) : (0.6 + 0.4 * wf);
+  const cutRatio = cutRank <= 1 ? 1 : T.derby ? 0.72 : days > 1 ? (cutRank <= 5 ? 0.795 : 0.71) : (cutRank <= 5 ? 0.738 : 0.656);
+  const dayLeader = Math.round((T.target / days) * monthScale * wxScale * 4) / 4;
+  const dayCut = Math.round(dayLeader * cutRatio * 4) / 4;
+  const bag = playerBag();
+  const current = T.derby ? bag.big : bag.raw;
+  const wxNote = wf <= 0.95 ? 'Tough weather lowers field pace today.' : wf >= 1.04 ? 'Prime conditions lift field pace today.' : '';
+  const isDay2 = E.day > 1 && E.results.length >= 1;
+  if (isDay2) {
+    const st1 = standings();
+    const day1Rank = st1.me.rank;
+    const fieldSize = st1.rows.length;
+    const day1Total = st1.me.total;
+    const day1Leader = st1.rows[0].total;
+    const day1Cut = st1.rows[Math.min(cutRank - 1, st1.rows.length - 1)].total;
+    const day1Deficit = Math.max(0, Math.round((day1Leader - day1Total) * 16) / 16);
+    const runnerUp = st1.rows[1] ? st1.rows[1].total : 0;
+    const day1Lead = day1Rank === 1 ? Math.max(0, Math.round((day1Total - runnerUp) * 16) / 16) : 0;
+    const liveTotal = T.derby ? Math.max(day1Total, bag.big) : Math.round((day1Total + bag.raw) * 16) / 16;
+    const leaderTarget = Math.round((day1Leader + dayLeader * 0.92) * 4) / 4;
+    const cutTarget = cutRank <= 1 ? leaderTarget : Math.round((day1Cut + dayCut) * 4) / 4;
+    const cutGap = Math.max(0, Math.round((cutTarget - liveTotal) * 16) / 16);
+    const liveDeficit = Math.max(0, Math.round((leaderTarget - liveTotal) * 16) / 16);
+    return {
+      day: E.day, days, derby: !!T.derby, cutRank, fieldSize, wf, current,
+      dayLeader, dayCut, cutTarget, leaderTarget, cutGap, inCut: liveTotal >= cutTarget, wxNote,
+      isDay2: true, day1Rank, day1Total, day1Leader, day1Cut, day1Deficit, day1Lead, liveTotal, liveDeficit,
+    };
+  }
+  const cutGap = Math.max(0, Math.round((dayCut - current) * 16) / 16);
+  return {
+    day: E.day, days, derby: !!T.derby, cutRank, fieldSize: T.field, wf, current,
+    dayLeader, dayCut, cutTarget: dayCut, leaderTarget: dayLeader, cutGap, inCut: current >= dayCut, wxNote,
+    isDay2: false, day1Rank: null, day1Total: 0, day1Leader: 0, day1Cut: 0, day1Deficit: 0, day1Lead: 0, liveTotal: current, liveDeficit: Math.max(0, Math.round((dayLeader - current) * 16) / 16),
+  };
 }
 
 // Leaderboard through the current day. Ties break by big fish (fictional rule).
