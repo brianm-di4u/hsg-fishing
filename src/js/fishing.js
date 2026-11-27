@@ -215,7 +215,41 @@ function snag(where) {
 function lureDepthStep(F, lure, bottom, dt) {
   const p = F.lureP; const reeling = F.reel; const v = SPEEDS[F.speed];
   switch (lure.kind) {
-    case 'bottom': case 'bait': if (p.depth < bottom) p.depth = Math.min(bottom, p.depth + 1.5 * dt); if (reeling && lure.kind === 'bottom') p.depth = Math.max(Math.min(p.depth, bottom - 0.5), Math.min(p.depth, bottom - 0.5)); if (!reeling && p.depth >= bottom - 0.6) p.depth = bottom; break;
+    case 'bottom': {
+      if (F.lure === 'dropshot') {
+        const tgt = Math.max(0.5, bottom - (reeling ? 1.8 : 1.5));
+        p.depth += clamp(tgt - p.depth, -4.0 * dt, 3.8 * dt);
+      } else if (reeling) {
+        const hop = { slow: 0.9, med: 1.15, fast: 1.4 }[F.speed] ?? 1.15;
+        const tgt = Math.max(0.5, bottom - hop);
+        p.depth += clamp(tgt - p.depth, -3.2 * dt, 2.6 * dt);
+      } else {
+        p.depth = Math.min(bottom, p.depth + 3.9 * dt);
+      }
+      break;
+    }
+    case 'bait': {
+      if (F.lure === 'dough') {
+        // Weighted bottom-leader floating rig (CD-WF1-08): hits 6 ft tailrace trout in 8 ft water and deep 15-35 ft catfish
+        const tgt = Math.min(bottom, Math.max(1.5, bottom - (reeling ? 2.4 : 2.0)));
+        p.depth += clamp(tgt - p.depth, -3.5 * dt, 3.8 * dt);
+      } else if (F.lure === 'eggfly') {
+        // Neutral drift in 2-6 ft band riding current
+        const lo = Math.min(2, Math.max(0.5, bottom - 0.4));
+        const hi = Math.min(6, Math.max(lo, bottom - 0.5));
+        const tgt = reeling ? lo : hi;
+        p.depth += clamp(tgt - p.depth, -1.2 * dt, 0.8 * dt);
+      } else {
+        const sink = F.lure === 'waxworm' ? 2.5 : 3.8;
+        if (reeling) {
+          const tgt = Math.max(0.5, bottom - 0.6);
+          p.depth += clamp(tgt - p.depth, -2.2 * dt, sink * 0.7 * dt);
+        } else {
+          p.depth = Math.min(bottom, p.depth + sink * dt);
+        }
+      }
+      break;
+    }
     case 'crank': { const tgt = Math.min(lure.dive, bottom - 0.3); if (reeling) p.depth += (tgt - p.depth) * Math.min(1, 0.22 * v * dt); else p.depth = Math.max(0, p.depth - 0.6 * dt); break; }
     case 'spinner': { const tgt = Math.min({ slow: 6, med: 3.5, fast: 1.5 }[F.speed], bottom - 0.3); if (reeling) p.depth += clamp(tgt - p.depth, -2 * dt, 2 * dt); else p.depth = Math.min(bottom, p.depth + 1.2 * dt); break; }
     case 'top': p.depth = 0; break;
@@ -246,7 +280,10 @@ function retrieve(dt) {
   } else {
     F.stillT = (F.stillT || 0) + dt;
   }
-  if (sc.current) p.x = clamp(p.x + sc.current * dt * (genAt(D.gen, D.clock) ? 3 : 1), 0.02, 0.98);
+  if (sc.current) {
+    const driftMul = (F.lure === 'eggfly' ? 1.8 : 1) * (genAt(D.gen, D.clock) ? 3 : 1);
+    p.x = clamp(p.x + sc.current * dt * driftMul, 0.02, 0.98);
+  }
   const bottom = sc.bottom(p.x, p.y);
   lureDepthStep(F, lure, bottom, dt);
   // done when the lure reaches the boat
@@ -281,6 +318,22 @@ function strike(sp, w) {
 }
 export function forceBite(sp, w) { const F = G.S.fish; if (!F) return false; if (F.phase === 'retrieve') { strike(sp, w); return true; } F.forced = { sp, w }; return true; }
 
+function twitchProfile(lureId, lure) {
+  if (lureId === 'dropshot') return { pull: 0.015, lift: 0.5, strike: 0.32 };
+  if (lureId === 'eggfly') return { pull: 0.015, lift: 0.3, strike: 0.22 };
+  switch (lure.kind) {
+    case 'jerk': return { pull: 0.035, lift: 0.2, strike: 0.40 };
+    case 'top': return { pull: 0.025, lift: 0, strike: 0.38 };
+    case 'crank': return { pull: 0.03, lift: 0.6, strike: 0.35 };
+    case 'bottom': return { pull: 0.025, lift: 1.2, strike: 0.34 };
+    case 'tube': return { pull: 0.02, lift: 1.0, strike: 0.32 };
+    case 'spinner': return { pull: 0.03, lift: 0.7, strike: 0.30 };
+    case 'swim': return { pull: 0.032, lift: 0.6, strike: 0.30 };
+    case 'bait': return { pull: 0.015, lift: 0.4, strike: 0.15 };
+    default: return { pull: 0.03, lift: 0.8, strike: 0.30 };
+  }
+}
+
 // tap during retrieve = twitch; during a bite = hook-set
 export function setHook() {
   const S = G.S, F = S.fish; if (!F) return false;
@@ -289,10 +342,12 @@ export function setHook() {
     if (F.fouled || (F.twitchCd || 0) > 0) return false;
     F.twitchCd = TWITCH_CD;
     F.stillT = 0;
-    const p = F.lureP; const dx = BOAT.x - p.x, dy = BOAT.y - p.y, d = Math.hypot(dx, dy) || 1;
-    p.x += dx / d * 0.03; p.y += dy / d * 0.03; p.depth = Math.max(0, p.depth - 0.8);
     const lure = LURES[F.lure];
-    if (F.follow && ['jerk', 'top', 'crank'].includes(lure.kind) && G.rng.chance(0.35)) {
+    const tp = twitchProfile(F.lure, lure);
+    const p = F.lureP; const dx = BOAT.x - p.x, dy = BOAT.y - p.y, d = Math.hypot(dx, dy) || 1;
+    p.x += dx / d * tp.pull; p.y += dy / d * tp.pull;
+    p.depth = lure.kind === 'top' ? 0 : Math.max(0, p.depth - tp.lift);
+    if (F.follow && tp.strike > 0 && G.rng.chance(tp.strike)) {
       const spot = getLake(S.day.lake).spot(F.spot);
       const w = sampleWeight(G.rng, F.follow.sp, { lake: S.day.lake, month: S.day.month, lure: F.lure, color: F.color, hab: SPOT_TYPES[spot.type].hab });
       strike(F.follow.sp, w);

@@ -887,4 +887,202 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'lure depth physics, specialty rigs, extended twitches, and modality-aware hints',
+    async run(t) {
+      // 1. Bottom baits (craw): fast 3.8-4.0 ft/s deep sink, smooth 0.8-1.4 ft reel-hop off bottom, and pause-drop settle
+      await quick(t, { lake: 'hamilton', month: 5, seed: 61 });
+      await fishAt(t, 'h-channel');
+      await t.game('pause');
+      await t.game('act', 'lure', 'craw', 'green pumpkin');
+      await t.game('act', 'speed', 'med');
+      await castTo(t, 0.5, 0.25);
+      // Lure- and modality-aware retrieve hint on desktop vs mobile
+      let s = await t.state();
+      const crawHint = s.derived.status;
+      t.expect(/sink|bottom|hop/i.test(crawHint), `craw retrieve hint is lure-specific (${crawHint})`);
+      if (t.viewport === 'mobile') {
+        t.expect(!/\(or Enter\)/i.test(crawHint), `mobile craw hint omits desktop "(or Enter)" (${crawHint})`);
+      } else {
+        t.expect(/\(or Enter\)/i.test(crawHint), `desktop craw hint includes "(or Enter)" (${crawHint})`);
+      }
+      // 4 s pause sink at 3.8-4.0 ft/s -> ~15.6 ft (well above old 1.5 ft/s = 6.0 ft)
+      await t.game('act', 'reel', false);
+      await t.game('step', 240); // 4.0 s
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      t.expect(s.fish.lureP.depth >= 14.5 && s.fish.lureP.depth <= 16.5, `craw sinks at 3.8-4.0 ft/s (${s.fish.lureP.depth.toFixed(1)} ft in 4 s)`);
+      // Settle fully onto bottom (~18.7 ft at y=0.25)
+      await t.game('step', 180); // +3.0 s
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      const dBottom = s.fish.lureP.depth;
+      t.expect(dBottom >= 18.0, `craw reaches deep channel bottom cleanly (${dBottom.toFixed(1)} ft)`);
+      // Reeling hops craw 0.8-1.4 ft off bottom (fixing duplicate-arg Math.max no-op)
+      await t.game('act', 'reel', true);
+      await t.game('step', 36); // 0.6 s reel-hop
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      const lift = dBottom - s.fish.lureP.depth;
+      t.expect(lift >= 0.8 && lift <= 1.45, `reeling craw hops 0.8-1.4 ft off bottom (lifted ${lift.toFixed(2)} ft from ${dBottom.toFixed(2)} to ${s.fish.lureP.depth.toFixed(2)})`);
+      // Pausing drops it cleanly back to bottom
+      await t.game('act', 'reel', false);
+      await t.game('step', 36); // 0.6 s drop
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      t.expect(Math.abs(s.fish.lureP.depth - dBottom) < 0.25, `pausing craw settles back onto bottom (${s.fish.lureP.depth.toFixed(2)} vs ${dBottom.toFixed(2)})`);
+
+      // 2. Drop-shot: sinks 3.8 ft/s and hovers 1.5 ft off bottom
+      await t.game('setState', { fish: { phase: 'aim', lureP: null, bite: null, fight: null } });
+      await t.game('act', 'lure', 'dropshot', 'green pumpkin');
+      await castTo(t, 0.5, 0.25);
+      await t.game('act', 'reel', false);
+      await t.game('step', 360); // 6.0 s -> settles at bottom - 1.5
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      const dsHover = dBottom - s.fish.lureP.depth;
+      t.expect(dsHover >= 1.3 && dsHover <= 1.7, `dropshot hovers ~1.5 ft off bottom (${dsHover.toFixed(2)} ft off ${dBottom.toFixed(1)} ft bottom)`);
+
+      // 3. Weighted bottom-leader floating dough (CD-WF1-08): hits deep catfish in channel AND 6 ft trout in 8 ft tailrace
+      await t.game('setState', { fish: { phase: 'aim', lureP: null, bite: null, fight: null } });
+      await t.game('act', 'lure', 'dough', 'natural');
+      await castTo(t, 0.5, 0.25);
+      s = await t.state();
+      t.expect(/dough|bottom/i.test(s.derived.status) && !/\(or Enter\)/i.test(s.derived.status), `dough retrieve hint matches rig (${s.derived.status})`);
+      await t.game('act', 'reel', false);
+      await t.game('step', 360); // 6.0 s
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      const doughOffChan = dBottom - s.fish.lureP.depth;
+      t.expect(s.fish.lureP.depth >= 15.5 && doughOffChan >= 1.8 && doughOffChan <= 2.2, `dough uses deep bottom-leader rig in channel (${s.fish.lureP.depth.toFixed(2)} ft, ${doughOffChan.toFixed(2)} ft off bottom)`);
+
+      // Tailrace (March Lake Catherine, generation off): dough hovers ~2 ft off bottom for trout; eggfly drifts 2-6 ft riding 1.8x current
+      await quick(t, { lake: 'catherine', month: 3, tier: 'club', seed: 63 });
+      await t.game('setState', { day: { gen: [] } });
+      await fishAt(t, 'c-tail');
+      await t.game('pause');
+      await t.game('act', 'lure', 'dough', 'natural');
+      await castTo(t, 0.35, 0.6);
+      await t.game('act', 'reel', false);
+      await t.game('step', 240); // 4.0 s
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      const doughTailDepth = s.fish.lureP.depth;
+      const tailTrout = ((await t.game('act', 'odds', { x: s.fish.lureP.x, y: s.fish.lureP.y, depth: doughTailDepth, speed: 'pause', nearCover: true })).rows.find((r) => r.sp === 'trout') || { v: 0 }).v;
+      t.expect(doughTailDepth >= 4.0 && doughTailDepth <= 7.0 && tailTrout > 0.25, `dough hovers in tailrace trout zone (${doughTailDepth.toFixed(2)} ft, trout v=${tailTrout.toFixed(3)})`);
+
+      // Compare tailrace drift speed: eggfly rides 1.8x current vs craw 1.0x current and stays in 2-6 ft band
+      await t.game('setState', { fish: { phase: 'aim', lureP: null, bite: null, fight: null } });
+      await t.game('act', 'lure', 'craw', 'green pumpkin');
+      await castTo(t, 0.25, 0.6);
+      const crawX0 = (await t.state()).fish.lureP.x;
+      await t.game('act', 'reel', false);
+      await t.game('step', 120); // 2.0 s
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      const crawDx = s.fish.lureP.x - crawX0;
+
+      await t.game('setState', { fish: { phase: 'aim', lureP: null, bite: null, fight: null } });
+      await t.game('act', 'lure', 'eggfly', 'natural');
+      await castTo(t, 0.25, 0.6);
+      s = await t.state();
+      t.expect(/drift|current/i.test(s.derived.status) && !/\(or Enter\)/i.test(s.derived.status), `eggfly retrieve hint matches drift rig (${s.derived.status})`);
+      const eggX0 = s.fish.lureP.x;
+      await t.game('act', 'reel', false);
+      await t.game('step', 120); // 2.0 s
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      const eggDx = s.fish.lureP.x - eggX0;
+      t.expect(eggDx > crawDx * 1.6, `eggfly rides 1.8x tailrace current (eggfly dx=${eggDx.toFixed(3)} vs craw dx=${crawDx.toFixed(3)})`);
+      // Even on deep water (h-channel), eggfly drifts neutrally in 2-6 ft (never sinks flat to bottom)
+      await quick(t, { lake: 'hamilton', month: 5, seed: 65 });
+      await fishAt(t, 'h-channel');
+      await t.game('pause');
+      await t.game('act', 'lure', 'eggfly', 'natural');
+      await castTo(t, 0.5, 0.25);
+      await t.game('act', 'reel', false);
+      await t.game('step', 600); // 10.0 s
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      t.expect(s.fish.lureP.depth >= 2.0 && s.fish.lureP.depth <= 6.1, `eggfly stays neutrally suspended in 2-6 ft on deep water (${s.fish.lureP.depth.toFixed(2)} ft)`);
+
+      if (t.viewport === 'desktop') {
+        // 4. Extended lure-appropriate twitch hop/reaction strikes beyond ['jerk','top','crank'] + hab forwarding for May Hamilton kicker
+        await quick(t, { lake: 'hamilton', month: 5, seed: 67 });
+        await fishAt(t, 'h-hump');
+        await t.game('pause');
+        for (const lureId of ['craw', 'dropshot', 'spinner', 'swim', 'tube']) {
+          await t.game('setState', { fish: { phase: 'aim', lureP: null, bite: null, fight: null } });
+          await t.game('act', 'lure', lureId);
+          await castTo(t, 0.5, 0.35);
+          if (lureId === 'craw') {
+            await t.game('step', 240); // sink craw to bottom
+            const beforeDepth = (await t.state()).fish.lureP.depth;
+            await t.game('setState', { fish: { phase: 'retrieve', bite: null, twitchCd: 0, follow: null } });
+            await t.game('act', 'setHook');
+            const afterDepth = (await t.state()).fish.lureP.depth;
+            t.expect(beforeDepth - afterDepth >= 1.0, `twitching craw hops it off bottom (${beforeDepth.toFixed(2)} -> ${afterDepth.toFixed(2)} ft)`);
+          }
+          const hits = await t.page.evaluate(() => {
+            window.__game.seed(12345);
+            let n = 0;
+            for (let i = 0; i < 40; i++) {
+              window.__game.setState({ fish: { phase: 'retrieve', bite: null, twitchCd: 0, fouled: false, lureP: { x: 0.5, y: 0.35, depth: 10 }, follow: { sp: 'largemouth', t: 5, ox: 0.02 } } });
+              window.__game.act('setHook');
+              if (window.__game.getState().fish.phase === 'bite') n++;
+            }
+            return n;
+          });
+          t.expect(hits >= 4, `${lureId} triggers follow reaction strikes on twitch (${hits}/40)`);
+        }
+        // Verify May Hamilton brush green-pumpkin craw twitch strike forwards hab:'brush' (3x kicker rate vs shallow flat)
+        const measureKicker = async (spotId) => {
+          await quick(t, { lake: 'hamilton', month: 5, seed: 71 });
+          await fishAt(t, spotId);
+          await t.game('pause');
+          await t.game('act', 'lure', 'craw', 'green pumpkin');
+          await castTo(t, 0.5, 0.35);
+          return t.page.evaluate(() => {
+            window.__game.seed(2026);
+            let bites = 0, kickers = 0;
+            for (let i = 0; i < 1200; i++) {
+              window.__game.setState({ fish: { phase: 'retrieve', bite: null, twitchCd: 0, fouled: false, lureP: { x: 0.5, y: 0.35, depth: 10 }, follow: { sp: 'largemouth', t: 5, ox: 0.02 } } });
+              window.__game.act('setHook');
+              const st = window.__game.getState().fish;
+              if (st.phase === 'bite' && st.bite) { bites++; if (st.bite.w >= 6.5) kickers++; }
+            }
+            return { bites, kickers, share: bites ? kickers / bites : 0 };
+          });
+        };
+        const brushKick = await measureKicker('h-hump');
+        const flatKick = await measureKicker('h-upper');
+        t.log(`May Hamilton craw twitch kickers: brush ${brushKick.kickers}/${brushKick.bites} (${(brushKick.share * 100).toFixed(1)}%) vs shallow ${flatKick.kickers}/${flatKick.bites} (${(flatKick.share * 100).toFixed(1)}%)`);
+        t.expect(brushKick.bites >= 200 && brushKick.share > flatKick.share * 1.7, `twitch strikes forward spot hab for May Hamilton 3x kicker bonus (${(brushKick.share * 100).toFixed(1)}% vs ${(flatKick.share * 100).toFixed(1)}%)`);
+
+        // 5. Weedless shoreline bank-skip forgiveness preserved (CD-WF1-07)
+        await quick(t, { lake: 'hamilton', month: 5, seed: 73 });
+        await fishAt(t, 'h-garvan');
+        await t.game('pause');
+        await t.game('act', 'lure', 'craw', 'green pumpkin');
+        let bankSkips = 0, bankSnags = 0;
+        for (let i = 0; i < 10; i++) {
+          await t.game('setState', { fish: { phase: 'aim', lureP: null, bite: null, fight: null } });
+          await t.game('act', 'cast', 0.5, 0.02, 1);
+          await t.game('act', 'finishAnim');
+          const q = await t.state();
+          if (q.fish.flight && q.fish.flight.bank) bankSkips++;
+          if (q.fish.phase === 'snag') bankSnags++;
+        }
+        t.equal([bankSkips, bankSnags], [10, 0], 'weedless shoreline bank-skips remain forgiving with 0 snags (CD-WF1-07)');
+      } else {
+        // Mobile popper hint also omits "(or Enter)"
+        await t.game('setState', { fish: { phase: 'aim', lureP: null, bite: null, fight: null } });
+        await t.game('act', 'lure', 'popper', 'shad');
+        await castTo(t, 0.5, 0.3);
+        const popHint = (await t.state()).derived.status;
+        t.expect(/top|pop/i.test(popHint) && !/\(or Enter\)/i.test(popHint), `mobile popper hint is lure-specific and omits "(or Enter)" (${popHint})`);
+      }
+      await t.game('resume');
+    },
+  },
 ];

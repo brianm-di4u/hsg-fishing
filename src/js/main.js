@@ -23,12 +23,14 @@ const TICK = 1 / 60;
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 const L = { W: 0, H: 0, dpr: 1, portrait: false, wide: true, hud: 56, view: null, map: null, mapKey: '', R: null, SR: null, pts: [] };
-const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false };
+const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false, lastPtr: null };
 G.paused = false;
 
 // ---------- boot ----------
 const mq = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
 const mqDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+const mqCoarse = window.matchMedia ? window.matchMedia('(pointer: coarse)') : null;
+const isTouchModality = () => st.lastPtr === 'touch' || (st.lastPtr !== 'mouse' && !!(mqCoarse && mqCoarse.matches));
 load();
 ui.setNotes((typeof DOCK_NOTES !== 'undefined' ? DOCK_NOTES.notes : [])); // eslint-disable-line no-undef
 ui.setOnModalOpen(flushInputs);
@@ -40,7 +42,7 @@ window.addEventListener('pagehide', () => onBackground(true, true));
 window.addEventListener('pageshow', () => onForeground());
 window.addEventListener('blur', () => onBackground(false, false));
 window.addEventListener('focus', () => onForeground());
-document.addEventListener('pointerdown', () => { st.kbdFocus = false; if (!document.hidden) { if (st.hidden) onForeground(); else resumeAudio(); } }, true);
+document.addEventListener('pointerdown', (e) => { st.kbdFocus = false; if (e.pointerType) st.lastPtr = e.pointerType; if (!document.hidden) { if (st.hidden) onForeground(); else resumeAudio(); } }, true);
 window.addEventListener('keydown', (e) => { if (e.key === 'Tab') st.kbdFocus = true; if (!document.hidden) { if (st.hidden) onForeground(); else resumeAudio(); } }, true);
 mq && mq.addEventListener && mq.addEventListener('change', () => { applySettings(); ui.renderScene(); kick(); });
 mqDark && mqDark.addEventListener && mqDark.addEventListener('change', () => { applySettings(); ui.renderScene(); });
@@ -507,13 +509,31 @@ game.bus.on((type, d) => {
   if (['bite', 'hooked', 'ready', 'cast', 'splash', 'back', 'resolved', 'twitch'].includes(type)) { statusHint(); ui.renderFishbar(); }
 });
 
+function retrieveHint(F) {
+  const lure = LURES[F.lure];
+  const touch = isTouchModality();
+  const tap = touch ? 'Quick tap' : 'Quick tap (or Enter)';
+  const tapL = touch ? 'a quick tap' : 'a quick tap (or Enter)';
+  if (F.lure === 'eggfly') return 'Let the egg fly drift 2–6 ft in the current; hold to lift or mend.';
+  if (F.lure === 'dough') return 'Let the floating dough hover off bottom, or hold to reel in.';
+  if (lure.kind === 'bait') return 'Let live bait sit near the bottom, or hold to reel it in slowly.';
+  if (F.lure === 'dropshot') return `Hold to lift, pause to hover off bottom. ${tap} shakes it in place.`;
+  if (lure.kind === 'bottom') return `Let it sink, then reel-hop and pause. ${tap} pops it off bottom.`;
+  if (lure.kind === 'top') return `Pop and pause on top: ${tapL} chugs it; hold to reel.`;
+  if (lure.kind === 'jerk') return `Twitch-and-pause at 5 ft: ${tapL} darts it; hold to pull deeper.`;
+  if (lure.kind === 'swim') return `Count it down on a pause, then hold to slow-roll deep. ${tap} kicks the tail.`;
+  if (lure.kind === 'tube') return `Let the tube sink, then slow-reel or hop with ${tapL}.`;
+  if (lure.kind === 'crank') return `Hold for a steady dive; pause to float up. ${tap} deflects it.`;
+  if (lure.kind === 'spinner') return `Hold for a steady thump; slow runs deeper. ${tap} flashes the blades.`;
+  return `Hold to reel; let go to pause. ${tap} twitches the lure.`;
+}
 function statusHint() {
   const S = G.S, F = S.fish;
   if (S.scene !== 'fish' || !F) { ui.status(''); return; }
   if (F.msg) { ui.status(F.msg); return; }
   if (F.phase === 'fight' && F.fight) { const f = F.fight; const dirH = (f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading; ui.status(f.jump > 0 ? 'JUMP! Ease off but stay tight.' : f.jumpWindup > 0 ? 'Rising to jump! Get ready to ease off.' : f.lastRun && f.surge > 0 ? 'Boat-side last run! Ease off the reel!' : f.lastRun && f.surgeWindup > 0 ? `Boat-side last run! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.` : f.surge > 0 ? "It's running! Ease off the reel." : f.surgeWindup > 0 ? `Surging! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.` : f.dist >= fishing.SPOOL_WARN ? 'Low line! Steer against the fish before it spools you.' : f.tension > 0.85 ? 'Too much tension: let go of the reel!' : f.tension < 0.15 ? 'Slack line: reel!' : `Pull the rod ${dirH >= 0 ? 'left' : 'right'}, against the fish.`); return; }
   if (F.phase === 'retrieve' && !F.reel && !F.fouled && LURES[F.lure].kind !== 'bait' && (F.stillT || 0) > 3.5) { ui.status('Lure sitting still — hop or twitch it to draw a bite.'); return; }
-  const t = { aim: 'Press and hold on the water, release when the ring is tightest.', flight: '', retrieve: 'Hold to reel; let go to pause. A quick tap (or Enter) twitches the lure.', bite: 'BITE! Tap to set the hook!', fight: 'Keep the marker in GOOD. Pull the rod against the arrow.', landed: '', lost: '', snag: '', back: '' }[F.phase];
+  const t = { aim: 'Press and hold on the water, release when the ring is tightest.', flight: '', retrieve: retrieveHint(F), bite: 'BITE! Tap to set the hook!', fight: 'Keep the marker in GOOD. Pull the rod against the arrow.', landed: '', lost: '', snag: '', back: '' }[F.phase];
   ui.status(t || '');
 }
 

@@ -306,7 +306,7 @@ export const LURES = {
   popper: { name: 'Topwater popper', short: 'Popper', kind: 'top', treble: true, size: 0.95, colors: ['shad', 'chartreuse', 'black/blue'],
     aff: { bass: 0.8, bream: 0.5, temperate: 0.7, pike: 0.6, rough: 0.3 }, tip: 'Surface bait for low light, overcast skies and shallow fish.' },
   dropshot: { name: 'Drop-shot finesse worm', short: 'Drop-shot', kind: 'bottom', single: true, size: 0.9, colors: ['green pumpkin', 'shad'],
-    aff: { bass: 0.95, crappie: 0.4, bream: 0.4, walleye: 0.6, temperate: 0.3, cat: 0.2 }, tip: 'Finesse for deep, clear water. More bites, smaller fish.' },
+    aff: { bass: 0.95, crappie: 0.4, bream: 0.4, walleye: 0.6, temperate: 0.3, cat: 0.2 }, tip: 'Finesse for deep, clear water. Hovers 1.5 ft off bottom; more bites, smaller fish.' },
   jerk: { name: 'Suspending jerkbait', short: 'Jerkbait', kind: 'jerk', treble: true, size: 1.0, colors: ['shad', 'chartreuse'],
     aff: { bass: 0.75, temperate: 0.7, walleye: 0.6, pike: 0.8, crappie: 0.3 }, tip: 'Hangs at about 5 ft. Pause it, or twitch it with a quick tap (Enter on a keyboard).' },
   swim: { name: 'Swimbait', short: 'Swimbait', kind: 'swim', weedless: true, size: 1.25, colors: ['shad', 'chartreuse'],
@@ -316,11 +316,11 @@ export const LURES = {
   crawler: { name: 'Nightcrawler rig', short: 'Nightcrawler', kind: 'bait', single: true, size: 0.85, colors: ['natural'],
     aff: { bass: 0.4, crappie: 0.3, bream: 1, cat: 1, temperate: 0.3, walleye: 0.8, trout: 0.9, rough: 1 }, tip: 'Live bait. Everything eats it; let it sit.' },
   dough: { name: 'Trout dough bait', short: 'Dough bait', kind: 'bait', single: true, size: 0.7, colors: ['natural'],
-    aff: { trout: 1, cat: 0.8, bream: 0.2 }, tip: 'Floating dough for stocked rainbow trout below the dam.' },
+    aff: { trout: 1, cat: 0.8, bream: 0.2 }, tip: 'Floating dough on a bottom leader — hovers 2 ft off bottom for tailrace trout and deep catfish.' },
   waxworm: { name: 'Waxworm', short: 'Waxworm', kind: 'bait', single: true, size: 0.6, colors: ['natural'],
     aff: { trout: 0.9, bream: 0.9, crappie: 0.5 }, tip: 'Small live bait for trout and bream.' },
   eggfly: { name: 'Egg-pattern fly', short: 'Egg fly', kind: 'bait', single: true, size: 0.6, colors: ['natural'],
-    aff: { trout: 1 }, tip: 'Drift it in the tailrace current for trout.' },
+    aff: { trout: 1 }, tip: 'Drift it 2–6 ft deep in the tailrace current for trout.' },
 };
 export const LURE_IDS = Object.keys(LURES);
 export const START_LURES = ['craw', 'jig', 'crankS', 'spinner', 'popper', 'tube', 'crawler'];
