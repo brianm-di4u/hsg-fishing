@@ -241,16 +241,92 @@ export function toast(text, ms = 2600) {
 }
 
 // ---------- modals ----------
+const INERT_SELS = ['#stage', '#hud', '#scenes', '#card', '#mapbar', '#fishbar'];
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+let priorFocus = null;
+let onModalOpen = null;
+export function setOnModalOpen(fn) { onModalOpen = fn; }
+
+function setBackgroundInert(flag) {
+  for (const sel of INERT_SELS) {
+    const el = $(sel);
+    if (el) el.inert = flag;
+  }
+}
+function modalFocusables(m) {
+  return [...m.querySelectorAll(FOCUSABLE)].filter((el) => !el.hidden && !el.closest('[hidden]') && el.getClientRects().length > 0);
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab') return;
+  const m = $('#modal');
+  if (!m || m.hidden) return;
+  const list = modalFocusables(m);
+  if (!list.length) {
+    e.preventDefault();
+    const sheet = m.querySelector('.sheet');
+    if (sheet) try { sheet.focus({ preventScroll: true }); } catch (err) { /* ignore */ }
+    return;
+  }
+  const first = list[0], last = list[list.length - 1], cur = document.activeElement;
+  if (e.shiftKey) {
+    if (cur === first || !m.contains(cur)) {
+      e.preventDefault();
+      try { last.focus({ preventScroll: true }); } catch (err) { /* ignore */ }
+    }
+  } else if (cur === last || !m.contains(cur)) {
+    e.preventDefault();
+    try { first.focus({ preventScroll: true }); } catch (err) { /* ignore */ }
+  }
+});
+
 const isCatchLocked = () => G.S.ui.modal === 'catch' || !!(G.S.fish && G.S.fish.phase === 'landed');
 export function showModal(html, cls = '') {
   if (cls !== 'catch' && isCatchLocked()) return;
+  const m = $('#modal');
+  const alreadyOpen = !m.hidden && !!G.S.ui.modal;
+  if (!alreadyOpen) {
+    const ae = document.activeElement;
+    priorFocus = ae && ae !== document.body && !m.contains(ae) ? ae : null;
+  }
+  if (onModalOpen) onModalOpen();
   stopAllContinuous();
-  const m = $('#modal'); m.innerHTML = `<div class="sheet ${cls}" role="dialog" aria-modal="true">${html}</div>`; m.hidden = false;
+  m.innerHTML = `<div class="sheet ${cls}" role="dialog" aria-modal="true" tabindex="-1">${html}</div>`;
+  const sheet = m.querySelector('.sheet');
+  const heading = sheet && sheet.querySelector('h2');
+  if (sheet && heading) {
+    if (!heading.id) heading.id = 'modal-title';
+    sheet.setAttribute('aria-labelledby', heading.id);
+  }
+  setBackgroundInert(true);
+  m.hidden = false;
   clearToast(); status('');
   G.S.ui.modal = cls || 'modal';
-  const b = pickFocus(m); if (b) try { b.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+  const b = pickFocus(m) || sheet;
+  if (b) try { b.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
 }
-export function closeModal() { const m = $('#modal'); m.hidden = true; m.innerHTML = ''; G.S.ui.modal = null; }
+export function closeModal(restoreFocus = true) {
+  const m = $('#modal');
+  const wasOpen = !m.hidden || !!G.S.ui.modal;
+  const prev = priorFocus;
+  priorFocus = null;
+  m.hidden = true;
+  m.innerHTML = '';
+  G.S.ui.modal = null;
+  setBackgroundInert(false);
+  if (!wasOpen || !restoreFocus) return;
+  const sc = G.S && G.S.scene;
+  let target = null;
+  if (sc === 'fish') {
+    target = $('#cv') || $('#action');
+  } else if (prev && prev.isConnected && !prev.disabled && !prev.closest('[hidden]')) {
+    target = prev;
+  } else if (sc === 'map') {
+    target = $('#cv');
+  } else {
+    target = pickFocus($('#scene-' + sc));
+  }
+  if (target) try { target.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+}
 
 export function catchCard(fish) {
   const S = G.S; const sp = SPECIES[fish.sp]; const J = S.profile.journal.species[fish.sp];

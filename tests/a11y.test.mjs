@@ -490,25 +490,24 @@ export const tests = [
       s = await t.state();
       t.equal([s.scene, s.event.over], ['results', true], 'resumed weigh-in finishes cleanly to results');
 
-      // Flow 2A: While catchCard is open (phase === 'landed'), #btn-menu, #btn-help, '?', Escape, and 'l' cannot dismiss or overwrite it
+      // Flow 2A: While catchCard is open (phase === 'landed'), #hud is inert (blocking focus escape) and programmatic #btn-menu, #btn-help, '?', Escape, and 'l' cannot dismiss or overwrite it
       await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 23, hour: 10 * 60, weather: { sky: 'clear' }, settings: { motion: 'full' } });
       await fishAt(t, 'h-docks');
       await hookFish(t, 'largemouth', 3.25);
       await t.game('act', 'land');
       await waitFor(t, (q) => q.ui.modal === 'catch', 3000, 'catch card open');
-      await t.page.locator('#btn-menu').focus();
-      await t.page.keyboard.press('Enter');
-      s = await t.state();
-      t.equal([s.scene, s.ui.modal, s.fish.phase], ['fish', 'catch', 'landed'], '#btn-menu Enter does not overwrite catchCard with pause');
+      const focusBlocked = await t.page.evaluate(() => {
+        const m = document.getElementById('modal');
+        document.getElementById('btn-menu').focus();
+        const afterMenu = m.contains(document.activeElement);
+        document.getElementById('btn-help').focus();
+        const afterHelp = m.contains(document.activeElement);
+        return { hudInert: document.getElementById('hud').inert === true, afterMenu, afterHelp };
+      });
+      t.equal(focusBlocked, { hudInert: true, afterMenu: true, afterHelp: true }, '#hud is inert while catchCard is open and focus stays inside #modal');
       await t.page.evaluate(() => document.getElementById('btn-menu').click());
       s = await t.state();
       t.equal([s.scene, s.ui.modal, s.fish.phase], ['fish', 'catch', 'landed'], '#btn-menu click does not overwrite catchCard with pause');
-      if (t.viewport === 'desktop') {
-        await t.page.locator('#btn-help').focus();
-        await t.page.keyboard.press('Enter');
-        s = await t.state();
-        t.equal([s.scene, s.ui.modal, s.fish.phase], ['fish', 'catch', 'landed'], '#btn-help Enter does not dismiss catchCard');
-      }
       await t.page.evaluate(() => document.getElementById('btn-help').click());
       s = await t.state();
       t.equal([s.scene, s.ui.modal, s.fish.phase], ['fish', 'catch', 'landed'], '#btn-help click does not dismiss catchCard');
@@ -622,6 +621,138 @@ export const tests = [
         return [p0, q.ui.catchPending, q.scene, q.fish, q.ui.modal];
       });
       t.equal(rQuit, [true, false, 'title', null, null], 'quit cancels pending st.catchT');
+    },
+  },
+  {
+    name: 'modal inert containment, Tab trap, focus restoration, and Spacebar guard',
+    async run(t) {
+      const INERT_IDS = ['stage', 'hud', 'scenes', 'card', 'mapbar', 'fishbar'];
+      const inertState = () => t.page.evaluate((ids) => ids.map((id) => !!document.getElementById(id).inert), INERT_IDS);
+      const modalMeta = () => t.page.evaluate(() => {
+        const sheet = document.querySelector('#modal .sheet');
+        const h2 = sheet && sheet.querySelector('h2');
+        const lbl = sheet && sheet.getAttribute('aria-labelledby');
+        return {
+          role: sheet && sheet.getAttribute('role'),
+          ariaModal: sheet && sheet.getAttribute('aria-modal'),
+          labelledBy: lbl,
+          headingId: h2 && h2.id,
+          headingText: lbl && document.getElementById(lbl) ? document.getElementById(lbl).textContent.trim() : null,
+        };
+      });
+
+      // 1. On scene-map: Pause sets inert on all 6 background siblings, links aria-labelledby to .sheet h2, traps Tab/Shift+Tab, and restores priorFocus on close
+      await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 41, hour: 10 * 60, weather: { sky: 'clear' } });
+      await t.page.locator('#btn-menu').focus();
+      await t.page.locator('#btn-menu').click();
+      await waitFor(t, (q) => q.ui.modal === 'pause', 2000, 'pause modal opened from #btn-menu');
+      t.equal(await inertState(), [true, true, true, true, true, true], 'all 6 background regions are inert when Pause is open');
+      const pm = await modalMeta();
+      t.equal([pm.role, pm.ariaModal, !!pm.labelledBy, pm.labelledBy === pm.headingId, pm.headingText], ['dialog', 'true', true, true, 'Paused'], 'Pause dialog links aria-labelledby to .sheet h2');
+      // Shift+Tab from first button wraps to last button (Quit to title); forward Tab wraps back to first (Resume)
+      t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.dataset.act), 'closeModal', 'Resume starts focused in Pause');
+      await t.page.keyboard.press('Shift+Tab');
+      t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.dataset.act), 'quit', 'Shift+Tab wraps from first to last button inside Pause');
+      await t.page.keyboard.press('Tab');
+      t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.dataset.act), 'closeModal', 'Tab wraps from last back to first button inside Pause');
+      // Tabbing through all buttons stays strictly inside #modal
+      for (let i = 0; i < 8; i++) {
+        await t.page.keyboard.press('Tab');
+        t.equal(await t.page.evaluate(() => document.getElementById('modal').contains(document.activeElement)), true, `Tab step ${i + 1} stays inside #modal`);
+      }
+      await t.page.keyboard.press('Escape');
+      await waitFor(t, (q) => q.ui.modal === null, 2000, 'pause closed by Escape');
+      t.equal(await inertState(), [false, false, false, false, false, false], 'inert cleared on all 6 background regions after closing Pause');
+      t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.id), 'btn-menu', 'closing Pause on map restores priorFocus (#btn-menu)');
+
+      // 2. On scene-fish: Tackle Box traps Tab, preserves inert across pickLure re-render, flushes held inputs, returns focus to #cv on close, and Space casts cleanly
+      await fishAt(t, 'h-docks');
+      await castTo(t, 0.5, 0.35);
+      // Hold Space (reel) and open Tackle Box via button click -> flushInputs clears F.reel
+      await t.page.focus('#cv');
+      await t.page.keyboard.down(' ');
+      await waitFor(t, (q) => q.fish.reel === true, 2000, 'reeling before Tackle Box');
+      await t.page.locator('#fishbar [data-act="lureMenu"]').click();
+      let s = await waitFor(t, (q) => q.ui.modal === 'tackle', 2000, 'tackle modal open');
+      await t.page.keyboard.up(' ');
+      t.equal(s.fish.reel, false, 'opening modal flushes held reel input');
+      t.equal(await inertState(), [true, true, true, true, true, true], 'all 6 regions inert when Tackle Box is open');
+      const tm = await modalMeta();
+      t.equal([tm.labelledBy === tm.headingId, tm.headingText], [true, 'Tackle box'], 'Tackle Box links aria-labelledby to .sheet h2');
+      // Pick a lure color (which re-calls showModal while already open) -> inert remains true
+      await t.page.locator('#modal [data-act="pickLure"]').first().click();
+      t.equal(await inertState(), [true, true, true, true, true, true], 'inert stays true across pickLure refresh');
+      await t.page.keyboard.press('Shift+Tab');
+      t.equal(await t.page.evaluate(() => document.getElementById('modal').contains(document.activeElement)), true, 'Shift+Tab stays trapped inside Tackle Box');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+      await waitFor(t, (q) => q.ui.modal === null, 2000, 'tackle modal closed');
+      t.equal(await inertState(), [false, false, false, false, false, false], 'inert cleared after Tackle Box closes');
+      t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.id), 'cv', 'closing Tackle Box on scene-fish returns focus to #cv');
+
+      // 3. Spacebar guard on scene-fish: mouse click on #btn-sound/.seg returns focus to #cv; a mouse-focused (:focus-visible === false) non-#action button does NOT hijack Spacebar; keyboard Tab (:focus-visible === true) DOES allow Space on the button
+      await t.game('setState', { fish: { phase: 'aim', lureP: null, fight: null, bite: null } });
+      const soundBefore = (await t.state()).settings.sound;
+      await t.page.locator('#btn-sound').click();
+      const soundAfterClick = (await t.state()).settings.sound;
+      t.equal(soundAfterClick, !soundBefore, 'mouse click toggled sound');
+      t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.id), 'cv', 'mouse click on #btn-sound returns focus to #cv on scene-fish');
+      await t.page.locator('#fishbar [data-act="speed"][data-v="fast"]').click();
+      t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.id), 'cv', 'mouse click on .seg speed returns focus to #cv on scene-fish');
+      // Verify :focus-visible Spacebar guard directly using a mouse-clicked non-#action button (focus-visible === false)
+      await t.page.evaluate(() => {
+        const b = document.createElement('button');
+        b.id = 'test-mouse-btn';
+        b.type = 'button';
+        b.textContent = 'x';
+        b.style.cssText = 'position:fixed;left:4px;top:4px;width:44px;height:44px;z-index:20;';
+        window.__testMouseBtnClicks = 0;
+        b.addEventListener('click', () => { window.__testMouseBtnClicks++; });
+        document.getElementById('hud').appendChild(b);
+      });
+      await t.page.locator('#test-mouse-btn').click();
+      const btnFocus = await t.page.evaluate(() => {
+        const b = document.getElementById('test-mouse-btn');
+        return { focused: document.activeElement === b, focusVisible: b.matches(':focus-visible'), clicks: window.__testMouseBtnClicks };
+      });
+      t.equal(btnFocus, { focused: true, focusVisible: false, clicks: 1 }, 'mouse-clicked button has focus without :focus-visible');
+      await t.page.keyboard.down(' ');
+      await t.game('act', 'chargeAt', 0.44);
+      await t.page.keyboard.up(' ');
+      s = await waitFor(t, (q) => q.fish.phase === 'flight' || q.fish.phase === 'retrieve', 3000, 'Space casts instead of hijacking non-focus-visible button');
+      t.equal(await t.page.evaluate(() => window.__testMouseBtnClicks), 1, 'Space did not click non-:focus-visible button');
+      await t.page.evaluate(() => { const b = document.getElementById('test-mouse-btn'); if (b) b.remove(); delete window.__testMouseBtnClicks; });
+      await waitFor(t, (q) => q.fish.phase === 'retrieve', 3000, 'lure landed');
+      // Keyboard Tab to #btn-sound sets :focus-visible -> Space activates #btn-sound
+      if (t.viewport === 'desktop') {
+        await t.page.focus('#cv');
+        let reachedSound = false;
+        for (let i = 0; i < 15; i++) {
+          await t.page.keyboard.press('Tab');
+          if (await t.page.evaluate(() => document.activeElement && document.activeElement.id === 'btn-sound')) { reachedSound = true; break; }
+        }
+        t.equal(reachedSound, true, 'keyboard Tab reaches #btn-sound');
+        const vis = await t.page.evaluate(() => document.getElementById('btn-sound').matches(':focus-visible'));
+        t.equal(vis, true, 'keyboard-tabbed #btn-sound matches :focus-visible');
+        await t.page.keyboard.press(' ');
+        s = await t.state();
+        t.equal(s.settings.sound, soundBefore, 'Space activates keyboard-tabbed (:focus-visible) #btn-sound');
+      }
+
+      // 4. Catch card traps Tab strictly inside #modal, links aria-labelledby to species h2, and returns focus to #cv on resolve
+      await hookFish(t, 'largemouth', 3.5);
+      await t.game('act', 'land');
+      await waitFor(t, (q) => q.ui.modal === 'catch', 3000, 'catch card opened');
+      t.equal(await inertState(), [true, true, true, true, true, true], 'all 6 regions inert during catchCard');
+      const cm = await modalMeta();
+      t.equal([cm.labelledBy === cm.headingId, cm.headingText], [true, 'Largemouth bass'], 'catchCard links aria-labelledby to species h2');
+      for (let i = 0; i < 6; i++) {
+        await t.page.keyboard.press('Tab');
+        t.equal(await t.page.evaluate(() => document.getElementById('modal').contains(document.activeElement)), true, `catchCard Tab ${i + 1} stays inside #modal`);
+      }
+      await t.page.locator('#modal [data-act="keep"]').click();
+      await waitFor(t, (q) => q.ui.modal === null, 2000, 'catchCard closed');
+      t.equal(await inertState(), [false, false, false, false, false, false], 'inert cleared after catchCard closes');
+      t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.id), 'cv', 'closing catchCard on scene-fish returns focus to #cv');
     },
   },
 ];

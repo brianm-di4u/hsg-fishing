@@ -19,7 +19,7 @@ const TICK = 1 / 60;
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 const L = { W: 0, H: 0, dpr: 1, portrait: false, wide: true, hud: 56, view: null, map: null, mapKey: '', R: null, SR: null, pts: [] };
-const st = { raf: 0, last: 0, acc: 0, paused: false, t: 0, sel: null, keys: {}, ptr: null, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '' };
+const st = { raf: 0, last: 0, acc: 0, paused: false, t: 0, sel: null, keys: {}, ptr: null, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false };
 G.paused = false;
 
 // ---------- boot ----------
@@ -27,6 +27,7 @@ const mq = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduc
 const mqDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 load();
 ui.setNotes((typeof DOCK_NOTES !== 'undefined' ? DOCK_NOTES.notes : [])); // eslint-disable-line no-undef
+ui.setOnModalOpen(flushInputs);
 applySettings();
 resize();
 window.addEventListener('resize', () => { resize(); resizeGL(); ui.renderScene(); kick(); });
@@ -34,8 +35,8 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) onBac
 window.addEventListener('pagehide', () => onBackground(true));
 window.addEventListener('blur', () => onBackground(false));
 window.addEventListener('focus', () => onForeground());
-document.addEventListener('pointerdown', () => { if (!document.hidden) resumeAudio(); }, true);
-window.addEventListener('keydown', () => { if (!document.hidden) resumeAudio(); }, true);
+document.addEventListener('pointerdown', () => { st.kbdFocus = false; if (!document.hidden) resumeAudio(); }, true);
+window.addEventListener('keydown', (e) => { if (e.key === 'Tab') st.kbdFocus = true; if (!document.hidden) resumeAudio(); }, true);
 mq && mq.addEventListener && mq.addEventListener('change', () => { applySettings(); ui.renderScene(); kick(); });
 mqDark && mqDark.addEventListener && mqDark.addEventListener('change', () => { applySettings(); ui.renderScene(); });
 ui.renderScene();
@@ -43,7 +44,7 @@ kick();
 // three.js and the 3D scenes load after first paint; the 2D renderer covers until (or unless) they're ready
 setTimeout(() => { initGL().then(() => { resize(); kick(); }); loadPlates().then(() => { if (['journal', 'weighin', 'results', 'campaign'].includes(G.S.scene)) { ui.renderScene(); if (G.S.scene === 'journal') ui.paintJournal(); } kick(); }); }, 0);
 
-function releaseHeldInputs() {
+function flushInputs() {
   st.ptr = null;
   st.btnPtr = null;
   st.downAt = 0;
@@ -55,11 +56,11 @@ function releaseHeldInputs() {
     F.reel = false;
     F.charge = null;
     fishing.setRod(0);
-    if (had && G.S.scene === 'fish') { ui.renderFishbar(); statusHint(); }
+    if (had && G.S.scene === 'fish' && !G.S.ui.modal) { ui.renderFishbar(); statusHint(); }
   }
 }
 function onBackground(immediate = false) {
-  releaseHeldInputs();
+  flushInputs();
   suspendAudio(immediate);
 }
 function onForeground() {
@@ -353,13 +354,13 @@ function forceResolveLanded() {
 function goScene(name) {
   const S = G.S;
   forceResolveLanded();
-  ui.closeModal();
+  ui.closeModal(false);
   if ((name === 'map' || name === 'fish' || name === 'briefing' || name === 'weighin' || name === 'results') && !S.event) name = 'title';
   if (name === 'fish' && !S.fish) name = 'map';
   if (['help', 'settings', 'journal'].includes(name) && !['help', 'settings', 'journal'].includes(S.scene)) st.back = S.scene;
   const leaving = S.scene !== name;
   if (leaving && !['help', 'settings', 'journal'].includes(name)) ui.clearToast();
-  if (leaving) stopAllContinuous();
+  if (leaving) { flushInputs(); stopAllContinuous(); }
   S.scene = name;
   if (name !== 'fish') stopDrag();
   if (name !== 'map') stopMotor();
@@ -372,7 +373,7 @@ function newGame(o = {}) {
   const S = G.S;
   if (o.seed != null) G.rng.state = o.seed;
   clearCatchTimer();
-  ui.closeModal(); S.fish = null; st.sel = null; ui.UI.cardFor = null; ui.UI.wi = null; S.resume = null;
+  ui.closeModal(false); S.fish = null; st.sel = null; ui.UI.cardFor = null; ui.UI.wi = null; S.resume = null;
   game.startEvent({ mode: o.mode, chapter: o.mode === 'campaign' ? (o.chapter || 'ch1') : o.chapter, lake: o.lake, month: o.month, tier: o.tier, seed: o.seed, weather: o.weather, hour: o.hour });
   if (o.start && !S.day.snow) launch(); else goScene('briefing');
   return S.event.name;
@@ -389,7 +390,7 @@ function afterAction() {
 function doEndDay() {
   const S = G.S; if (!S.day || S.day.done) return;
   forceResolveLanded();
-  ui.closeModal(); S.fish = null; S.day.run = null; stopAllContinuous();
+  ui.closeModal(false); S.fish = null; S.day.run = null; flushInputs(); stopAllContinuous();
   game.endDay();
   ui.UI.wi = { step: 0, t: 0, done: false };
   if (S.ui.reduced) finishWeigh();
@@ -449,6 +450,9 @@ function statusHint() {
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
   const a = b.dataset.act; sfx.click(); doAct(a, b.dataset);
+  if (G.S.scene === 'fish' && !G.S.ui.modal && e.detail > 0 && b.classList.contains('seg')) {
+    try { cv.focus({ preventScroll: true }); } catch (err) { /* ignore */ }
+  }
 });
 document.addEventListener('input', (e) => {
   const el = e.target; if (el.dataset && el.dataset.set === 'volume') { G.S.settings.volume = +el.value; applySettings(); save(); }
@@ -479,7 +483,7 @@ function doAct(a, ds = {}) {
     case 'fishHere': { if (S.scene !== 'map' || !S.day || S.day.done) break; const sp = getLake(S.day.lake).spot(S.day.boat.at); const c = game.canFish(sp.id); if (!c.ok) { ui.toast(c.why); break; } fishing.enterSpot(sp); FX.line.init = false; ui.UI.cardFor = null; st.sel = null; goScene('fish'); break; }
     case 'closeCard': selectPoint(null, false); try { cv.focus({ preventScroll: true }); } catch (e) { /* ignore */ } break;
     case 'scan': { const f = game.scan(); if (!f.length) ui.toast('Sonar scan: nothing new here.'); afterAction(); break; }
-    case 'endDay': ui.closeModal(); doEndDay(); break;
+    case 'endDay': ui.closeModal(false); doEndDay(); break;
     case 'leave': if (S.fish && ['aim', 'back'].includes(S.fish.phase)) { S.fish = null; goScene('map'); afterAction(); } break;
     case 'speed': if (S.fish) { S.fish.speed = ds.v; ui.renderFishbar(); } break;
     case 'lureMenu': if (catchLocked()) break; ui.lureMenu(); break;
@@ -491,7 +495,7 @@ function doAct(a, ds = {}) {
     case 'finish': { const o = game.finishEvent(); goScene('results'); if (o.champion || o.rank === 1) sfx.cheer(); if (o.stockChoice) stockModal(); break; }
     case 'again': { const E = S.event; newGame({ mode: E.kind, lake: E.lake, month: E.month, tier: E.tier }); break; }
     case 'buy': if (game.buy(ds.id)) ui.toast('Bought!'); ui.renderScene(); break;
-    case 'stock': game.stock(ds.v === 'yes'); ui.closeModal(); ui.renderScene(); ui.toast(ds.v === 'yes' ? 'Thanks: more stripers for Lake Ouachita.' : 'You kept the money.'); break;
+    case 'stock': game.stock(ds.v === 'yes'); ui.closeModal(false); ui.renderScene(); ui.focusScene(); ui.toast(ds.v === 'yes' ? 'Thanks: more stripers for Lake Ouachita.' : 'You kept the money.'); break;
     case 'jtab': ui.UI.journalTab = ds.v; ui.renderScene(); ui.paintJournal(); break;
     case 'set': {
       const s = S.settings; const k = ds.k;
@@ -511,7 +515,12 @@ function updateSoundBtn() { const b = document.getElementById('btn-sound'); if (
 updateSoundBtn();
 document.getElementById('btn-menu').addEventListener('click', () => { if (catchLocked()) return; doAct('pause'); });
 document.getElementById('btn-help').addEventListener('click', () => { if (catchLocked()) return; doAct('go', { to: 'help' }); });
-document.getElementById('btn-sound').addEventListener('click', () => doAct('mute'));
+document.getElementById('btn-sound').addEventListener('click', (e) => {
+  doAct('mute');
+  if (G.S.scene === 'fish' && !G.S.ui.modal && e.detail > 0) {
+    try { cv.focus({ preventScroll: true }); } catch (err) { /* ignore */ }
+  }
+});
 
 // ---------- pointer input ----------
 const toLocal = (px, py) => (gl3dSpot() ? (screenToSpot(px, py) || { x: -1, y: -1 }) : { x: (px - L.R.x) / L.R.w, y: (py - L.R.y) / L.R.h });
@@ -553,6 +562,12 @@ fishbar.addEventListener('pointerup', (e) => { if (st.btnPtr === e.pointerId) { 
 fishbar.addEventListener('pointercancel', (e) => { if (st.btnPtr === e.pointerId) { st.btnPtr = null; pUp(); } });
 
 // ---------- keyboard ----------
+function buttonDeferSpace() {
+  const ae = document.activeElement;
+  if (!ae || ae.tagName !== 'BUTTON' || ae.id === 'action') return false;
+  if (!st.kbdFocus) return false;
+  try { return ae.matches(':focus-visible'); } catch (e) { return true; }
+}
 window.addEventListener('keydown', (e) => {
   const S = G.S; const k = e.key;
   if (k === 'Escape') {
@@ -578,8 +593,8 @@ window.addEventListener('keydown', (e) => {
     if (k === 'Enter' && document.activeElement === cv && st.sel) { selectPoint(st.sel); return; }
   }
   if (S.scene === 'fish' && S.fish) {
-    const F = S.fish; const tag = document.activeElement && document.activeElement.tagName;
-    if (k === ' ' || k === 'Spacebar') { if (tag === 'BUTTON' && document.activeElement.id !== 'action') return; e.preventDefault(); if (!e.repeat) pDown(0, 0, true, e.timeStamp); return; }
+    const F = S.fish;
+    if (k === ' ' || k === 'Spacebar') { if (buttonDeferSpace()) return; e.preventDefault(); if (!e.repeat) pDown(0, 0, true, e.timeStamp); return; }
     if (k === 'Enter' && (F.phase === 'bite' || F.phase === 'retrieve')) { e.preventDefault(); fishing.setHook(); return; }
     if (k === 'l' || k === 'L') { if (!catchLocked()) ui.lureMenu(); return; }
     if (k === '1' || k === '2' || k === '3') { F.speed = ['slow', 'med', 'fast'][+k - 1]; ui.renderFishbar(); return; }
@@ -592,7 +607,7 @@ window.addEventListener('keydown', (e) => {
 });
 window.addEventListener('keyup', (e) => {
   const S = G.S; if (S.scene !== 'fish' || !S.fish || S.ui.modal) return;
-  if (e.key === ' ' || e.key === 'Spacebar') { const tag = document.activeElement && document.activeElement.tagName; if (tag === 'BUTTON' && document.activeElement.id !== 'action') return; e.preventDefault(); pUp(e.timeStamp); }
+  if (e.key === ' ' || e.key === 'Spacebar') { if (buttonDeferSpace()) return; e.preventDefault(); pUp(e.timeStamp); }
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') fishing.setRod(0);
 });
 
