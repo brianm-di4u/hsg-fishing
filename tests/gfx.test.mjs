@@ -629,4 +629,53 @@ export const tests = [
       t.equal(s.gfx.spot.coverBatches.sharedTextures, 3, 'returning to h-docks reuses all 3 shared procedural shore textures cleanly');
     },
   },
+  {
+    name: '3D live cover handles: attached coverAbove/coverSubmerged, underwater culling, and noRefl exclusion (W3-P-N02)',
+    url: 'index.html?q=high',
+    async run(t) {
+      // 1. Hamilton Docks (above-water boathouses + seawalls): live attached cover -> coverAbove populated, culled in underwater pass and restored
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'stained' } });
+      await ready3d(t);
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(3);
+      let s = await t.state();
+      const clDock = s.gfx.spot && s.gfx.spot.coverLive;
+      t.expect(!!clDock && clDock.attached && clDock.aboveAttached && clDock.submergedAttached, `h-docks cover, coverAbove & coverSubmerged live-attached to scene (${JSON.stringify(clDock)})`);
+      t.expect(clDock.aboveMeshes >= 3 && clDock.aboveMeshes <= 4 && clDock.submergedMeshes === 0, `h-docks populates coverAbove (${clDock.aboveMeshes}) and leaves coverSubmerged empty (${clDock.submergedMeshes})`);
+      t.equal(clDock.noReflSubmerged, true, 'coverSubmerged registered in scene.userData.noRefl');
+      await castTo(t, 0.48, 0.36);
+      await t.game('act', 'reel', true);
+      await t.waitFrames(3);
+      s = await t.state();
+      t.equal(s.gfx.spot.uw.coverAboveHidden, true, 'renderUnderwater() hides live coverAbove during scissor pass');
+      t.equal(s.gfx.spot.uw.coverSubmergedVis, true, 'renderUnderwater() keeps coverSubmerged visible during scissor pass');
+      t.equal(s.gfx.spot.coverLive.aboveVisible, true, 'coverAbove visibility restored cleanly after renderUnderwater()');
+      await t.game('act', 'reel', false);
+      await t.game('scene', 'map');
+
+      // 2. Submerged brush spot (h-hatch): populates coverSubmerged, leaves coverAbove empty
+      await fishAt(t, 'h-hatch');
+      await t.waitFrames(3);
+      s = await t.state();
+      const clBrush = s.gfx.spot && s.gfx.spot.coverLive;
+      t.expect(!!clBrush && clBrush.attached && clBrush.submergedMeshes >= 1 && clBrush.aboveMeshes === 0, `h-hatch populates coverSubmerged (${clBrush && clBrush.submergedMeshes}) and leaves coverAbove empty (${clBrush && clBrush.aboveMeshes})`);
+      t.equal(clBrush.noReflSubmerged, true, 'h-hatch coverSubmerged excluded from planar reflection pass');
+      await t.game('act', 'leave');
+
+      // 3. Laydown cove (c-laydown) & dam face (o-dam)
+      await quick(t, { lake: 'catherine', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await ready3d(t);
+      await fishAt(t, 'c-laydown');
+      await t.waitFrames(2);
+      s = await t.state();
+      t.expect(s.gfx.spot.coverLive.submergedMeshes >= 1 && s.gfx.spot.coverLive.aboveMeshes === 0, `c-laydown places laydowns in coverSubmerged (${JSON.stringify(s.gfx.spot.coverLive)})`);
+
+      await quick(t, { lake: 'ouachita', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await ready3d(t);
+      await fishAt(t, 'o-dam');
+      await t.waitFrames(2);
+      s = await t.state();
+      t.expect(s.gfx.spot.coverLive.aboveMeshes >= 1 && s.gfx.spot.coverLive.submergedMeshes === 0, `o-dam places damFace in coverAbove (${JSON.stringify(s.gfx.spot.coverLive)})`);
+    },
+  },
 ];
