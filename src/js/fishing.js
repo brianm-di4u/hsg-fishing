@@ -86,7 +86,7 @@ export function enterSpot(spot) {
   const lure = prev && lures.includes(prev.lure) ? prev.lure : lures[0];
   S.fish = {
     spot: spot.id, phase: 'aim', lure, color: prev ? prev.color : LURES[lure].colors[0], speed: prev ? prev.speed : 'med',
-    aim: { x: 0.5, y: 0.45 }, charge: null, lureP: null, flight: null, reel: false, rod: 0, wet: 0, grassT: 0, fouled: false,
+    aim: { x: 0.5, y: 0.45 }, charge: null, lureP: null, flight: null, reel: false, rod: 0, wet: 0, stillT: 0, grassT: 0, fouled: false,
     bite: null, fight: null, catch: null, msg: null, msgT: 0, follow: null, forced: null, t: 0, lastAcc: null,
   };
   S.scene = 'fish';
@@ -104,13 +104,16 @@ const ctxFor = (F, x, y, depth, speed, nearCover) => {
     clarity: D.weather.clarity, air: airTemp(D.weather, D.clock), spot, lure: F.lure, color: F.color, speed,
     lureDepth: depth, bottom: sceneFor(spot).bottom(x, y), nearCover, eagle: D.eagle && D.eagle.spot === spot.id,
     gen: genAt(D.gen, D.clock), pressure: D.spots[spot.id] ? D.spots[spot.id].pressure : 0, stocking: !!S.profile.stocking,
+    stillT: F.stillT || 0,
   };
 };
 export function oddsHere(over = {}) {
   const F = G.S.fish; const x = over.x ?? 0.5, y = over.y ?? 0.5;
   const sc = sceneFor(getLake(G.S.day.lake).spot(F.spot));
   const depth = over.depth ?? sc.bottom(x, y) * 0.9;
-  return biteTable({ ...ctxFor(F, x, y, depth, over.speed || F.speed, over.nearCover ?? sc.coverAt(x, y, depth).near), ...over.ctx });
+  const ctx = ctxFor(F, x, y, depth, over.speed || F.speed, over.nearCover ?? sc.coverAt(x, y, depth).near);
+  if (over.stillT != null) ctx.stillT = over.stillT;
+  return biteTable({ ...ctx, ...over.ctx });
 }
 
 // ---------- aim and cast ----------
@@ -143,7 +146,7 @@ export function cast(x, y, acc = 1) {
   ly = clamp(ly, 0.03, 0.9);
   F.lastAcc = Math.round(acc * 100) / 100;
   F.flight = { x0: ROD.x, y0: ROD.y, x1: lx, y1: ly, t: 0, dur: 0.45 + 0.45 * d / maxD, bank };
-  F.phase = 'flight'; F.wet = 0; F.grassT = 0; F.fouled = false; F.follow = null; F.reel = false;
+  F.phase = 'flight'; F.wet = 0; F.stillT = 0; F.grassT = 0; F.fouled = false; F.follow = null; F.reel = false;
   S.day.casts++;
   bus.emit('cast', F.flight);
   return true;
@@ -223,9 +226,12 @@ function retrieve(dt) {
   const lure = LURES[F.lure]; const p = F.lureP;
   F.wet += dt;
   if (F.reel) {
+    F.stillT = 0;
     const v = SPEEDS[F.speed] / FT;
     const dx = BOAT.x - p.x, dy = BOAT.y - p.y, d = Math.hypot(dx, dy) || 1;
     p.x += (dx / d) * v * dt; p.y += (dy / d) * v * dt;
+  } else {
+    F.stillT = (F.stillT || 0) + dt;
   }
   if (sc.current) p.x = clamp(p.x + sc.current * dt * (genAt(D.gen, D.clock) ? 3 : 1), 0.02, 0.98);
   const bottom = sc.bottom(p.x, p.y);
@@ -267,6 +273,7 @@ export function setHook() {
   const S = G.S, F = S.fish; if (!F) return false;
   if (F.phase === 'bite') { startFight(); return true; }
   if (F.phase === 'retrieve') {
+    F.stillT = 0;
     const p = F.lureP; const dx = BOAT.x - p.x, dy = BOAT.y - p.y, d = Math.hypot(dx, dy) || 1;
     p.x += dx / d * 0.03; p.y += dy / d * 0.03; p.depth = Math.max(0, p.depth - 0.8);
     const lure = LURES[F.lure];

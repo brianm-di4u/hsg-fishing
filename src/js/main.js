@@ -146,12 +146,15 @@ function tick(dt) {
   }
   if (S.scene === 'fish' && S.fish && !S.ui.modal) {
     const before = S.fish.phase;
+    const wasStill = before === 'retrieve' && !S.fish.reel && (S.fish.stillT || 0) > 3.5;
     fishing.tickFish(dt);
     const F = S.fish;
     if (F) {
       if (F.phase === 'fight' && F.fight) setDrag(F.fight.tension, true); else stopDrag();
       if (F.reel && (F.phase === 'retrieve' || F.phase === 'fight') && Math.random() < 0.25) sfx.reel();
+      const isStill = F.phase === 'retrieve' && !F.reel && (F.stillT || 0) > 3.5;
       if (before !== F.phase) { ui.renderFishbar(); statusHint(); }
+      else if (wasStill !== isStill) statusHint();
     }
   } else if (S.scene === 'fish' && S.ui.modal) {
     stopDrag();
@@ -497,7 +500,7 @@ game.bus.on((type, d) => {
     case 'arrived': if (S.day.eagle && S.day.eagle.spot === d.id) { game.journalEvent('eagle'); ui.toast('A bald eagle circles here: baitfish below.'); } break;
     default: break;
   }
-  if (['bite', 'hooked', 'ready', 'cast', 'splash', 'back', 'resolved'].includes(type)) { statusHint(); ui.renderFishbar(); }
+  if (['bite', 'hooked', 'ready', 'cast', 'splash', 'back', 'resolved', 'twitch'].includes(type)) { statusHint(); ui.renderFishbar(); }
 });
 
 function statusHint() {
@@ -505,6 +508,7 @@ function statusHint() {
   if (S.scene !== 'fish' || !F) { ui.status(''); return; }
   if (F.msg) { ui.status(F.msg); return; }
   if (F.phase === 'fight' && F.fight) { const f = F.fight; const dirH = (f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading; ui.status(f.jump > 0 ? 'JUMP! Ease off but stay tight.' : f.jumpWindup > 0 ? 'Rising to jump! Get ready to ease off.' : f.lastRun && f.surge > 0 ? 'Boat-side last run! Ease off the reel!' : f.lastRun && f.surgeWindup > 0 ? `Boat-side last run! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.` : f.surge > 0 ? "It's running! Ease off the reel." : f.surgeWindup > 0 ? `Surging! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.` : f.dist >= fishing.SPOOL_WARN ? 'Low line! Steer against the fish before it spools you.' : f.tension > 0.85 ? 'Too much tension: let go of the reel!' : f.tension < 0.15 ? 'Slack line: reel!' : `Pull the rod ${dirH >= 0 ? 'left' : 'right'}, against the fish.`); return; }
+  if (F.phase === 'retrieve' && !F.reel && !F.fouled && LURES[F.lure].kind !== 'bait' && (F.stillT || 0) > 3.5) { ui.status('Lure sitting still — hop or twitch it to draw a bite.'); return; }
   const t = { aim: 'Press and hold on the water, release when the ring is tightest.', flight: '', retrieve: 'Hold to reel; let go to pause. A quick tap (or Enter) twitches the lure.', bite: 'BITE! Tap to set the hook!', fight: 'Keep the marker in GOOD. Pull the rod against the arrow.', landed: '', lost: '', snag: '', back: '' }[F.phase];
   ui.status(t || '');
 }

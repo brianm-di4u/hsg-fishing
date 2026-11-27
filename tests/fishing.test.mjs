@@ -506,4 +506,84 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'active hop-pause beats AFK motionless soaking on artificial lures',
+    viewports: ['desktop'],
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, seed: 37 });
+      await fishAt(t, 'h-hump');
+      await t.game('pause');
+      // 1. Artificial bottom lure (craw) holds full 1.05x post-hop pause peak for 3.5 s, decays smoothly to 0.25x by 8.0 s motionless
+      await t.game('act', 'lure', 'craw', 'green pumpkin');
+      const slow = (await t.game('act', 'odds', { x: 0.5, y: 0.45, depth: 20, speed: 'slow', nearCover: true, stillT: 0 })).total;
+      const pause0 = (await t.game('act', 'odds', { x: 0.5, y: 0.45, depth: 20, speed: 'pause', nearCover: true, stillT: 0 })).total;
+      const pause35 = (await t.game('act', 'odds', { x: 0.5, y: 0.45, depth: 20, speed: 'pause', nearCover: true, stillT: 3.5 })).total;
+      const pause575 = (await t.game('act', 'odds', { x: 0.5, y: 0.45, depth: 20, speed: 'pause', nearCover: true, stillT: 5.75 })).total;
+      const pause8 = (await t.game('act', 'odds', { x: 0.5, y: 0.45, depth: 20, speed: 'pause', nearCover: true, stillT: 8.0 })).total;
+      t.expect(Math.abs(pause0 / slow - 1.05) < 0.005, `craw pause at 0 s holds 1.05x peak (${(pause0 / slow).toFixed(3)})`);
+      t.expect(Math.abs(pause35 - pause0) < 1e-6, 'craw pause holds full 1.05x peak through 3.5 s');
+      t.expect(pause575 < pause0 && pause575 > pause8, `craw pause decays smoothly mid-window (${pause575.toFixed(3)} between ${pause0.toFixed(3)} and ${pause8.toFixed(3)})`);
+      t.expect(Math.abs(pause8 / slow - 0.25) < 0.005, `craw pause decays to 0.25x by 8.0 s motionless (${(pause8 / slow).toFixed(3)})`);
+      // Active hop-pause cadence (1 s slow + 3 s pause) beats 15 s AFK motionless soaking by >= 1.4x
+      const hopAvg = (slow * 1.0 + pause0 * 3.0) / 4.0;
+      let afkSum = 0;
+      for (let i = 0; i < 15; i++) {
+        afkSum += (await t.game('act', 'odds', { x: 0.5, y: 0.45, depth: 20, speed: 'pause', nearCover: true, stillT: i + 0.5 })).total;
+      }
+      const afkAvg = afkSum / 15;
+      t.expect(hopAvg >= afkAvg * 1.4, `active hop-pause (${hopAvg.toFixed(3)}) beats AFK soaking (${afkAvg.toFixed(3)}) by >= 1.4x (${(hopAvg / afkAvg).toFixed(2)}x)`);
+
+      // 2. In-spot retrieve tracks F.stillT, displays hop/twitch nudge past 3.5 s, and resets on reel or twitch
+      await castTo(t, 0.5, 0.35);
+      await t.game('act', 'reel', false);
+      await t.game('step', 180); // 3.0 s motionless
+      let s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      t.expect(s.fish.stillT >= 2.9 && s.fish.stillT <= 3.1, `stillT tracks motionless seconds (${s.fish.stillT.toFixed(2)} s)`);
+      t.expect(!/sitting still/i.test(s.derived.status), 'no motionless nudge before 3.5 s');
+      await t.game('step', 120); // 5.0 s motionless
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      t.expect(s.fish.stillT >= 4.5, `stillT advances past 3.5 s (${s.fish.stillT.toFixed(2)} s)`);
+      t.expect(/hop or twitch/i.test(s.derived.status), `motionless nudge prompts hop or twitch (${s.derived.status})`);
+      // Twitch resets stillT to 0 and clears nudge
+      await t.game('act', 'setHook');
+      s = await t.state();
+      t.equal(s.fish.stillT, 0, 'twitching resets stillT to 0');
+      t.expect(!/sitting still/i.test(s.derived.status), 'twitch clears motionless nudge');
+      // Reeling also resets stillT to 0
+      await t.game('step', 240); // 4.0 s motionless
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      t.expect(s.fish.stillT > 3.5, `stillT climbs again (${s.fish.stillT.toFixed(2)} s)`);
+      await t.game('act', 'reel', true);
+      await t.game('step', 2);
+      s = await t.state();
+      t.equal(s.fish.stillT, 0, 'reeling resets stillT to 0');
+
+      // 3. Natural live/scented baits (crawler, dough, waxworm) retain indefinite soaking with zero decay and no nudge
+      for (const baitId of ['crawler', 'dough', 'waxworm']) {
+        const b0 = (await t.game('act', 'table', {
+          lake: 'catherine', month: 3, Tw: 56, min: 10 * 60, sky: 'clear', clarity: 'stained', air: 62,
+          spot: { type: 'tailrace', depth: 8 }, lure: baitId, color: 'natural', speed: 'pause',
+          lureDepth: 6, bottom: 8, nearCover: true, eagle: false, gen: false, pressure: 0, stocking: false, stillT: 0,
+        })).total;
+        const b15 = (await t.game('act', 'table', {
+          lake: 'catherine', month: 3, Tw: 56, min: 10 * 60, sky: 'clear', clarity: 'stained', air: 62,
+          spot: { type: 'tailrace', depth: 8 }, lure: baitId, color: 'natural', speed: 'pause',
+          lureDepth: 6, bottom: 8, nearCover: true, eagle: false, gen: false, pressure: 0, stocking: false, stillT: 15,
+        })).total;
+        t.expect(b0 > 0 && Math.abs(b15 - b0) < 1e-6, `${baitId} keeps full indefinite soaking at 15 s (${b0.toFixed(3)} vs ${b15.toFixed(3)})`);
+      }
+      await t.game('setState', { fish: { phase: 'aim', lureP: null, bite: null, fight: null } });
+      await t.game('act', 'lure', 'crawler', 'natural');
+      await castTo(t, 0.5, 0.35);
+      await t.game('act', 'reel', false);
+      await t.game('step', 300); // 5.0 s soaking live bait
+      s = await t.state();
+      if (s.fish.phase === 'bite') { await t.game('step', 45); s = await t.state(); }
+      t.expect(!/sitting still/i.test(s.derived.status), 'live bait does not show motionless hop/twitch nudge');
+      await t.game('resume');
+    },
+  },
 ];

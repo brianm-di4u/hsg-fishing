@@ -79,9 +79,17 @@ export function habitatFor(spId, phase) {
 export function isLowLight(min, month) { const s = sunTimes(month); return Math.abs(min - s.rise) <= 75 || Math.abs(min - s.set) <= 75; }
 export function isNight(min, month) { const s = sunTimes(month); return min > s.set + 30 || min < s.rise - 30; }
 
+// Artificial-lure pause decay: hold full 1.05x post-hop pause peak for 3.5 s, then decay smoothly to 0.25x by 8.0 s motionless.
+// True live/scented baits (kind === 'bait') soak indefinitely with zero decay.
+export function pauseDecay(stillT, lureKind) {
+  if (lureKind === 'bait' || !stillT || stillT <= 3.5) return 1;
+  const u = clamp((stillT - 3.5) / 4.5, 0, 1);
+  return 1 - (1 - 0.25 / 1.05) * u;
+}
+
 // Bite contribution table for one moment of a retrieve (MECHANICS §4).
 // ctx: { lake, month, Tw, min, sky, clarity, air, spot:{type, depth}, lure, color, speed:'slow'|'med'|'fast'|'pause',
-//        lureDepth, bottom, nearCover, eagle, gen, pressure, stocking }
+//        lureDepth, bottom, nearCover, eagle, gen, pressure, stocking, stillT }
 export function biteTable(ctx) {
   const ab = ABUNDANCE[ctx.lake] || {};
   const lure = LURES[ctx.lure];
@@ -121,7 +129,10 @@ export function biteTable(ctx) {
     const prefKey = lure.kind === 'bait' ? 'bait' : g === 'trout' ? 'trout' : g === 'crappie' ? 'crappie' : g === 'temperate' ? 'temperate' : g === 'pike' ? 'pike' : phase;
     const pref = SPEED_PREF[prefKey] || [1, 1, 1];
     let V;
-    if (ctx.speed === 'pause') V = (lure.kind === 'bottom' || lure.kind === 'bait' || lure.kind === 'jerk') ? pref[0] * 1.05 : pref[0] * 0.6;
+    if (ctx.speed === 'pause') {
+      V = (lure.kind === 'bottom' || lure.kind === 'bait' || lure.kind === 'jerk') ? pref[0] * 1.05 : pref[0] * 0.6;
+      V *= pauseDecay(ctx.stillT || 0, lure.kind);
+    }
     else V = pref[{ slow: 0, med: 1, fast: 2 }[ctx.speed] ?? 1];
     if (ctx.lake === 'ouachita' && ctx.spot.type === 'brush' && (ctx.speed === 'slow' || ctx.speed === 'pause')) V *= 1.4;
     const C = ctx.nearCover && g !== 'temperate' ? 1.6 : 1;
