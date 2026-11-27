@@ -358,7 +358,7 @@ function build(o) {
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, camera, sky, hemi, sun, terrain, bank, trees, fol, cover, coverInfo, groundingInfo, damInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fishMesh: null, fishSp: null, fitKey: '', toLake, lastLight: null, lastRect: null, lastW: 0, lastH: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, camera, sky, hemi, sun, terrain, bank, trees, fol, cover, coverInfo, groundingInfo, damInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, fishMesh: null, fishSp: null, fitKey: '', toLake, lastLight: null, lastRect: null, lastW: 0, lastH: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 function makeRangeArc(sc, shoreZ) {
@@ -668,8 +668,10 @@ export function renderSpot3D(o) {
     cam.aspect = o.W / o.H;
     const hfov = portrait ? 62 : 58; const rAsp = o.R.w / o.R.h; const vfov = 2 * Math.atan(Math.tan(hfov * Math.PI / 360) / rAsp) * 180 / Math.PI;
     cam.fov = clamp(vfov * (o.H / o.R.h), 30, 110); // the full-screen fov that gives this fov inside the rect
-    cam.position.set(portrait ? 0.3 : 0.42, portrait ? 2.3 : 2.25, portrait ? 1.1 : 2.7);
-    s.look0 = new THREE.Vector3(0, portrait ? -0.7 : 0.15, -15); s.look = s.look0.clone(); s.fov0 = cam.fov; s.zoom = 0;
+    // Subtle portrait bow/camera right/lower offset keeps bow, bottom-left UNDERWATER inset, and bottom-right radial gauge clear
+    s.boat.position.set(portrait ? 0.42 : 0.15, portrait ? -0.18 : 0, portrait ? 2.55 : 2.2);
+    cam.position.set(portrait ? 0.25 : 0.42, portrait ? 2.28 : 2.25, portrait ? 1.15 : 2.7);
+    s.look0 = new THREE.Vector3(0, portrait ? -0.7 : 0.15, -15); s.look = s.look0.clone(); s.fov0 = cam.fov; s.zoom = 0; s.fightYaw = 0;
     cam.lookAt(s.look0);
     cam.updateProjectionMatrix();
     const offX = (o.W / 2) - (o.R.x + o.R.w / 2), offY = (o.H / 2) - (o.R.y + o.R.h / 2);
@@ -677,10 +679,24 @@ export function renderSpot3D(o) {
     s.portrait = portrait;
   }
   s.lastRect = o.R; s.lastW = o.W; s.lastH = o.H;
-  // punch in on a jumping fish, ease back afterwards
-  { const fi = F && F.phase === 'fight' && F.fight; const want = fi && fi.jump > 0 && !o.reduced ? 1 : 0; s.zoom += (want - s.zoom) * Math.min(1, o.dt * (want ? 6 : 2.5));
-    const cam = s.camera; let tgt = s.look0;
-    if (fi && s.zoom > 0.001) { const [X, Z] = toW(fi.x, fi.y); tgt = s.look0.clone().lerp(V.a.set(X, 0.8, Z), 0.75 * s.zoom); }
+  // smooth ±22° horizontal fight-camera yaw follow (disabled in reduced-motion) + jump punch-in
+  { const fi = F && F.phase === 'fight' && F.fight;
+    const cam = s.camera;
+    const MAX_YAW = 22 * Math.PI / 180;
+    let wantYaw = 0;
+    if (fi && !o.reduced) {
+      const [fX, fZ] = toW(fi.x, fi.y);
+      const baseYaw = Math.atan2(s.look0.x - cam.position.x, -(s.look0.z - cam.position.z));
+      const fishYaw = Math.atan2(fX - cam.position.x, Math.max(0.5, cam.position.z - fZ));
+      wantYaw = clamp(fishYaw - baseYaw, -MAX_YAW, MAX_YAW);
+    }
+    if (o.reduced) s.fightYaw = 0;
+    else s.fightYaw = (s.fightYaw || 0) + (wantYaw - (s.fightYaw || 0)) * Math.min(1, o.dt * (fi ? 5 : 3.5));
+    const dx0 = s.look0.x - cam.position.x, dz0 = s.look0.z - cam.position.z;
+    const cy = Math.cos(s.fightYaw), sy = Math.sin(s.fightYaw);
+    let tgt = V.c.set(cam.position.x + dx0 * cy - dz0 * sy, s.look0.y, cam.position.z + dx0 * sy + dz0 * cy);
+    const want = fi && fi.jump > 0 && !o.reduced ? 1 : 0; s.zoom += (want - s.zoom) * Math.min(1, o.dt * (want ? 6 : 2.5));
+    if (fi && s.zoom > 0.001) { const [X, Z] = toW(fi.x, fi.y); tgt = tgt.clone().lerp(V.a.set(X, 0.8, Z), 0.75 * s.zoom); }
     cam.lookAt(tgt); const f = s.fov0 * (1 - 0.55 * s.zoom); if (Math.abs(cam.fov - f) > 0.01) { cam.fov = f; cam.updateProjectionMatrix(); } cam.updateMatrixWorld(); }
   const lt = lightFor(o.clock, o.month, o.weather, { mist: (o.month <= 3 || o.month >= 10) && o.clock < 9 * 60 });
   if (s.terrain) { applyLight(s.terrain.material, lt, s.envTime); s.terrain.material.uniforms.fogD.value = 0.00045 * lt.fogDensity; }
@@ -905,11 +921,41 @@ export function spotDebug() {
       skyClearanceFull: crestSy / S3.lastH,
     };
   }
+  let bowBox = null;
+  if (S3.boat && S3.lastRect && S3.lastW > 0 && S3.lastH > 0) {
+    S3.boat.updateMatrixWorld(true);
+    const invCam = S3.camera.matrixWorldInverse;
+    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, cnt = 0;
+    const R0 = S3.lastRect;
+    S3.boat.traverse((obj) => {
+      if (!obj.isMesh || !obj.geometry || !obj.geometry.attributes.position) return;
+      const pos = obj.geometry.attributes.position;
+      const step = Math.max(1, Math.floor(pos.count / 120));
+      for (let i = 0; i < pos.count; i += step) {
+        V.a.fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld);
+        V.b.copy(V.a).applyMatrix4(invCam);
+        if (V.b.z > -0.25) continue;
+        V.a.project(S3.camera);
+        if (V.a.z < -1 || V.a.z > 1) continue;
+        const sx = (V.a.x + 1) / 2 * S3.lastW;
+        const sy = (1 - V.a.y) / 2 * S3.lastH;
+        if (sy < R0.y || sy > R0.y + R0.h - 2) continue;
+        if (sx < minX) minX = sx;
+        if (sx > maxX) maxX = sx;
+        if (sy < minY) minY = sy;
+        if (sy > maxY) maxY = sy;
+        cnt++;
+      }
+    });
+    if (cnt > 0) bowBox = { minX: Math.round(minX * 10) / 10, maxX: Math.round(maxX * 10) / 10, minY: Math.round(minY * 10) / 10, maxY: Math.round(maxY * 10) / 10 };
+  }
   return {
     vis: S3.line.visible,
     a: [p[0], p[1], p[2]],
     b: [p[p.length - 3], p[p.length - 2], p[p.length - 1]],
     cam: S3.camera.position.toArray(),
+    fightYawDeg: Math.round(((S3.fightYaw || 0) * 180 / Math.PI) * 100) / 100,
+    bowBox,
     envTime: S3.envTime,
     animTime: S3.animTime,
     sprayActive: S3.spray.activeCount(),

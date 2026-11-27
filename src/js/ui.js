@@ -340,7 +340,7 @@ export function toast(text, ms = 2600, opts = {}) {
 }
 
 // ---------- modals ----------
-const INERT_SELS = ['#stage', '#hud', '#scenes', '#card', '#mapbar', '#fishbar'];
+const INERT_SELS = ['#stage', '#hud', '#scenes', '#card', '#mapbar', '#fishbar', '#btn-uw'];
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 let priorFocus = null;
 let onModalOpen = null;
@@ -638,7 +638,7 @@ R.help = () => `<div class="page help"><header class="page-h"><button class="btn
     <tr><td>Fight</td><td>Hold to reel; move mouse or hold Pull Left/Right pads to steer (even while easing off)</td><td>Hold Space; Left/Right arrows</td></tr>
     <tr><td>Lure / speed</td><td>Buttons</td><td>L · 1 2 3</td></tr>
     <tr><td>Map / pause</td><td>Map button / menu</td><td>Esc · M mutes</td></tr></tbody></table></section>
-  <section class="card"><h3>The fight</h3><p>Keep the tension marker in the <b>GOOD</b> zone. Too long in <b>DANGER</b> snaps the line; too long in <b>SLACK</b> and the fish throws the hook. When a bass <b>jumps</b>, ease off but stay tight. Pull the rod <b>against</b> the way the fish swims (the arrow beside it) to tire it faster.</p></section>
+  <section class="card"><h3>The fight</h3><p>Keep the tension marker in the <b>GOOD</b> zone. Too long in <b>DANGER</b> snaps the line; too long in <b>SLACK</b> and the fish throws the hook. When a bass <b>jumps</b>, ease off but stay tight. Pull the rod <b>against</b> the way the fish swims (follow the <b>PULL</b> cue beside it) to tire it faster.</p></section>
   <section class="card"><h3>Reading the water</h3><p>Fish follow water temperature: crappie move shallow from about 56°F, bass and bream a few degrees warmer, catfish warmest. Outside their spawn, fish hold deep or on brush. Summer heat pushes fish deep at midday; dawn and dusk bring them up. Clear water favors natural colors; muddy water favors chartreuse, black/blue and lures that thump. Treble hooks snag brush and foul in grass; weedless baits don't. Keep the lure at the fish's depth: the sonar strip shows the bottom and your lure.</p>
     <p class="sm"><b>Game estimates:</b> water temperatures, fish weights, spawn windows beyond the sourced crappie values, bite odds and the generation schedule are game logic. Spots, ramps, events, payouts, tournament rules and anglers are fictional. Lake facts, climate normals, species lists and statewide limits come from the project's research files.</p></section>
   <section class="card"><h3>Rules</h3><p>Tournaments: five black bass, culling allowed; late check-in costs 1 lb a minute and more than 15 minutes forfeits that day's weight and big fish (DQ); ties break by big fish, and identical bags share rank. Free Fish uses Arkansas statewide limits. ${esc(LIMITS_TEXT)}</p></section>

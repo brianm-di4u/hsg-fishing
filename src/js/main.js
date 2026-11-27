@@ -23,7 +23,7 @@ const TICK = 1 / 60;
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 const L = { W: 0, H: 0, dpr: 1, portrait: false, wide: true, hud: 56, view: null, map: null, mapKey: '', R: null, SR: null, pts: [] };
-const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false, lastPtr: null, mapLabels: [], mapExclusions: null, routePreview: null, mapPins: [] };
+const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false, lastPtr: null, uwExpanded: false, mapLabels: [], mapExclusions: null, routePreview: null, mapPins: [] };
 G.paused = false;
 
 // ---------- boot ----------
@@ -112,7 +112,8 @@ function resize() {
   const mapBottom = L.wide ? 0 : 64;
   L.view = makeView({ x: 6, y: L.hud + 4, w: L.W - 12, h: L.H - L.hud - mapBottom - 10 }, L.portrait);
   if (L.wide) { L.R = { x: 0, y: L.hud, w: L.W - 330, h: L.H - L.hud }; L.SR = { x: L.W - 320, y: L.hud + 10, w: 310, h: 200 }; }
-  else { const bottom = 220; L.R = { x: 0, y: L.hud, w: L.W, h: L.H - L.hud - bottom }; L.SR = { x: 8, y: L.H - bottom + 4, w: L.W - 16, h: 82 }; }
+  else { const bottom = 228; L.R = { x: 0, y: L.hud, w: L.W, h: L.H - L.hud - bottom }; L.SR = { x: 8, y: L.H - bottom + 4, w: L.W - 16, h: 90 }; }
+  if (L.H >= 700) st.uwExpanded = false;
   L.mapKey = '';
 }
 
@@ -171,20 +172,40 @@ function tick(dt) {
   }
 }
 
+function syncUwBtn(show, expanded) {
+  const el = document.getElementById('btn-uw');
+  if (!el) return;
+  if (!show) { el.hidden = true; return; }
+  el.hidden = false;
+  const txt = expanded ? 'Hide cam' : 'Underwater';
+  if (el.textContent !== txt) el.textContent = txt;
+  el.setAttribute('aria-expanded', String(!!expanded));
+  el.setAttribute('aria-label', expanded ? 'Hide underwater camera inset' : 'Show underwater camera inset');
+  el.style.left = `${L.R.x + 8}px`;
+  el.style.bottom = `${Math.max(8, L.H - (L.R.y + L.R.h) + (expanded ? 96 : 8))}px`;
+}
 function render(dt) {
   const S = G.S, sc = S.scene;
   ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
-  if (sc === 'map' && S.day) drawMapScene(dt);
+  if (sc === 'map' && S.day) { syncUwBtn(false, false); drawMapScene(dt); }
   else if (sc === 'fish' && S.fish && gl3dSpot()) {
-    const D = S.day;
-    const uw = S.settings.uwcam === false ? null : L.wide ? { x: L.R.x + 14, y: L.R.y + L.R.h - 190, w: 270, h: 176 } : { x: L.R.x + 8, y: L.R.y + L.R.h - 122, w: 168, h: 112 };
+    const D = S.day, F = S.fish;
+    const uwPhase = !!((F.phase === 'retrieve' && F.lureP) || (F.phase === 'fight' && F.fight && !(F.fight.jump > 0)));
+    const uwAllowed = S.settings.uwcam !== false && uwPhase;
+    const uwCollapse = L.H < 700;
+    const uwCompact = !L.wide || L.H < 700;
+    const uwRect = uwCompact
+      ? { x: L.R.x + 8, y: L.R.y + L.R.h - 90, w: 128, h: 82 }
+      : { x: L.R.x + 14, y: L.R.y + L.R.h - 190, w: 270, h: 176 };
+    const uw = uwAllowed && (!uwCollapse || st.uwExpanded) ? uwRect : null;
+    syncUwBtn(uwAllowed && uwCollapse, st.uwExpanded);
     renderSpot3D({ lakeId: D.lake, spotId: S.fish.spot, month: D.month, clock: D.clock, weather: D.weather, R: L.R, W: L.W, H: L.H, dt, reduced: S.ui.reduced, fish: S.fish, gen: game.generating(), underwater: uw });
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
     drawSpot(ctx, L.R, L.SR, dt, { dpr: L.dpr, reduced: S.ui.reduced, overlay: { project: spotToScreen, underwater: underwaterRect() } });
   }
-  else if (sc === 'fish' && S.fish) { ctx.fillStyle = '#0E2233'; ctx.fillRect(0, 0, L.W, L.H); drawSpot(ctx, L.R, L.SR, dt, { dpr: L.dpr, reduced: S.ui.reduced }); }
-  else if (sc === 'weighin' || sc === 'results') { drawWeighIn(ctx, L.W, L.H, st.t, S.ui.reduced); if (sc === 'results' && winning()) confetti(); }
-  else drawTitle(ctx, L.W, L.H, st.t, S.ui.reduced || sc !== 'title');
+  else if (sc === 'fish' && S.fish) { syncUwBtn(false, false); ctx.fillStyle = '#0E2233'; ctx.fillRect(0, 0, L.W, L.H); drawSpot(ctx, L.R, L.SR, dt, { dpr: L.dpr, reduced: S.ui.reduced }); }
+  else if (sc === 'weighin' || sc === 'results') { syncUwBtn(false, false); drawWeighIn(ctx, L.W, L.H, st.t, S.ui.reduced); if (sc === 'results' && winning()) confetti(); }
+  else { syncUwBtn(false, false); drawTitle(ctx, L.W, L.H, st.t, S.ui.reduced || sc !== 'title'); }
   if (sc === 'fish' && S.fish && S.fish.phase === 'fight') statusHint();
   if (sc === 'map' || sc === 'fish') {
     const h = JSON.stringify([S.day && S.day.clock, S.day && S.day.boat.at, S.day && S.day.livewell.length, S.day && S.day.culled.length, S.fish && S.fish.phase]);
@@ -564,8 +585,9 @@ function goScene(name) {
   const leaving = prev !== name;
   if (leaving && !['help', 'settings', 'journal'].includes(name)) {
     ui.clearToast(!['map', 'fish'].includes(name));
-    if (name !== 'fish') dropSpot();
+    if (name !== 'fish') { dropSpot(); st.uwExpanded = false; }
   }
+  if (name !== 'fish') syncUwBtn(false, false);
   if (leaving) { flushInputs(); stopAllContinuous(); }
   if (leaving && (name === 'title' || name === 'campaign')) { dropMap(); st.glDrawn = ''; }
   S.scene = name;
@@ -685,8 +707,22 @@ game.bus.on((type, d) => {
 function retrieveHint(F) {
   const lure = LURES[F.lure];
   const touch = isTouchModality();
-  const tap = touch ? 'Quick tap' : 'Quick tap (or Enter)';
-  const tapL = touch ? 'a quick tap' : 'a quick tap (or Enter)';
+  if (touch) {
+    if (F.lure === 'eggfly') return 'Let egg fly drift 2–6 ft in current; hold to lift.';
+    if (F.lure === 'dough') return 'Let dough hover off bottom, or hold to reel.';
+    if (lure.kind === 'bait') return 'Let live bait sit near bottom, or hold to reel.';
+    if (F.lure === 'dropshot') return 'Hold to lift, pause to hover. Quick tap shakes it.';
+    if (lure.kind === 'bottom') return 'Sink, then reel-hop and pause. Quick tap hops it.';
+    if (lure.kind === 'top') return 'Pop and pause on top: quick tap chugs; hold reels.';
+    if (lure.kind === 'jerk') return 'Twitch and pause at 5 ft: quick tap darts it.';
+    if (lure.kind === 'swim') return 'Pause to sink, hold to slow-roll. Quick tap kicks.';
+    if (lure.kind === 'tube') return 'Let tube sink; slow-reel or quick tap to hop.';
+    if (lure.kind === 'crank') return 'Hold to dive; pause to float up. Quick tap deflects.';
+    if (lure.kind === 'spinner') return 'Hold to reel; slow runs deeper. Quick tap flashes.';
+    return 'Hold to reel; pause to drop. Quick tap twitches.';
+  }
+  const tap = 'Quick tap (or Enter)';
+  const tapL = 'a quick tap (or Enter)';
   if (F.lure === 'eggfly') return 'Let the egg fly drift 2–6 ft in the current; hold to lift or mend.';
   if (F.lure === 'dough') return 'Let the floating dough hover off bottom, or hold to reel in.';
   if (lure.kind === 'bait') return 'Let live bait sit near the bottom, or hold to reel it in slowly.';
@@ -704,9 +740,10 @@ function statusHint() {
   const S = G.S, F = S.fish;
   if (S.scene !== 'fish' || !F) { ui.status(''); return; }
   if (F.msg) { ui.status(F.msg); return; }
-  if (F.phase === 'fight' && F.fight) { const f = F.fight; const dirH = (f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading; ui.status(f.jump > 0 ? 'JUMP! Ease off but stay tight.' : f.jumpWindup > 0 ? 'Rising to jump! Get ready to ease off.' : f.lastRun && f.surge > 0 ? 'Boat-side last run! Ease off the reel!' : f.lastRun && f.surgeWindup > 0 ? `Boat-side last run! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.` : f.surge > 0 ? "It's running! Ease off the reel." : f.surgeWindup > 0 ? `Surging! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.` : f.dist >= fishing.SPOOL_WARN ? 'Low line! Steer against the fish before it spools you.' : f.tension > 0.85 ? 'Too much tension: let go of the reel!' : f.tension < 0.15 ? 'Slack line: reel!' : `Pull the rod ${dirH >= 0 ? 'left' : 'right'}, against the fish.`); return; }
-  if (F.phase === 'retrieve' && !F.reel && !F.fouled && LURES[F.lure].kind !== 'bait' && (F.stillT || 0) > 3.5) { ui.status('Lure sitting still — hop or twitch it to draw a bite.'); return; }
-  const t = { aim: 'Press and hold on the water, release when the ring is tightest.', flight: '', retrieve: retrieveHint(F), bite: 'BITE! Tap to set the hook!', fight: 'Keep the marker in GOOD. Pull the rod against the arrow.', landed: '', lost: '', snag: '', back: '' }[F.phase];
+  const touch = isTouchModality();
+  if (F.phase === 'fight' && F.fight) { const f = F.fight; const dirH = (f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading; ui.status(f.jump > 0 ? 'JUMP! Ease off but stay tight.' : f.jumpWindup > 0 ? 'Rising to jump! Get ready to ease off.' : f.lastRun && f.surge > 0 ? 'Boat-side last run! Ease off the reel!' : f.lastRun && f.surgeWindup > 0 ? `Boat-side last run! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.` : f.surge > 0 ? "It's running! Ease off the reel." : f.surgeWindup > 0 ? `Surging! Ease off and pull ${dirH >= 0 ? 'left' : 'right'}.` : f.dist >= fishing.SPOOL_WARN ? (touch ? 'Low line! Steer against the fish.' : 'Low line! Steer against the fish before it spools you.') : f.tension > 0.85 ? 'Too much tension: let go of the reel!' : f.tension < 0.15 ? 'Slack line: reel!' : `Pull the rod ${dirH >= 0 ? 'left' : 'right'}, against the fish.`); return; }
+  if (F.phase === 'retrieve' && !F.reel && !F.fouled && LURES[F.lure].kind !== 'bait' && (F.stillT || 0) > 3.5) { ui.status(touch ? 'Lure sitting still — hop or twitch it.' : 'Lure sitting still — hop or twitch it to draw a bite.'); return; }
+  const t = { aim: touch ? 'Hold on the water, release on the tight ring.' : 'Press and hold on the water, release when the ring is tightest.', flight: '', retrieve: retrieveHint(F), bite: 'BITE! Tap to set the hook!', fight: 'Keep tension in GOOD. Follow the PULL cue.', landed: '', lost: '', snag: '', back: '' }[F.phase];
   ui.status(t || '');
 }
 
@@ -749,6 +786,7 @@ function doAct(a, ds = {}) {
     case 'scan': { const f = game.scan(); if (!f.length) ui.toast('Sonar scan: nothing new here.'); afterAction(); break; }
     case 'endDay': ui.closeModal(false); doEndDay(); break;
     case 'leave': if (S.fish && ['aim', 'back'].includes(S.fish.phase)) { S.fish = null; goScene('map'); afterAction(); } break;
+    case 'toggleUw': st.uwExpanded = !st.uwExpanded; kick(); break;
     case 'speed': if (S.fish) { S.fish.speed = ds.v; ui.renderFishbar(); } break;
     case 'lureMenu': if (catchLocked() || !fishing.canSwapLure()) break; ui.lureMenu(); break;
     case 'livewell': if (catchLocked()) break; ui.livewellDrawer(); break;
@@ -797,7 +835,15 @@ function applyNonMouseRod() {
 }
 function pDown(px, py, fromButton, at = performance.now()) {
   const S = G.S, F = S.fish; if (!F || S.ui.modal) return;
-  if (F.phase === 'aim') { if (!fromButton) { const p = toLocal(px, py); if (!p || p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1) return; fishing.aimAt(p.x, p.y); } fishing.beginCharge(true, at); }
+  if (F.phase === 'aim') {
+    if (!fromButton) {
+      if (px < L.R.x || px > L.R.x + L.R.w || py < L.R.y || py > L.R.y + L.R.h) return;
+      const p = toLocal(px, py);
+      if (!p || p.y > 1.08) return;
+      fishing.aimAt(p.x, p.y);
+    }
+    fishing.beginCharge(true, at);
+  }
   else if (F.phase === 'bite') fishing.setHook();
   else if (F.phase === 'retrieve' || F.phase === 'fight') { F.reel = true; st.downAt = performance.now(); if (F.phase === 'fight' && !fromButton) rodFrom(px); }
   ui.renderFishbar(); statusHint(); kick();
@@ -996,7 +1042,7 @@ function isIdle() {
 }
 function rects() {
   const r = (sel) => { const el = document.querySelector(sel); if (!el || el.hidden) return null; const b = el.getBoundingClientRect(); return b.width ? { x: b.x, y: b.y, w: b.width, h: b.height } : null; };
-  return { water: L.R, sonar: L.SR, points: L.pts.map((p) => ({ id: p.id, x: p.x, y: p.y })), action: r('#action'), steerLeft: r('#steer-left'), steerRight: r('#steer-right'), card: r('#card'), mapbar: r('#mapbar'), portrait: L.portrait, wide: L.wide,
+  return { water: L.R, sonar: L.SR, points: L.pts.map((p) => ({ id: p.id, x: p.x, y: p.y })), action: r('#action'), steerLeft: r('#steer-left'), steerRight: r('#steer-right'), uwBtn: r('#btn-uw'), underwater: underwaterRect(), fishHud: clone(FX.hud), card: r('#card'), mapbar: r('#mapbar'), portrait: L.portrait, wide: L.wide,
     mapOverlay: { labels: st.mapLabels, exclusions: st.mapExclusions, routePreview: st.routePreview, pins: st.mapPins },
     toScreen: G.S.fish ? null : null };
 }

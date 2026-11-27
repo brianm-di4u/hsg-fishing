@@ -1155,4 +1155,177 @@ export const tests = [
       await t.shot('09c-aim-range-arc');
     },
   },
+  {
+    name: 'open-water cast clamp, portrait fight yaw/chevron/gauge, SONAR clearance, and portrait underwater inset (W2-S3-03)',
+    async run(t) {
+      // 1. Open-water out-of-range clicks beyond [0,1] clamp along cast bearing to maxD=0.95 (no silent cast wall)
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 79 });
+      await fishAt(t, 'h-channel');
+      await waitFor(t, (q) => q.gfx && q.gfx.spot && q.gfx.spot.aimRing, 15000, '3D open-water spot ready');
+      let lay = await t.game('act', 'layout');
+      const farWater = await toScreen(t, 0.72, -0.45);
+      t.expect(farWater && farWater[0] > lay.water.x && farWater[0] < lay.water.x + lay.water.w && farWater[1] > lay.water.y && farWater[1] < lay.water.y + lay.water.h, `far open-water point projects inside water rect (${farWater && farWater.map(Math.round)})`);
+      if (t.viewport === 'mobile') {
+        await t.page.evaluate(([x, y]) => {
+          document.getElementById('cv').dispatchEvent(new PointerEvent('pointerdown', { pointerId: 21, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true }));
+        }, farWater);
+      } else {
+        await t.page.mouse.move(farWater[0], farWater[1]);
+        await t.page.mouse.down();
+      }
+      await t.waitFrames(2);
+      let s = await t.state();
+      const dFar = Math.hypot(s.fish.aim.x - 0.5, s.fish.aim.y - 0.94);
+      t.expect(s.fish.charge != null, 'clicking visible water beyond [0,1] starts charging instead of hitting a silent wall');
+      t.expect(s.fish.aim.x > 0.54 && dFar <= 0.951 && dFar >= 0.88, `out-of-range open-water click clamps along bearing to maxD=0.95 (aim=${s.fish.aim.x.toFixed(3)},${s.fish.aim.y.toFixed(3)}, d=${dFar.toFixed(3)})`);
+      t.expect(s.gfx.spot.aimRing.rangeArcVis, '95 ft dashed range arc lights up on clamped far-water click');
+      if (t.viewport === 'mobile') {
+        await t.page.evaluate(([x, y]) => {
+          document.getElementById('cv').dispatchEvent(new PointerEvent('pointerup', { pointerId: 21, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true }));
+        }, farWater);
+      } else {
+        await t.page.mouse.up();
+      }
+      s = await t.state();
+      t.expect(['flight', 'retrieve'].includes(s.fish.phase), 'releasing clamped far-water click casts cleanly');
+      await t.game('act', 'finishAnim');
+
+      // Clicking/tapping sky above horizon or SONAR strip does NOT start a cast
+      await t.game('setState', { fish: { phase: 'aim', lureP: null, charge: null } });
+      await t.waitFrames(2);
+      const tapOrClick = async (x, y) => {
+        if (t.viewport === 'mobile') await t.tap([x, y]);
+        else await t.page.mouse.click(x, y);
+      };
+      await tapOrClick(lay.water.x + lay.water.w * 0.5, lay.water.y + 4);
+      s = await t.state();
+      t.equal(s.fish.phase, 'aim', 'sky click above horizon does not cast');
+      await tapOrClick(lay.sonar.x + lay.sonar.w * 0.5, lay.sonar.y + lay.sonar.h * 0.5);
+      s = await t.state();
+      t.equal(s.fish.phase, 'aim', 'clicking SONAR strip does not cast');
+
+      // 2. Smooth ±22° horizontal fight-camera yaw follow (disabled in reduced-motion), close-in portrait visibility, opposing clamped chevron, DANGER margin, SONAR clearance
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 83, settings: { motion: 'full' } });
+      await fishAt(t, 'h-hump');
+      await waitFor(t, (q) => q.gfx && q.gfx.spot, 15000, '3D spot ready for fight');
+      await t.game('pause');
+      await hookFish(t, 'largemouth', 5.5);
+      await t.game('setState', { fish: { fight: { dist: 20, stamina: 0.9, tension: 0.55, heading: 1, ang: -0.6, surge: 0.8, surgeMul: 1.4, surgeT: 99, jumpT: 99 } } });
+      await t.game('step', 40); // swing fish hard right within 25 ft
+      await t.waitFrames(18); // let smooth fight yaw follow settle
+      s = await t.state();
+      lay = await t.game('act', 'layout');
+      const fRight = s.fish.fight;
+      const spRight = await toScreen(t, fRight.x, fRight.y);
+      t.expect(s.gfx.spot.fightYawDeg > 4 && s.gfx.spot.fightYawDeg <= 22.05, `fight camera pans smoothly right up to +22 deg (${s.gfx.spot.fightYawDeg} deg)`);
+      t.expect(spRight[0] > lay.water.x + 8 && spRight[0] < lay.water.x + lay.water.w - 8, `close-in right-running fish (${fRight.dist.toFixed(1)} ft) stays inside frustum (fx=${Math.round(spRight[0])} in [${lay.water.x},${lay.water.x + lay.water.w}])`);
+      const chR = lay.fishHud && lay.fishHud.chevron;
+      t.expect(!!chR && chR.label === '< PULL' && chR.pullDir === -1, `opposing fight chevron reads '< PULL' when fish runs right (${JSON.stringify(chR)})`);
+      t.expect(chR.x0 >= lay.water.x + 8 && chR.x1 <= lay.water.x + lay.water.w - 8 && chR.y0 >= lay.water.y + 30 && chR.y1 <= lay.water.y + lay.water.h - 20, `chevron stays clamped inside water rect (${JSON.stringify(chR)})`);
+
+      // Gauge DANGER margin & SONAR bottom border clearance
+      const gg = lay.fishHud && lay.fishHud.gauge;
+      t.expect(!!gg && gg.dangerLabel.right <= lay.water.x + lay.water.w - 8, `DANGER label stays >= 8 px inside right edge (right=${gg && gg.dangerLabel.right}, max=${lay.water.x + lay.water.w - 8})`);
+      if (t.viewport === 'mobile') {
+        t.equal(gg.rad, 52, 'mobile radial gauge uses rad=52');
+        t.expect(gg.marginR >= 28, `mobile radial gauge inward right margin >= 28 px (${gg.marginR} px)`);
+      }
+      const sn = lay.fishHud && lay.fishHud.sonar;
+      t.expect(!!sn && sn.bottomClearance >= 7, `SONAR bottom labels clear bottom border by >= 7 px (${sn && sn.bottomClearance} px)`);
+      if (t.viewport === 'mobile') t.equal(sn.h, 90, 'mobile SONAR height increased to 90 px');
+      await t.shot('59a-fight-portrait-yaw', { wait: false });
+
+      // Swing fish hard left: camera pans left up to -22 deg, chevron flips to 'PULL >'
+      await t.game('setState', { fish: { fight: { dist: 20, stamina: 0.9, tension: 0.55, heading: -1, ang: -2.5, surge: 0.8, surgeMul: 1.4, surgeT: 99, jumpT: 99 } } });
+      await t.game('step', 40);
+      await t.waitFrames(22);
+      s = await t.state();
+      lay = await t.game('act', 'layout');
+      const fLeft = s.fish.fight;
+      const spLeft = await toScreen(t, fLeft.x, fLeft.y);
+      t.expect(s.gfx.spot.fightYawDeg < -4 && s.gfx.spot.fightYawDeg >= -22.05, `fight camera pans smoothly left up to -22 deg (${s.gfx.spot.fightYawDeg} deg)`);
+      t.expect(spLeft[0] > lay.water.x + 8 && spLeft[0] < lay.water.x + lay.water.w - 8, `close-in left-running fish stays inside frustum (fx=${Math.round(spLeft[0])})`);
+      t.equal(lay.fishHud.chevron && lay.fishHud.chevron.label, 'PULL >', "opposing fight chevron flips to 'PULL >' when fish runs left");
+
+      // Reduced-motion disables fight-camera yaw follow while keeping chevron clamped
+      await t.game('setState', { settings: { motion: 'reduced' } });
+      await t.waitFrames(4);
+      s = await t.state();
+      lay = await t.game('act', 'layout');
+      t.equal(s.gfx.spot.fightYawDeg, 0, 'reduced-motion disables fight-camera yaw follow');
+      t.expect(lay.fishHud.chevron && lay.fishHud.chevron.x0 >= lay.water.x + 8 && lay.fishHud.chevron.x1 <= lay.water.x + lay.water.w - 8, 'chevron stays viewport-clamped in reduced motion');
+      await t.game('setState', { settings: { motion: 'full' } });
+
+      // 3. Portrait UNDERWATER inset (128x82 bottom-left above SONAR, clear of bow & gauge) + <700px auto-collapse pill honoring Settings uwcam + <=2-line touch #status hints
+      if (t.viewport === 'mobile') {
+        // Check during straight-ahead retrieve & fight on 390x844
+        await t.game('setState', { fish: { fight: { dist: 40, x: 0.5, y: 0.6, heading: 1, surge: 0 } } });
+        await t.waitFrames(18);
+        s = await t.state();
+        lay = await t.game('act', 'layout');
+        const uw = lay.underwater;
+        const bow = s.gfx.spot.bowBox;
+        t.log(`mobile 390x844 uw=${JSON.stringify(uw)} bow=${JSON.stringify(bow)} gauge=${JSON.stringify(lay.fishHud.gauge)}`);
+        t.expect(!!uw && uw.w === 128 && uw.h === 82, `portrait UNDERWATER is compact 128x82 (${JSON.stringify(uw)})`);
+        t.expect(uw.x === 8 && uw.y > lay.water.y + lay.water.h * 0.5 && uw.y + uw.h <= lay.water.y + lay.water.h, `portrait UNDERWATER docks bottom-left above SONAR, never top-left (${JSON.stringify(uw)})`);
+        t.equal(lay.uwBtn, null, 'toggle pill hidden on >= 700 px height');
+        t.expect(uw.x + uw.w < lay.fishHud.gauge.outerLeft, `portrait UNDERWATER (${uw.x + uw.w}) clears radial gauge (${lay.fishHud.gauge.outerLeft})`);
+        t.expect(!!bow && bow.minX >= uw.x + uw.w, `portrait bow (${JSON.stringify(bow)}) clears UNDERWATER inset right edge (${uw.x + uw.w})`);
+        await t.shot('59c-fight-portrait-straight', { wait: false });
+
+        // Auto-collapse on <700px viewport height (390x660) with 1-tap >=44px toggle pill honoring Settings uwcam
+        await t.page.setViewportSize({ width: 390, height: 660 });
+        await t.waitFrames(4);
+        lay = await t.game('act', 'layout');
+        t.equal(lay.underwater, null, 'UNDERWATER auto-collapses on <700 px viewport height');
+        t.expect(!!lay.uwBtn && lay.uwBtn.w >= 44 && lay.uwBtn.h >= 44 && lay.uwBtn.y > lay.water.y + lay.water.h * 0.5, `1-tap toggle pill appears bottom-left >=44px (${JSON.stringify(lay.uwBtn)})`);
+        await t.shot('59b-uw-collapsed-660', { wait: false });
+        // 1-tap expand
+        await t.page.locator('#btn-uw').tap();
+        await t.waitFrames(3);
+        lay = await t.game('act', 'layout');
+        t.expect(!!lay.underwater && lay.underwater.w === 128 && lay.underwater.h === 82, '1-tap pill expands compact 128x82 UNDERWATER inset');
+        t.equal(await t.page.locator('#btn-uw').getAttribute('aria-expanded'), 'true', 'pill reflects aria-expanded=true');
+        // 1-tap collapse back
+        await t.page.locator('#btn-uw').tap();
+        await t.waitFrames(3);
+        lay = await t.game('act', 'layout');
+        t.equal(lay.underwater, null, 'tapping pill again collapses UNDERWATER inset');
+        // Settings uwcam: false hides both inset and toggle pill
+        await t.game('setState', { settings: { uwcam: false } });
+        await t.waitFrames(3);
+        lay = await t.game('act', 'layout');
+        t.equal([lay.underwater, lay.uwBtn], [null, null], 'Settings uwcam=false hides both UNDERWATER inset and toggle pill');
+        await t.game('setState', { settings: { uwcam: true } });
+        await t.page.setViewportSize({ width: 390, height: 844 });
+        await t.waitFrames(3);
+
+        // Verify ALL touch #status hints wrap to <= 2 lines on 390px mobile and omit '(or Enter)'
+        await t.game('setState', { fish: { phase: 'aim', lureP: null, fight: null, bite: null } });
+        await t.waitFrames(2);
+        const checkStatus2Lines = async (label) => {
+          const m = await t.page.evaluate(() => {
+            const el = document.getElementById('status');
+            const cs = getComputedStyle(el);
+            const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.25;
+            const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+            const h = el.getBoundingClientRect().height;
+            return { text: el.textContent, lines: Math.round(((h - pad) / lh) * 10) / 10, h: Math.round(h), w: Math.round(el.getBoundingClientRect().width) };
+          });
+          t.expect(!/\(or Enter\)/i.test(m.text), `touch #status (${label}) omits '(or Enter)': "${m.text}"`);
+          t.expect(m.lines <= 2.2, `touch #status (${label}) fits in <= 2 lines (${m.lines} lines, ${m.w}x${m.h}px): "${m.text}"`);
+        };
+        await checkStatus2Lines('aim');
+        const allLures = ['craw', 'jig', 'dropshot', 'crankS', 'crankD', 'jerk', 'popper', 'frog', 'spinner', 'swim', 'tube', 'crawler', 'dough', 'waxworm', 'eggfly'];
+        await t.game('setState', { profile: { lures: allLures } });
+        for (const lid of allLures) {
+          await t.game('setState', { fish: { phase: 'aim', lureP: null, fight: null, bite: null } });
+          await t.game('act', 'lure', lid);
+          await castTo(t, 0.5, 0.35);
+          await checkStatus2Lines(`retrieve:${lid}`);
+        }
+      }
+      await t.game('resume');
+    },
+  },
 ];

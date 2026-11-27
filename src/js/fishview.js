@@ -8,7 +8,7 @@ import { makeLine, updateLine, drawLine } from './line.js';
 import { drawFish } from './art.js';
 import { genAt, isNight } from './sim.js';
 
-export const FX = { ripples: [], drops: [], line: makeLine(), lastPhase: null, time: 0 };
+export const FX = { ripples: [], drops: [], line: makeLine(), lastPhase: null, time: 0, hud: { chevron: null, gauge: null, sonar: null, underwater: null } };
 const bgCache = { key: '', cv: null };
 
 const depthCol = (d) => {
@@ -107,6 +107,7 @@ export function drawSpot(ctx, R, SR, dt, opts) {
   const L = getLake(D.lake); const spot = L.spot(F.spot); const sc = sceneFor(spot);
   const gen = genAt(D.gen, D.clock) && spot.type === 'tailrace';
   FX.time += dt;
+  FX.hud.chevron = null; FX.hud.gauge = null; FX.hud.sonar = null; FX.hud.underwater = null;
   if (opts.overlay) { drawSpotHud(ctx, R, SR, F, sc, opts); return; }
   const X = (x) => R.x + x * R.w, Y = (y) => R.y + y * R.h;
   ctx.drawImage(background(sc, R, opts.dpr, D.month, gen, D.weather.clarity), R.x, R.y, R.w, R.h);
@@ -207,9 +208,8 @@ export function drawSpot(ctx, R, SR, dt, opts) {
     }
     updateLine(FX.line, tip, lureS, f.tension, 0.3);
     drawLine(ctx, FX.line, f.tension > 0.85 ? '#FF8A7A' : f.jumpWindup > 0 ? '#F2A541' : 'rgba(246,243,236,0.95)', 1.6);
-    // heading arrow cue (previews nextHeading during surgeWindup)
-    const dir = ((f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading) >= 0 ? 1 : -1;
-    ctx.fillStyle = (f.surge > 0 || f.surgeWindup > 0) ? '#F2A541' : 'rgba(246,243,236,0.9)'; ctx.beginPath(); ctx.moveTo(fx + dir * (len * 0.55 + 18), fy); ctx.lineTo(fx + dir * (len * 0.55), fy - 9); ctx.lineTo(fx + dir * (len * 0.55), fy + 9); ctx.closePath(); ctx.fill();
+    // opposing-action pull cue (previews nextHeading during surgeWindup), clamped inside R
+    drawPullCue(ctx, R, fx, fy, f);
   }
   if (F.phase === 'landed' && F.catch) {
     drawFish(ctx, F.catch.sp, X(0.5), Y(0.62), clamp(R.w * 0.28, 120, 300), { dpr: opts.dpr });
@@ -247,6 +247,46 @@ function drawLureDot(ctx, x, y, F, depth) {
   ctx.globalAlpha = 1;
 }
 
+// Opposing-action fight chevron pill ('< PULL' / 'PULL >'), clamped strictly inside R so close-in portrait fights stay legible.
+function drawPullCue(ctx, R, fx, fy, f) {
+  const steerH = (f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading;
+  const fishDir = steerH >= 0 ? 1 : -1;
+  const pullDir = -fishDir; // pull rod opposite the fish's swim direction
+  const w = 78, h = 26;
+  const padX = Math.min(56, R.w * 0.5 - 2);
+  const cx = clamp(fx + pullDir * 44, R.x + padX, R.x + R.w - padX);
+  const cy = clamp(fy, R.y + 52, R.y + R.h - 44);
+  const hot = f.surge > 0 || f.surgeWindup > 0;
+  const col = hot ? '#F2A541' : '#F6F3EC';
+  ctx.save();
+  ctx.fillStyle = 'rgba(14,34,51,0.88)';
+  roundRect(ctx, cx - w / 2, cy - h / 2, w, h, 13);
+  ctx.fill();
+  ctx.strokeStyle = hot ? '#F2A541' : 'rgba(246,243,236,0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.strokeStyle = col; ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const ax = cx + pullDir * 24;
+  ctx.beginPath();
+  ctx.moveTo(ax - pullDir * 5, cy - 5.5);
+  ctx.lineTo(ax + pullDir * 2.5, cy);
+  ctx.lineTo(ax - pullDir * 5, cy + 5.5);
+  ctx.stroke();
+  ctx.fillStyle = col;
+  ctx.font = '800 12px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('PULL', cx - pullDir * 7, cy + 0.5);
+  ctx.restore();
+  FX.hud.chevron = {
+    fishDir, pullDir,
+    label: pullDir < 0 ? '< PULL' : 'PULL >',
+    cx: Math.round(cx), cy: Math.round(cy),
+    x0: Math.round(cx - w / 2), y0: Math.round(cy - h / 2),
+    x1: Math.round(cx + w / 2), y1: Math.round(cy + h / 2),
+  };
+}
+
 // The HUD layer over the 3D spot: aim hint, bite cue, fight arrow, gauge, sonar.
 function drawSpotHud(ctx, R, SR, F, sc, opts) {
   const pr = opts.overlay.project;
@@ -265,16 +305,15 @@ function drawSpotHud(ctx, R, SR, F, sc, opts) {
   }
   if (F.phase === 'fight' && F.fight) {
     const f = F.fight; const p = pr(f.x, f.y, f.jump > 0 ? -2 : 1);
-    if (p && f.jump <= 0) { // which way the fish is running: a chevron pill beside it (pull the rod the other way)
-      const dir = ((f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading) >= 0 ? 1 : -1; const [fx, fy] = p; const cx = fx + dir * 48, w = 46, h = 22;
-      ctx.fillStyle = 'rgba(14,34,51,0.78)'; roundRect(ctx, cx - w / 2, fy - h / 2, w, h, 11); ctx.fill();
-      ctx.strokeStyle = (f.surge > 0 || f.surgeWindup > 0) ? '#F2A541' : '#F6F3EC'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-      for (const k of [-7, 5]) { const x0 = cx + dir * k; ctx.beginPath(); ctx.moveTo(x0 - dir * 5, fy - 6); ctx.lineTo(x0 + dir * 2, fy); ctx.lineTo(x0 - dir * 5, fy + 6); ctx.stroke(); }
-      ctx.lineCap = 'butt';
+    if (p && f.jump <= 0) {
+      const [fx, fy] = p;
+      drawPullCue(ctx, R, fx, fy, f);
       if (f.jumpWindup > 0) {
         const bp = pr(f.x, f.y, 0);
         if (bp) {
-          const [bx, by] = bp; const q = 1 - clamp(f.jumpWindup / 0.4, 0, 1);
+          const bx = clamp(bp[0], R.x + 44, R.x + R.w - 44);
+          const by = clamp(bp[1], R.y + 52, R.y + R.h - 32);
+          const q = 1 - clamp(f.jumpWindup / 0.4, 0, 1);
           ctx.strokeStyle = 'rgba(242,165,65,0.9)'; ctx.lineWidth = 2.5;
           ctx.beginPath(); ctx.ellipse(bx, by, 12 + q * 22, (12 + q * 22) * 0.42, 0, 0, 7); ctx.stroke();
           ctx.fillStyle = '#F2A541'; ctx.strokeStyle = 'rgba(14,34,51,0.85)'; ctx.lineWidth = 3;
@@ -287,20 +326,27 @@ function drawSpotHud(ctx, R, SR, F, sc, opts) {
   }
   const uw = opts.overlay.underwater;
   if (uw) {
+    FX.hud.underwater = { x: uw.x, y: uw.y, w: uw.w, h: uw.h };
     // sun shafts through clear and stained water (a light overlay on the inset)
     const clar = G.S.day.weather.clarity; if (clar !== 'muddy' && !opts.reduced) { ctx.save(); roundRect(ctx, uw.x, uw.y, uw.w, uw.h, 8); ctx.clip(); ctx.globalCompositeOperation = 'screen';
       for (let i = 0; i < 5; i++) { const x0 = uw.x + uw.w * (0.1 + i * 0.2) + Math.sin(FX.time * 0.4 + i) * 10; const g = ctx.createLinearGradient(0, uw.y, 0, uw.y + uw.h); g.addColorStop(0, `rgba(190,230,230,${clar === 'clear' ? 0.16 : 0.08})`); g.addColorStop(1, 'rgba(190,230,230,0)');
         ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(x0, uw.y); ctx.lineTo(x0 + 18, uw.y); ctx.lineTo(x0 + 46, uw.y + uw.h); ctx.lineTo(x0 + 22, uw.y + uw.h); ctx.closePath(); ctx.fill(); }
       ctx.restore(); }
     ctx.strokeStyle = 'rgba(246,243,236,0.85)'; ctx.lineWidth = 2; roundRect(ctx, uw.x, uw.y, uw.w, uw.h, 8); ctx.stroke();
-    ctx.fillStyle = 'rgba(14,34,51,0.8)'; ctx.fillRect(uw.x + 8, uw.y + 6, 92, 18); ctx.fillStyle = '#F6F3EC'; ctx.font = '700 11px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillText('UNDERWATER', uw.x + 13, uw.y + 19); }
+    const compact = uw.w <= 140;
+    ctx.fillStyle = 'rgba(14,34,51,0.82)'; ctx.fillRect(uw.x + (compact ? 6 : 8), uw.y + (compact ? 5 : 6), compact ? 88 : 92, compact ? 17 : 18);
+    ctx.fillStyle = '#F6F3EC'; ctx.font = '700 11px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillText('UNDERWATER', uw.x + (compact ? 10 : 13), uw.y + (compact ? 17 : 19)); }
   if (SR) drawSonar(ctx, SR, F, sc);
 }
 
 // Radial tension gauge beside the reel (3D view): a 240° arc with hatched SLACK, solid GOOD and striped DANGER
 // zones, each labelled, a marker for the tension, the fish's stamina as an inner ring and the line out in the centre.
 function drawGaugeRadial(ctx, R, f, reduced) {
-  const small = R.w < 600; const rad = small ? 56 : 74; const cx = R.x + R.w - rad - (small ? 18 : 30), cy = R.y + R.h - rad - (small ? 16 : 26);
+  const small = R.w < 600;
+  const rad = small ? 52 : 74;
+  const marginR = small ? 30 : 32;
+  const marginB = small ? 18 : 26;
+  const cx = R.x + R.w - rad - marginR, cy = R.y + R.h - rad - marginB;
   const a0 = Math.PI * 0.75, span = Math.PI * 1.5; const ang = (v) => a0 + clamp(v / 1.1, 0, 1) * span;
   ctx.save();
   ctx.fillStyle = 'rgba(14,34,51,0.78)'; ctx.beginPath(); ctx.arc(cx, cy, rad + 14, 0, 7); ctx.fill();
@@ -321,15 +367,30 @@ function drawGaugeRadial(ctx, R, f, reduced) {
   ctx.save(); ctx.translate(cx, cy); ctx.rotate(a);
   ctx.fillStyle = '#F2A541'; ctx.strokeStyle = '#14283A'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(rad + 9, 0); ctx.lineTo(rad - 22, -7); ctx.lineTo(rad - 22, 7); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
-  // labels
+  // labels (clamped inside R with >= 8 px edge clearance so DANGER never clips the viewport)
   ctx.font = `800 ${small ? 10 : 11}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#F6F3EC';
-  const lab = (t, v, r2) => { const q = ang(v); ctx.fillText(t, cx + Math.cos(q) * r2, cy + Math.sin(q) * r2); };
-  lab('SLACK', 0.03, rad + 4); lab('GOOD', 0.55, rad + 4); lab('DANGER', 1.05, rad + 4);
+  const lab = (t, v, r2) => {
+    const q = ang(v);
+    const tw = ctx.measureText(t).width;
+    const lx = clamp(cx + Math.cos(q) * r2, R.x + tw / 2 + 8, R.x + R.w - tw / 2 - 8);
+    const ly = clamp(cy + Math.sin(q) * r2, R.y + 8, R.y + R.h - 8);
+    ctx.fillText(t, lx, ly);
+    return { text: t, x: Math.round(lx * 10) / 10, y: Math.round(ly * 10) / 10, left: Math.round((lx - tw / 2) * 10) / 10, right: Math.round((lx + tw / 2) * 10) / 10 };
+  };
+  const slackLabel = lab('SLACK', 0.03, rad + 4);
+  const goodLabel = lab('GOOD', 0.55, rad + 4);
+  const dangerLabel = lab('DANGER', 1.05, rad + 4);
   const lowLine = f.dist >= SPOOL_WARN;
   ctx.font = `800 ${small ? 16 : 20}px system-ui, sans-serif`; ctx.fillStyle = lowLine ? '#FF7B6B' : '#F6F3EC'; ctx.fillText(`${Math.round(f.dist)} ft`, cx, cy - 4);
   ctx.font = `600 ${small ? 10 : 11}px system-ui, sans-serif`; ctx.fillStyle = lowLine ? '#FF7B6B' : '#C3D3DF'; ctx.fillText(lowLine ? 'LOW LINE' : 'line out', cx, cy + 13); ctx.fillStyle = '#C3D3DF'; ctx.fillText('TENSION', cx, cy + rad - 2);
   ctx.textBaseline = 'alphabetic';
   ctx.restore();
+  FX.hud.gauge = {
+    cx: Math.round(cx), cy: Math.round(cy), rad, marginR,
+    outerLeft: Math.round(cx - rad - 14), outerRight: Math.round(cx + rad + 14),
+    outerTop: Math.round(cy - rad - 14), outerBottom: Math.round(cy + rad + 14),
+    slackLabel, goodLabel, dangerLabel,
+  };
 }
 
 // Tension gauge: vertical bar with hatched SLACK, GOOD and striped DANGER zones, labels, stamina and distance.
@@ -361,7 +422,7 @@ function drawSonar(ctx, SR, F, sc) {
   const S = G.S;
   ctx.fillStyle = '#0E2233'; roundRect(ctx, SR.x, SR.y, SR.w, SR.h, 10); ctx.fill();
   ctx.strokeStyle = '#2C5677'; ctx.lineWidth = 1.5; ctx.stroke();
-  const pad = 10, ix = SR.x + pad + 38, iw = SR.w - pad * 2 - 42, iy = SR.y + 26, ih = SR.h - 40;
+  const pad = 10, ix = SR.x + pad + 38, iw = SR.w - pad * 2 - 42, iy = SR.y + 24, ih = SR.h - 44;
   ctx.fillStyle = '#F6F3EC'; ctx.font = '700 12px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillText('SONAR', SR.x + pad, SR.y + 17);
   const fighting = F.phase === 'fight' && F.fight;
   const target = fighting ? { x: F.fight.x, y: F.fight.y } : F.lureP || (F.phase === 'aim' ? F.aim : null) || { x: 0.5, y: 0.4 };
@@ -382,8 +443,9 @@ function drawSonar(ctx, SR, F, sc) {
   ctx.fillStyle = '#C3D3DF'; ctx.font = '600 11px system-ui, sans-serif'; ctx.textAlign = 'right';
   const marks = ih < 50 ? [0, scaleD] : [0, scaleD / 2, scaleD];
   for (const d of marks) ctx.fillText(d === scaleD ? `${d} ft` : `${d}`, ix - 4, clamp(DY(d) + 4, iy + 8, iy + ih));
-  ctx.textAlign = 'left';
-  ctx.textAlign = 'left'; ctx.fillText('boat', ix, iy + ih + 12); ctx.textAlign = 'right'; ctx.fillText(fighting ? 'fish' : F.lureP ? 'lure' : 'aim', ix + iw, iy + ih + 12);
+  const labelY = iy + ih + 13;
+  ctx.textAlign = 'left'; ctx.fillText('boat', ix, labelY); ctx.textAlign = 'right'; ctx.fillText(fighting ? 'fish' : F.lureP ? 'lure' : 'aim', ix + iw, labelY);
+  FX.hud.sonar = { x: SR.x, y: SR.y, w: SR.w, h: SR.h, iy, ih, labelY, bottomClearance: (SR.y + SR.h) - labelY };
   // brush/grass marks along the profile
   for (const c of sc.cover) if (c.k === 'brush' || c.k === 'grass') {
     for (let i = 0; i <= N; i++) { const t = i / N; const x = lerp(BOAT.x, target.x, t), y = lerp(BOAT.y, target.y, t); if (Math.hypot(x - c.x, y - c.y) < c.r) { ctx.fillStyle = c.k === 'brush' ? '#5C7A3A' : '#2F8F5B'; const d = prof[i]; ctx.fillRect(ix + t * iw - 2, DY(d) - (c.k === 'brush' ? 14 : 10), 4, c.k === 'brush' ? 14 : 10); } }

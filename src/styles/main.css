@@ -155,9 +155,13 @@ legend { font-weight: 800; margin-bottom: 6px; }
 .btn.action.ph-bite { background: #FF8A7A; animation: pulse 0.3s infinite alternate; }
 .reduced .btn.action.ph-bite { animation: none; }
 @keyframes pulse { to { transform: scale(1.06); } }
-#status { position: fixed; z-index: 4; left: 50%; transform: translateX(-50%); top: calc(var(--hud-h) + 8px); background: rgba(14, 34, 51, 0.88); color: #F6F3EC; padding: 8px 14px; border-radius: 10px; font-weight: 600; max-width: min(92vw, 640px); text-align: center; pointer-events: none; }
+#status { position: fixed; z-index: 4; left: 50%; transform: translateX(-50%); top: calc(var(--hud-h) + 8px); background: rgba(14, 34, 51, 0.88); color: #F6F3EC; padding: 8px 14px; border-radius: 10px; font-weight: 600; width: max-content; max-width: min(calc(100vw - 24px), 640px); text-align: center; pointer-events: none; line-height: 1.25; }
 #status[hidden] { display: none; }
 body:not(.scene-fish) #status { display: none; }
+.btn-uw { position: fixed; z-index: 4; min-height: 44px; min-width: 44px; padding: 8px 14px; border-radius: 999px; background: rgba(14, 34, 51, 0.92); color: #F6F3EC; border: 1.5px solid #8A6A3A; font-weight: 700; font-size: 0.86em; cursor: pointer; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); line-height: 1.1; }
+.btn-uw:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.btn-uw[hidden] { display: none; }
+body:not(.scene-fish) .btn-uw { display: none; }
 
 /* desktop: right-hand column under the sonar */
 @media (min-width: 900px) {
@@ -166,7 +170,7 @@ body:not(.scene-fish) #status { display: none; }
   #fishbar.in-fight .fight-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   #fishbar.in-fight .btn.action { grid-column: 1 / -1; order: -1; }
   #fishbar .btn.action { min-height: 110px; font-size: 1.3em; }
-  #status { left: calc((100vw - 330px) / 2); }
+  #status { left: calc((100vw - 330px) / 2); max-width: min(calc(100vw - 354px), 640px); }
 }
 @media (max-width: 899px) {
   #fishbar { left: 0; right: 0; bottom: 0; padding: 6px 8px 8px; background: rgba(14, 34, 51, 0.94); height: 130px; display: grid; grid-template-columns: 1fr auto; grid-template-rows: 46px 64px; }

@@ -485,8 +485,9 @@ function fight(dt) {
   else if (f.dist < SPOOL_WARN - 5) f.spoolWarn = false;
   if (f.dist >= SPOOL_MAX) { f.dist = SPOOL_MAX; return lose('spooled'); }
   f.dist = clamp(f.dist, 0, SPOOL_MAX);
-  // fish position for drawing: an angle from the boat that the fish's heading swings
-  f.ang = clamp(f.ang + f.heading * 0.45 * dt * (f.surge > 0 ? 1.8 : 1), -Math.PI + 0.35, -0.35);
+  // fish position for drawing: an angle from the boat that the fish's heading swings (narrowed close-in so portrait frustum + ±22° yaw keeps the fish on screen)
+  const edge = lerp(0.88, 0.66, clamp((f.dist - 8) / 52, 0, 1));
+  f.ang = clamp(f.ang + f.heading * 0.45 * dt * (f.surge > 0 ? 1.8 : 1), -Math.PI + edge, -edge);
   const r = f.dist / FT;
   f.x = BOAT.x + Math.cos(f.ang) * r; f.y = BOAT.y + Math.sin(f.ang) * r;
   // break-offs
