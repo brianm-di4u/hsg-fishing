@@ -16,6 +16,9 @@ export const SPOOL_MAX = 190;
 export const SURGE_WINDUP = 0.35;
 export const JUMP_WINDUP = 0.40;
 export const TWITCH_CD = 0.45;
+export const SNAG_WIN = 0.90;
+export const SNAG_ASSIST_T = 0.18;
+export const SNAG_MISS_WAIT = 0.40;
 const LAST_RUN_SPECIES = new Set(['striper', 'hybrid', 'pike', 'muskie']);
 export function qualifiesLastRun(spId, w) {
   const sp = SPECIES[spId];
@@ -89,7 +92,7 @@ export function enterSpot(spot) {
   S.fish = {
     spot: spot.id, phase: 'aim', lure, color: prev ? prev.color : LURES[lure].colors[0], speed: prev ? prev.speed : 'med',
     aim: { x: 0.5, y: 0.45 }, charge: null, lureP: null, flight: null, reel: false, rod: 0, wet: 0, stillT: 0, twitchCd: 0, grassT: 0, fouled: false,
-    bite: null, fight: null, catch: null, msg: null, msgT: 0, follow: null, forced: null, t: 0, lastAcc: null,
+    bite: null, snag: null, snagImmune: 0, fight: null, catch: null, msg: null, msgT: 0, follow: null, forced: null, t: 0, lastAcc: null,
   };
   S.scene = 'fish';
   bus.emit('enter', spot);
@@ -191,7 +194,7 @@ export function cast(x, y, acc = 1) {
   ly = clamp(ly, 0.03, 0.9);
   F.lastAcc = Math.round(acc * 100) / 100;
   F.flight = { x0: ROD.x, y0: ROD.y, x1: lx, y1: ly, t: 0, dur: 0.45 + 0.45 * d / maxD, bank };
-  F.phase = 'flight'; F.wet = 0; F.stillT = 0; F.twitchCd = 0; F.grassT = 0; F.fouled = false; F.follow = null; F.reel = false; F.rod = 0;
+  F.phase = 'flight'; F.wet = 0; F.stillT = 0; F.twitchCd = 0; F.grassT = 0; F.fouled = false; F.snag = null; F.snagImmune = 0; F.follow = null; F.reel = false; F.rod = 0;
   S.day.casts++;
   if (S.day.spots[F.spot]) S.day.spots[F.spot].fished = true;
   bus.emit('cast', F.flight);
@@ -204,6 +207,7 @@ export function tickFish(dt) {
   F.t += dt;
   if (F.msgT > 0) { F.msgT -= dt; if (F.msgT <= 0) F.msg = null; }
   if (F.twitchCd > 0) F.twitchCd = Math.max(0, F.twitchCd - dt);
+  if (F.snagImmune > 0) F.snagImmune = Math.max(0, F.snagImmune - dt);
   if (F.charge != null) F.charge = CHARGE.start != null ? (performance.now() - CHARGE.start) / 1000 : F.charge + dt;
   switch (F.phase) {
     case 'flight': {
@@ -227,9 +231,20 @@ export function tickFish(dt) {
       break;
     }
     case 'fight': fight(dt); break;
-    case 'snag': case 'lost': case 'back': {
+    case 'snag': {
+      if (F.snag && !F.snag.missed) {
+        F.snag.t += dt;
+        if (S.settings.assist && F.snag.t >= SNAG_ASSIST_T) popSnag();
+        else if (F.snag.t > F.snag.win) resolveSnagMiss();
+      } else {
+        F.waitT -= dt;
+        if (F.waitT <= 0) { F.phase = 'aim'; F.lureP = null; F.fight = null; F.bite = null; F.snag = null; F.rod = 0; bus.emit('ready'); }
+      }
+      break;
+    }
+    case 'lost': case 'back': {
       F.waitT -= dt;
-      if (F.waitT <= 0) { F.phase = 'aim'; F.lureP = null; F.fight = null; F.bite = null; F.rod = 0; bus.emit('ready'); }
+      if (F.waitT <= 0) { F.phase = 'aim'; F.lureP = null; F.fight = null; F.bite = null; F.snag = null; F.rod = 0; bus.emit('ready'); }
       break;
     }
     default: break;
@@ -245,12 +260,64 @@ function endCast(extraMin, why) {
   const sp = G.S.day.spots[F.spot]; if (sp) sp.pressure += 0.02;
 }
 
+export function snagWhereLabel(where) {
+  return where === 'dock' ? 'on a dock post' : where === 'bank' ? 'on the bank' : where === 'rock' ? 'in the rocks' : `in the ${where || 'cover'}`;
+}
+
 function snag(where) {
   const F = G.S.fish;
-  F.phase = 'snag'; F.waitT = 1.1; F.reel = false;
-  say(where === 'grass' ? 'Fouled in the grass.' : `Snagged ${where === 'dock' ? 'on a dock post' : where === 'bank' ? 'on the bank' : 'in the ' + where}! Popping it free (4 min).`, 1.8);
-  endCast(4, 'snag');
-  bus.emit('snag', where);
+  F.phase = 'snag';
+  F.reel = false;
+  F.msg = null; F.msgT = 0;
+  F.snag = { where, t: 0, win: SNAG_WIN, missed: false };
+  F.waitT = SNAG_WIN + SNAG_MISS_WAIT;
+  bus.emit('snag', F.snag);
+}
+
+export function forceSnag(where = 'brush') {
+  const F = G.S.fish;
+  if (!F || F.phase !== 'retrieve') return false;
+  snag(where);
+  return true;
+}
+
+export function popSnag() {
+  const S = G.S, F = S.fish;
+  if (!F || F.phase !== 'snag' || !F.snag || F.snag.missed) return false;
+  const where = F.snag.where;
+  spend(1, 'snag');
+  const sp = S.day.spots[F.spot]; if (sp) sp.pressure += 0.02;
+  if (F.lureP) {
+    const p = F.lureP;
+    const dx = BOAT.x - p.x, dy = BOAT.y - p.y, d = Math.hypot(dx, dy) || 1;
+    const step = Math.min(0.045, Math.max(0, d - 0.1));
+    p.x = clamp(p.x + (dx / d) * step, 0.03, 0.97);
+    p.y = clamp(p.y + (dy / d) * step, 0.03, 0.9);
+    const lure = LURES[F.lure];
+    p.depth = lure && lure.kind === 'top' ? 0 : Math.max(0.5, (p.depth || 0) - 1.5);
+  }
+  F.snag = null;
+  F.waitT = 0;
+  F.stillT = 0;
+  F.reel = false;
+  F.snagImmune = 1.0;
+  F.phase = F.lureP ? 'retrieve' : 'aim';
+  say('Popped free! (1 min)', 1.2);
+  bus.emit('snagPop', where);
+  return true;
+}
+
+function resolveSnagMiss() {
+  const S = G.S, F = S.fish;
+  if (!F || !F.snag || F.snag.missed) return;
+  const where = F.snag.where;
+  F.snag.missed = true;
+  F.waitT = SNAG_MISS_WAIT;
+  F.reel = false;
+  endCast(4, 'snag'); // adds 4 min untangle + 0.02 base pressure
+  const sp = S.day.spots[F.spot]; if (sp) sp.pressure += 0.04; // total +0.06 pressure on snag miss
+  say(`Snagged ${snagWhereLabel(where)}: untangled (4 min).`, 1.4);
+  bus.emit('snagMiss', where);
 }
 
 function lureDepthStep(F, lure, bottom, dt) {
@@ -330,7 +397,7 @@ function retrieve(dt) {
   // done when the lure reaches the boat
   if (dist(p.x, p.y, BOAT.x, BOAT.y) < 0.08) { F.phase = 'back'; F.waitT = 0.25; endCast(0, 'cast'); bus.emit('back'); if (timeUp()) bus.emit('timeup'); return; }
   const cov = sc.coverAt(p.x, p.y, p.depth);
-  if (cov.inC && cov.inC !== 'grass' && !lure.weedless) {
+  if (cov.inC && cov.inC !== 'grass' && !lure.weedless && !(F.snagImmune > 0)) {
     const rate = lure.treble ? (lure.kind === 'crank' && lure.dive > 10 && cov.inC === 'brush' ? 0.45 : 0.3) : 0.12;
     if (G.rng.chance(rate * dt)) { snag(cov.inC); return; }
   }
@@ -375,10 +442,11 @@ function twitchProfile(lureId, lure) {
   }
 }
 
-// tap during retrieve = twitch; during a bite = hook-set
+// tap during retrieve = twitch; during a bite = hook-set; during active snag = pop free
 export function setHook() {
   const S = G.S, F = S.fish; if (!F) return false;
   if (F.phase === 'bite') { startFight(); return true; }
+  if (F.phase === 'snag' && F.snag && !F.snag.missed) return popSnag();
   if (F.phase === 'retrieve') {
     if (F.fouled || (F.twitchCd || 0) > 0) return false;
     F.twitchCd = TWITCH_CD;

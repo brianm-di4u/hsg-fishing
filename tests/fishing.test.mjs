@@ -1328,4 +1328,89 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: '0.9 s 1-tap Pop-Free snag recovery, miss penalty, and Assist auto-pop (W1-S4-08)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 91 });
+      await fishAt(t, 'h-hatch');
+      await t.game('pause');
+      await t.game('act', 'lure', 'crankD', 'shad');
+
+      // 1. Active 0.9 s Pop-Free window opens with no modal popup, shows 'Pop free!' CTA & angular canvas cue, and pops free via real tap/click for +1 min & +0.02 pressure
+      await castTo(t, 0.5, 0.42);
+      await t.game('step', 10);
+      let s0 = await t.state();
+      const clockBeforePop = s0.day.clock;
+      const pressBeforePop = s0.day.spots['h-hatch'].pressure;
+      await t.game('act', 'forceSnag', 'brush');
+      let s = await t.state();
+      t.equal(s.fish.phase, 'snag', 'snag enters snag phase');
+      t.equal(s.ui.modal, null, 'snag recovery uses direct input with zero modal popup (CD-WF1-07)');
+      t.expect(s.fish.snag && s.fish.snag.win === 0.9 && !s.fish.snag.missed, `snag arms 0.9 s Pop-Free window (${JSON.stringify(s.fish.snag)})`);
+      t.equal(await t.page.locator('#action').innerText(), 'Pop free!', '#action reads Pop free! during 0.9 s window');
+      t.expect(/Snagged in the brush/i.test(s.derived.status) && /pop free/i.test(s.derived.status), `status prompts Pop free (${s.derived.status})`);
+      const laySnag = await t.game('act', 'layout');
+      t.expect(!!(laySnag.fishHud && laySnag.fishHud.snagPop && laySnag.fishHud.snagPop.frac > 0.9), `canvas renders angular Strike Coral POP! cue (${JSON.stringify(laySnag.fishHud && laySnag.fishHud.snagPop)})`);
+      await t.shot('13b-snag-pop-free');
+      // Advance 0.35 s inside the 0.9 s window -> still active
+      await t.game('step', 21);
+      s = await t.state();
+      t.equal([s.fish.phase, s.fish.snag && s.fish.snag.missed], ['snag', false], 'snag Pop-Free window stays open at 0.35 s');
+      // Real input (tap on mobile, Space on desktop) pops the lure free and resumes retrieve cleanly
+      if (t.viewport === 'mobile') {
+        const ab = laySnag.action;
+        await t.tap([ab.x + ab.w / 2, ab.y + ab.h / 2]);
+      } else {
+        await t.page.focus('#cv');
+        await t.page.keyboard.press(' ');
+      }
+      s = await t.state();
+      t.equal(s.fish.phase, 'retrieve', 'Pop-Free tap/Space resumes retrieve cleanly');
+      t.equal(s.fish.snag, null, 'snag state cleared after popping free');
+      t.equal(s.day.clock - clockBeforePop, 1, 'popping free costs exactly 1 minute');
+      t.expect(Math.abs((s.day.spots['h-hatch'].pressure - pressBeforePop) - 0.02) < 1e-6, `popping free adds +0.02 spot pressure (${(s.day.spots['h-hatch'].pressure - pressBeforePop).toFixed(3)})`);
+      t.expect(s.fish.snagImmune > 0.5, 'popping free grants brief snag immunity to clear the branch');
+
+      // 2. Enter key also pops free on desktop
+      if (t.viewport === 'desktop') {
+        await t.game('act', 'forceSnag', 'dock');
+        await t.game('step', 12);
+        await t.page.keyboard.press('Enter');
+        s = await t.state();
+        t.equal(s.fish.phase, 'retrieve', 'Enter key pops free during 0.9 s snag window');
+      }
+
+      // 3. Letting the 0.9 s window expire incurs 4-min untangle penalty + 0.06 pressure and settles back to aim
+      await t.game('setState', { fish: { phase: 'aim', lureP: null, snag: null, snagImmune: 0, msg: null, msgT: 0 } });
+      await castTo(t, 0.5, 0.42);
+      s0 = await t.state();
+      const clockBeforeMiss = s0.day.clock;
+      const pressBeforeMiss = s0.day.spots['h-hatch'].pressure;
+      await t.game('act', 'forceSnag', 'brush');
+      await t.game('step', 56); // 0.933 s > 0.9 s window -> miss triggers
+      s = await t.state();
+      t.equal([s.fish.phase, s.fish.snag && s.fish.snag.missed], ['snag', true], 'missing 0.9 s window transitions to post-miss settle');
+      t.equal(await t.page.locator('#action').innerText(), 'Snagged', '#action steps down to Snagged after miss');
+      t.expect(s.day.clock - clockBeforeMiss >= 7, `missing Pop-Free incurs 4-min untangle on top of cast (elapsed ${s.day.clock - clockBeforeMiss} min)`);
+      t.expect(Math.abs((s.day.spots['h-hatch'].pressure - pressBeforeMiss) - 0.06) < 1e-6, `missing Pop-Free adds +0.06 spot pressure (${(s.day.spots['h-hatch'].pressure - pressBeforeMiss).toFixed(3)})`);
+      await t.game('step', 30); // finish post-miss settle -> returns to aim
+      s = await t.state();
+      t.equal(s.fish.phase, 'aim', 'post-miss snag settle returns cleanly to aim');
+
+      // 4. Assist mode auto-pops cleanly within the 0.9 s window for 1 min + 0.02 pressure
+      await t.game('setState', { settings: { assist: true } });
+      await castTo(t, 0.5, 0.42);
+      s0 = await t.state();
+      const clockBeforeAssist = s0.day.clock;
+      const pressBeforeAssist = s0.day.spots['h-hatch'].pressure;
+      await t.game('act', 'forceSnag', 'brush');
+      await t.game('step', 15); // 0.25 s >= 0.18 s Assist auto-pop
+      s = await t.state();
+      t.equal(s.fish.phase, 'retrieve', 'Assist mode auto-pops snag cleanly back to retrieve');
+      t.equal(s.day.clock - clockBeforeAssist, 1, 'Assist auto-pop costs 1 minute');
+      t.expect(Math.abs((s.day.spots['h-hatch'].pressure - pressBeforeAssist) - 0.02) < 1e-6, 'Assist auto-pop adds +0.02 pressure');
+      await t.game('setState', { settings: { assist: false } });
+      await t.game('resume');
+    },
+  },
 ];

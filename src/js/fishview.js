@@ -8,7 +8,7 @@ import { makeLine, updateLine, drawLine } from './line.js';
 import { drawFish } from './art.js';
 import { genAt, isNight } from './sim.js';
 
-export const FX = { ripples: [], drops: [], line: makeLine(), lastPhase: null, time: 0, hud: { chevron: null, gauge: null, sonar: null, underwater: null } };
+export const FX = { ripples: [], drops: [], line: makeLine(), lastPhase: null, time: 0, hud: { chevron: null, gauge: null, sonar: null, underwater: null, snagPop: null } };
 const bgCache = { key: '', cv: null };
 
 const depthCol = (d) => {
@@ -107,7 +107,7 @@ export function drawSpot(ctx, R, SR, dt, opts) {
   const L = getLake(D.lake); const spot = L.spot(F.spot); const sc = sceneFor(spot);
   const gen = genAt(D.gen, D.clock) && spot.type === 'tailrace';
   FX.time += dt;
-  FX.hud.chevron = null; FX.hud.gauge = null; FX.hud.sonar = null; FX.hud.underwater = null;
+  FX.hud.chevron = null; FX.hud.gauge = null; FX.hud.sonar = null; FX.hud.underwater = null; FX.hud.snagPop = null;
   if (opts.overlay) { drawSpotHud(ctx, R, SR, F, sc, opts); return; }
   const X = (x) => R.x + x * R.w, Y = (y) => R.y + y * R.h;
   ctx.drawImage(background(sc, R, opts.dpr, D.month, gen, D.weather.clarity), R.x, R.y, R.w, R.h);
@@ -205,6 +205,7 @@ export function drawSpot(ctx, R, SR, dt, opts) {
       ctx.fillStyle = '#14283A'; ctx.font = '900 24px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('!', lx, ly - 33); ctx.textBaseline = 'alphabetic';
       ctx.strokeStyle = 'rgba(242,165,65,0.8)'; ctx.lineWidth = 3; const k = (FX.time * 3) % 1; ctx.beginPath(); ctx.arc(lx, ly, 10 + k * 26, 0, 7); ctx.stroke();
     }
+    if (F.phase === 'snag' && F.snag && !F.snag.missed) drawSnagCue(ctx, R, lx, ly, F.snag, opts.reduced);
   }
   // fight
   if (F.phase === 'fight' && F.fight) {
@@ -304,7 +305,32 @@ function drawPullCue(ctx, R, fx, fy, f) {
   };
 }
 
-// The HUD layer over the 3D spot: aim hint, bite cue, fight arrow, gauge, sonar.
+// Angular Strike Coral diamond pulse for the 0.9 s 1-tap 'Pop free!' Snag Recovery window (W1-S4-08 / CD-WF4-05).
+function drawSnagCue(ctx, R, lx, ly, sg, reduced) {
+  const frac = clamp(1 - sg.t / Math.max(0.05, sg.win), 0, 1);
+  const cx = clamp(lx, R.x + 42, R.x + R.w - 42);
+  const cy = clamp(ly - 42, R.y + 52, R.y + R.h - 32);
+  const pulse = reduced ? 0 : Math.sin(FX.time * 18) * 3;
+  const r = 18 + pulse;
+  ctx.save();
+  // Outer angular diamond ring at snagged lure position
+  const dR = 13 + (reduced ? 4 : (1 - frac) * 14);
+  ctx.strokeStyle = '#E85D4A'; ctx.lineWidth = 2.6;
+  ctx.beginPath(); ctx.moveTo(lx, ly - dR); ctx.lineTo(lx + dR, ly); ctx.lineTo(lx, ly + dR); ctx.lineTo(lx - dR, ly); ctx.closePath(); ctx.stroke();
+  // High-contrast Strike Coral diamond badge ('POP!')
+  ctx.fillStyle = '#B83222'; ctx.strokeStyle = '#F6F3EC'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(cx, cy - r); ctx.lineTo(cx + r * 1.45, cy); ctx.lineTo(cx, cy + r); ctx.lineTo(cx - r * 1.45, cy); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#FFFFFF'; ctx.font = '900 12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('POP!', cx, cy + 0.5);
+  // Crisp remaining-window bar underneath
+  const bw = 44, bh = 4;
+  ctx.fillStyle = 'rgba(20,40,58,0.85)'; ctx.fillRect(cx - bw / 2, cy + r + 4, bw, bh);
+  ctx.fillStyle = '#F2A541'; ctx.fillRect(cx - bw / 2, cy + r + 4, bw * frac, bh);
+  ctx.restore();
+  FX.hud.snagPop = { cx: Math.round(cx), cy: Math.round(cy), frac: Math.round(frac * 100) / 100 };
+}
+
+// The HUD layer over the 3D spot: aim hint, bite cue, snag pop cue, fight arrow, gauge, sonar.
 function drawSpotHud(ctx, R, SR, F, sc, opts) {
   const pr = opts.overlay.project;
   for (const rp of FX.ripples) rp.t += 1; FX.ripples = []; FX.drops = [];
@@ -319,6 +345,10 @@ function drawSpotHud(ctx, R, SR, F, sc, opts) {
       ctx.fillStyle = '#14283A'; ctx.font = '900 26px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('!', lx, ly - 45); ctx.textBaseline = 'alphabetic';
       ctx.strokeStyle = 'rgba(242,165,65,0.85)'; ctx.lineWidth = 3; const k = (FX.time * 3) % 1; ctx.beginPath(); ctx.ellipse(lx, ly, 12 + k * 30, (12 + k * 30) * 0.4, 0, 0, 7); ctx.stroke();
     }
+  }
+  if (F.phase === 'snag' && F.snag && !F.snag.missed && F.lureP) {
+    const p = pr(F.lureP.x, F.lureP.y, 0);
+    if (p) drawSnagCue(ctx, R, p[0], p[1], F.snag, opts.reduced);
   }
   if (F.phase === 'fight' && F.fight) {
     const f = F.fight; const p = pr(f.x, f.y, f.jump > 0 ? -2 : 1);

@@ -373,8 +373,9 @@ export function renderFishbar() {
   const slack = D && T && !T.free ? D.end - D.clock - runHome() : 999;
   const urgent = slack <= 15;
   const inFight = F.phase === 'fight';
+  const snagPop = F.phase === 'snag' && !!(F.snag && !F.snag.missed);
   const canSwap = ['aim', 'back'].includes(F.phase);
-  const label = { aim: 'Hold to cast', flight: 'Casting', retrieve: F.reel ? 'Reeling' : 'Hold to reel', bite: 'SET!', fight: F.reel ? 'Reeling' : 'Hold to reel', landed: 'Landed!', lost: 'Lost it', snag: 'Snagged', back: 'Reeling in' }[F.phase] || 'Wait';
+  const label = { aim: 'Hold to cast', flight: 'Casting', retrieve: F.reel ? 'Reeling' : 'Hold to reel', bite: 'SET!', fight: F.reel ? 'Reeling' : 'Hold to reel', landed: 'Landed!', lost: 'Lost it', snag: snagPop ? 'Pop free!' : 'Snagged', back: 'Reeling in' }[F.phase] || 'Wait';
   const bar = $('#fishbar');
   const els = ensureFishbar(bar);
   bar.classList.toggle('in-fight', inFight);
@@ -396,7 +397,7 @@ export function renderFishbar() {
   els.steerL.setAttribute('aria-pressed', String(rodL));
   els.steerR.classList.toggle('active', rodR);
   els.steerR.setAttribute('aria-pressed', String(rodR));
-  const actCls = `btn action ph-${F.phase}`;
+  const actCls = `btn action ph-${F.phase}${snagPop ? ' ph-snag-pop' : ''}`;
   if (els.action.className !== actCls) els.action.className = actCls;
   if (els.action.textContent !== label) els.action.textContent = label;
   const actAria = `${label} (Space)`;
@@ -865,6 +866,7 @@ R.help = () => `<div class="page help"><header class="page-h"><button class="btn
     <tr><td>Reel</td><td>Hold anywhere (or the big button)</td><td>Hold Space</td></tr>
     <tr><td>Twitch the lure</td><td>Quick tap while reeling</td><td>Enter</td></tr>
     <tr><td>Set the hook</td><td>Tap when you see “!”</td><td>Space or Enter</td></tr>
+    <tr><td>Pop free (snag)</td><td>Quick tap during the 0.9 s window</td><td>Space or Enter</td></tr>
     <tr><td>Fight</td><td>Hold to reel; move mouse or hold Pull Left/Right pads to steer (even while easing off)</td><td>Hold Space; Left/Right arrows</td></tr>
     <tr><td>Lure / speed</td><td>Buttons</td><td>L · 1 2 3</td></tr>
     <tr><td>Map / pause</td><td>Map button / menu</td><td>Esc · M mutes</td></tr></tbody></table></section>

@@ -920,7 +920,9 @@ game.bus.on((type, d) => {
       st.catchT = setTimeout(() => { st.catchT = 0; if (G.S.scene === 'fish' && G.S.fish && G.S.fish.phase === 'landed') ui.catchCard(d); }, S.ui.reduced ? 0 : 450);
       ui.announce(`Landed a ${SPECIES[d.sp].name}, ${fmtW(d.w)}.`);
       break;
-    case 'snag': sfx.lost(); break;
+    case 'snag': sfx.hook(); ui.announce('Snagged! Tap or press Space to pop free.'); if (navigator.vibrate) try { navigator.vibrate(35); } catch (e) { /* ignore */ } break;
+    case 'snagPop': sfx.plop(); if (S.fish && S.fish.lureP) { addRipple(S.fish.lureP.x, S.fish.lureP.y); splash3D(S.fish.lureP.x, S.fish.lureP.y, false, S.ui.reduced); } ui.announce('Popped free! 1 minute.'); break;
+    case 'snagMiss': sfx.lost(); ui.announce('Untangled snag. 4 minutes.'); break;
     case 'say': ui.status(d); break;
     case 'partner': ui.toast(`${S.event.partner.name} boated a ${fmtW(d.fish.w, S.settings.units)} ${SPECIES[d.fish.sp].name.toLowerCase()}${d.res.ok ? '' : ' (released: yours are bigger)'}.`); break;
     case 'reveal': ui.toast(`Sonar: ${d.length === 1 ? 'a brush pile' : d.length + ' brush piles'} marked on your map.`); break;
@@ -963,7 +965,7 @@ game.bus.on((type, d) => {
     case 'arrived': if (S.day.eagle && S.day.eagle.spot === d.id) { game.journalEvent('eagle'); ui.toast('A bald eagle circles here: baitfish below.'); } break;
     default: break;
   }
-  if (['bite', 'hooked', 'ready', 'cast', 'splash', 'back', 'resolved', 'twitch'].includes(type)) { statusHint(); ui.renderFishbar(); }
+  if (['bite', 'hooked', 'ready', 'cast', 'splash', 'back', 'resolved', 'twitch', 'snag', 'snagPop', 'snagMiss'].includes(type)) { statusHint(); ui.renderFishbar(); }
 });
 
 function retrieveHint(F) {
@@ -1043,6 +1045,11 @@ function statusHint() {
       return;
     }
     ui.status(`Pull the rod ${dirH >= 0 ? 'left' : 'right'}, against the fish.`);
+    return;
+  }
+  if (F.phase === 'snag' && F.snag && !F.snag.missed) {
+    const w = fishing.snagWhereLabel(F.snag.where);
+    ui.status(touch ? `Snagged ${w}! Tap to pop free!` : `Snagged ${w}! Tap or press Space/Enter to pop free!`);
     return;
   }
   if (F.phase === 'retrieve' && !F.reel && !F.fouled && LURES[F.lure].kind !== 'bait' && (F.stillT || 0) > 3.5) { ui.status(touch ? 'Lure sitting still — hop or twitch it.' : 'Lure sitting still — hop or twitch it to draw a bite.'); return; }
@@ -1194,6 +1201,7 @@ function pDown(px, py, fromButton, at = performance.now()) {
     fishing.beginCharge(true, at);
   }
   else if (F.phase === 'bite') fishing.setHook();
+  else if (F.phase === 'snag' && F.snag && !F.snag.missed) fishing.popSnag();
   else if (F.phase === 'retrieve' || F.phase === 'fight') { F.reel = true; st.downAt = performance.now(); if (F.phase === 'fight' && !fromButton) rodFrom(px); }
   ui.renderFishbar(); statusHint(); kick();
 }
@@ -1337,7 +1345,7 @@ window.addEventListener('keydown', (e) => {
   if (S.scene === 'fish' && S.fish) {
     const F = S.fish;
     if (k === ' ' || k === 'Spacebar') { if (buttonDeferSpace()) return; e.preventDefault(); if (!e.repeat) pDown(0, 0, true, e.timeStamp); return; }
-    if (k === 'Enter' && (F.phase === 'bite' || F.phase === 'retrieve')) { e.preventDefault(); if (e.repeat) return; fishing.setHook(); return; }
+    if (k === 'Enter' && (F.phase === 'bite' || F.phase === 'retrieve' || (F.phase === 'snag' && F.snag && !F.snag.missed))) { e.preventDefault(); if (e.repeat) return; fishing.setHook(); return; }
     if (k === 'l' || k === 'L') { if (!catchLocked() && fishing.canSwapLure()) ui.lureMenu(); return; }
     if (k === '1' || k === '2' || k === '3') { F.speed = ['slow', 'med', 'fast'][+k - 1]; ui.renderFishbar(); return; }
     if (k.startsWith('Arrow')) {
@@ -1439,6 +1447,8 @@ window.__game = {
       case 'cast': { const ok = fishing.cast(a[0], a[1], a[2] ?? 1); kick(); return ok; }
       case 'reel': if (S.fish) S.fish.reel = !!a[0]; ui.renderFishbar(); kick(); return true;
       case 'forceBite': return fishing.forceBite(a[0], a[1]);
+      case 'forceSnag': return fishing.forceSnag(a[0]);
+      case 'popSnag': return fishing.popSnag();
       case 'setHook': return fishing.setHook();
       case 'rod': fishing.setRod(a[0]); return true;
       case 'land': fishing.land(); return S.fish && S.fish.catch;

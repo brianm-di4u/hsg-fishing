@@ -199,7 +199,8 @@ legend { font-weight: 800; margin-bottom: 6px; }
 .btn.action.ph-bite { background: #F06E5B; color: #14283A; border-color: #14283A; animation: pulse 0.3s infinite alternate; }
 :root[data-theme="dark"] .btn.action.ph-bite { background: #FF7B6B; color: #14283A; border-color: #14283A; }
 .btn.action.ph-snag { background: #B83222; color: #FFFFFF; border-color: #F2A541; }
-.reduced .btn.action.ph-bite { animation: none; }
+.btn.action.ph-snag-pop { animation: pulse 0.3s infinite alternate; }
+.reduced .btn.action.ph-bite, .reduced .btn.action.ph-snag-pop { animation: none; box-shadow: 0 0 0 3px #14283A, 0 0 0 6px #F6F3EC; }
 @keyframes pulse { to { transform: scale(1.06); } }
 #status { position: fixed; z-index: 4; left: 50%; transform: translateX(-50%); top: calc(var(--hud-h) + var(--sat) + 8px); background: rgba(14, 34, 51, 0.90); color: #F6F3EC; padding: 8px 14px; border-radius: 10px; font-weight: 600; width: max-content; max-width: min(calc(100vw - 24px - var(--sal) - var(--sar)), 640px); text-align: center; pointer-events: none; line-height: 1.25; }
 #status.has-skip { display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 4px 6px 4px 12px; text-align: left; }
@@ -355,7 +356,7 @@ body:not(.scene-fish) .btn-uw { display: none; }
   .chain-node .dam { flex-direction: row; gap: 8px; }
   .shop-row { flex-direction: column; align-items: stretch; }
 }
-@media (prefers-reduced-motion: reduce) { .btn.action.ph-bite { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .btn.action.ph-bite, .btn.action.ph-snag-pop { animation: none; box-shadow: 0 0 0 3px #14283A, 0 0 0 6px #F6F3EC; } }
 .title-wrap .btn.ghost { background: rgba(14, 34, 51, 0.78); color: #F6F3EC; border-color: rgba(246, 243, 236, 0.55); }
 @media (max-width: 520px) {
   #btn-help { display: none; }

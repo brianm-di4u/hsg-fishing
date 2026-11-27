@@ -549,7 +549,7 @@ function build(o) {
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, landmarksInfo, islandMarkerObj, garvanLights, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, lastPhase: '', buttOffX: 0, rodSockets: { rodYaw: 0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, surgeShake: 0 }, fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, landmarksInfo, islandMarkerObj, garvanLights, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, snagPopT: 0, lastPhase: '', buttOffX: 0, rodSockets: { rodYaw: 0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, surgeShake: 0 }, fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 // Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
@@ -1219,15 +1219,20 @@ export function renderSpot3D(o) {
   if (s.twitchT > 0) s.twitchT = Math.max(0, s.twitchT - o.dt);
   const curPhase = F ? F.phase : '';
   if (curPhase === 'fight' && s.lastPhase !== 'fight') s.hookSetT = 0.16;
+  if (curPhase === 'retrieve' && s.lastPhase === 'snag') s.snagPopT = 0.09;
   s.lastPhase = curPhase;
   if (s.hookSetT > 0) s.hookSetT = Math.max(0, s.hookSetT - o.dt);
+  if (s.snagPopT > 0) s.snagPopT = Math.max(0, s.snagPopT - o.dt);
   const castPull = (F && F.phase === 'aim' && F.charge != null) ? clamp(1 - ringAt(F.charge), 0, 1) : 0;
   let castWhip = 0;
   if (F && F.phase === 'flight' && F.flight) {
     const fu = clamp(F.flight.t / Math.max(0.05, F.flight.dur), 0, 1);
     castWhip = fu < 0.35 ? Math.sin((fu / 0.35) * Math.PI) * Math.exp(-fu * 1.4) : 0;
   }
-  const twitchSock = s.twitchT > 0 ? Math.sin((s.twitchT / 0.14) * Math.PI) : 0;
+  const twitchSock = Math.max(
+    s.twitchT > 0 ? Math.sin((s.twitchT / 0.14) * Math.PI) : 0,
+    s.snagPopT > 0 ? Math.sin((s.snagPopT / 0.09) * Math.PI) * 1.15 : 0
+  );
   const hookSetSock = s.hookSetT > 0 ? Math.sin((s.hookSetT / 0.16) * Math.PI) : 0;
   const surgeShake = (inFight && !o.reduced)
     ? (F.fight.surge > 0 ? Math.sin(s.animTime * 31) * 0.07 : F.fight.surgeWindup > 0 ? Math.sin(s.animTime * 44) * 0.055 : 0)
@@ -1278,7 +1283,8 @@ export function renderSpot3D(o) {
       lm.updateMatrixWorld(true);
       targetV.set(lm.userData.noseX || 0.04, 0, 0); lm.localToWorld(targetV);
       s.activeLure = { type: lureType, mesh: lm, nose: [targetV.x, targetV.y, targetV.z] };
-      hasTarget = true; sag = F.reel ? 0.08 : 0.45; tension = F.reel ? 0.3 : 0;
+      const snagActive = F.phase === 'snag' && F.snag && !F.snag.missed;
+      hasTarget = true; sag = snagActive ? 0.04 : F.reel ? 0.08 : 0.45; tension = snagActive ? 0.72 : F.phase === 'snag' ? 0.35 : F.reel ? 0.3 : 0;
     } else {
       s.activeLure = null;
     }
