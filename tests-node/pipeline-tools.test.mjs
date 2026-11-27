@@ -124,3 +124,35 @@ test('shared/tools/inline.mjs drops whole-line JS and non-license CSS comments w
   const commentLines = stripped.split('\n').filter((line) => /^\s*\/\//.test(line) && !/^\s*\/\/ ── /.test(line));
   assert.equal(commentLines.length, 0, `standalone JS // comment lines stripped from index.html (found ${commentLines.length})`);
 });
+
+test('PRD.md locks Target Experience hierarchy, 4 binary-test Pillars, Unified Soul, and inline SVG iconography with zero raw OS emojis in src/ (W1-S1-02)', () => {
+  const prd = fs.readFileSync(path.join(ROOT, 'PRD.md'), 'utf8');
+  for (const needle of [
+    'Primary Target Experience — Mastery of a Challenge / Skill',
+    'Secondary Target Experience — Alternate Fantasy',
+    'Unified Soul Statement',
+    'Earned Water-Reading Mastery',
+    'Honest, Tactile Rod Craft',
+    'Dam-Chain Tournament Stakes',
+    'One Living Ouachita World',
+    'Inline SVG iconography contract',
+  ]) {
+    assert.ok(prd.includes(needle), `PRD.md includes "${needle}"`);
+  }
+  assert.ok(!/All procedural Canvas; no images\./i.test(prd), 'PRD.md retired stale 2D-only "no images" statement');
+  assert.ok(!/## 14\. Out of scope[\s\S]*real-time 3D/i.test(prd), 'PRD.md retired stale "real-time 3D" out-of-scope contradiction');
+
+  // Verify zero raw OS emojis (anchor, padlock, trophy) anywhere in src/
+  const rawEmoji = /[\u2693\u{1F512}\u{1F3C6}]/u;
+  const walk = (dir) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, ent.name);
+      if (ent.isDirectory()) walk(p);
+      else if (/\.(js|css|html)$/.test(ent.name)) {
+        const txt = fs.readFileSync(p, 'utf8');
+        assert.ok(!rawEmoji.test(txt), `zero raw OS emojis in ${path.relative(ROOT, p)}`);
+      }
+    }
+  };
+  walk(path.join(ROOT, 'src'));
+});

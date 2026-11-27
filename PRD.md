@@ -4,18 +4,43 @@
 
 A fishing-tournament game on the real lakes around Hot Springs, Arkansas. You read the lake (structure, depth,
 cover, weather, season), pick a spot and a lure, then cast, work the bait and fight the fish with a skill-based
-tension mechanic. At the end of the day the weigh-in reveals your bag on a Deco scoreboard against a field of
-fictional anglers. A campaign climbs the Ouachita River's dam chain from Lake Catherine to Lake Hamilton to the
-championship on Lake Ouachita, with a side trip to DeGray Lake.
+tension mechanic. At the end of the day the weigh-in reveals your bag on a bronze-grille 7-segment LED scoreboard
+against a calibrated field of 24–40 fictional anglers. A campaign climbs the Ouachita River's dam chain from Lake
+Catherine to Lake Hamilton to the championship on Lake Ouachita, with a side trip to DeGray Lake.
 
-**Pillars**
-1. **Read the water.** Every bite has a reason players can learn: season, water temperature (labeled as a game
-   estimate), depth, cover, light, clarity, lure and speed.
-2. **Hands on the rod.** Casting accuracy, hook-set timing and the tension fight are skill, with mouse, touch and
-   keyboard all first class.
-3. **The weigh-in matters.** Five fish, the clock, the run home and the culling decisions build to one reveal.
-4. **Real lakes, honest facts.** Only sourced facts appear as facts; everything else is labeled game logic or
-   fiction.
+**Target Experience Hierarchy** (locked with `wf-1/CONTRACT.md`)
+- **Primary Target Experience — Mastery of a Challenge / Skill:** Reading seasonal water temperature, bathymetry,
+  cover, clarity, and weather across four real Hot Springs reservoirs under a tournament check-in clock, then executing
+  fair casting, active lure-craft, hook-setting, and directional tension-band rod fighting to out-fish a calibrated
+  24–40 boat field.
+- **Secondary Target Experience — Alternate Fantasy:** Stepping into the boots of a Hot Springs local climbing the real
+  Ouachita River dam chain (Remmel 1924 → Carpenter 1931 → Blakely Mountain 1953, plus DeGray 1972) inside a warm
+  golden-hour Arkansas naturalist world culminating under the glowing bronze-grille 7-segment LED weigh-in pavilion.
+- **Unified Soul Statement:** *Ouachita Bass Classic is a tactile, golden-hour Arkansas tournament mastery game where
+  four real Hot Springs reservoirs—read through honest 10-factor ecology, felt through fair slipping-drag rod craft and
+  biological species archetypes, heard through living lakeside soundscapes, and framed like a naturalist field guide—
+  build every 5–15 minute day toward the glowing bronze-grille weigh-in pavilion.*
+
+**Pillars (Binary Decision Filters)**
+1. **Earned Water-Reading Mastery.** Every bite, trophy, and blank has a transparent ecological reason rooted in the
+   10-factor `sim.js` model, USGS bathymetry, lure-decoupled sonar, and truthful lure kinematics.
+   *Binary test:* Can an observant angler diagnose why a cast succeeded or failed—and apply that exact lesson on the
+   next cast without lure-blinded sonar, dead-code lure physics, AFK artificial dead-stick exploits, or weather-blind AI?
+2. **Honest, Tactile Rod Craft.** Casting, active hopping/twitching, hook-setting, and directional tension-band
+   fighting reward skill equally across mouse, touch, and keyboard with readable telegraphs and physically honest
+   slipping drag.
+   *Binary test:* Can a skilled player on mouse, touch, or keyboard land any legally hookable fish (1–38 lb) by reading
+   `0.35–0.40 s` telegraphs, slipping drag, and counter-steering with zero unavoidable snaps or steering lockouts?
+3. **Dam-Chain Tournament Stakes.** Every tournament day channels A* run-time budgeting, live cut-line pacing, 5-bass
+   culling, airtight rules, and non-gating Razorstone Tackle progression toward one dramatic dusk weigh-in reveal.
+   *Binary test:* Does this rule, HUD cue, or upgrade sharpen decision pressure between launch and the 7-segment LED
+   scoreboard while keeping DQ, tiebreak, partner, and Tier-1 winnability 100% honest?
+4. **One Living Ouachita World.** Golden-hour 2D paintings, 20 naturalist plates, 3D reservoirs/spots, soundscape-first
+   outdoor audio, lodge/field-guide UI chrome, inline SVGs, and quiet audited copy strike as one authentic Hot Springs
+   fist.
+   *Binary test:* Does this visual, sound, rule, or copy line belong naturally inside a warm golden-hour Arkansas
+   reservoir field guide and tournament—with zero raw OS emojis, pitch-black dusk, dead lake silence, or intrusive
+   developer footnotes?
 
 ## 2. Target players
 
@@ -73,10 +98,20 @@ livewell, weather and water temperature (est.).
 
 ## 7. Art direction
 
-`lake-life` palette (deep `#1E4E79` → shallows `#4C8FA8`), `ouachita-forest` hillsides, `nps-rustic` shoreline rock
-and routed-wood signs, sunset-gold sky bands, novaculite-white island rock edges, dock wood `#9C7A55`, fall shoreline
-`#C8501F` in Oct–Nov. Icons: largemouth bass, red-over-white bobber, pontoon/bass boat. Weigh-in: bronze grille
-scoreboard with neon digits. Night tint after sunset. All procedural Canvas; no images.
+**Golden-Hour Ouachita Field Guide** unifies every renderer under one sensory contract: warm golden-hour painted 2D key
+art (title, dams, weigh-in pavilion) and 20 illustrated naturalist species plates (`assets/`, AI-generated and credited
+plainly on Title per owner decision 4), WebGL2 3D USGS reservoirs and bow-view spots with procedural weathered cedar,
+metal-roof, concrete, and riprap materials (plus a Canvas 2D fallback), and Field-Guide Paper (`#EDE5D4`) /
+Brass-Trimmed Lodge Glass (`rgba(14, 34, 51, 0.90)`) DOM chrome using the `lake-life` (`#1E4E79` → `#4C8FA8`),
+`ouachita-forest`, and `nps-rustic` (`#9C7A55`, `#8A6A3A`) palette with fall foliage (`#C8501F`) in Oct–Nov and a
+bronze-grille 7-segment LED weigh-in scoreboard. 3D daylight/dusk lighting floors, reflection budgets, and shoreline
+materials follow the locked WF-2 and WF-3 contracts.
+
+**Inline SVG iconography contract:** All UI and map emblems (Dock Note anchor, locked-chapter and disabled-Map
+padlocks, campaign trophy, bespoke Champion Cup, weather symbols, landmark badges, and the geometric ramp anchor pin)
+are rendered with unified inline SVG or geometric Canvas paths—zero raw OS Unicode emojis (`⚓`, `🔒`, `🏆`) appear in
+DOM, CSS, or Canvas. Provenance lives once in Title credits and in the `'About Facts & Estimates'` cards in Help and
+Journal rather than repetitive inline `(fictional ...)` footnotes.
 
 ## 8. Audio direction
 
@@ -171,7 +206,11 @@ Works with storage blocked (no crash, progress kept for the session).
 
 ## 14. Out of scope
 
-Multiplayer and online leaderboards; real-time 3D; real marina names or real lake outlines traced from maps;
-lake-specific length/slot limits (unsourced); per-lake records; trout limits; boat damage; fuel; licenses; live-bait
-keeping; fly-casting physics; night tournaments; the hunting/foraging and Geo-Float crystal quest beyond a journal
-entry; weed-management quest; striper/"Big Bass" events as real formats (the DeGray derby is fictional).
+Multiplayer, online leaderboards, and runtime network calls or CDNs; continuous raw-oscillator background music loops
+(soundscape-first WebAudio only); manual drag-wheel dials, multi-spool lb-test matrices, consumable lure loss, boat
+damage, fuel, roaming AI boats, stacked multi-QTE failure timers, or modal snag popups; angler avatar or boat-skin
+cosmetics; real marina endorsements or unreviewed local facts outside audited sources; unsourced lake-specific
+length/slot limits, per-lake records, licenses, live-bait keeping, trout limits, fly-casting physics, or night
+tournaments; hunting/foraging, weed-management, or Geo-Float crystal quests beyond journal sightings; arcade RNG
+flattening of the 10-factor fish ecology or cropping of real USGS reservoir geography; and striper/"Big Bass" events as
+real formats (the DeGray derby is game fiction).
