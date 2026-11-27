@@ -7,7 +7,7 @@ import { GFX, ensureSkyIBL } from './gl.js';
 import { lakeRes, terrainMaterial, seasonColors, applyLight } from './lake3d.js';
 import { lightFor, makeSky, setC, LOOK } from './sky.js';
 import { makeBoat, BOAT_LIVERY } from './models.js';
-import { foliageMaterial, setCanopyMask, pineGeo, hardwoodGeo, cedarGeo, rockGeo, bushGeo, houseGeo, makePrecip, scatter, boathouse, laydown, makeRod, makeLine, makeLure, makeSpray, fishGeo, fishMaterial, fishArchetype, shoreTextures, boxUV } from './props.js';
+import { foliageMaterial, setCanopyMask, pineGeo, hardwoodGeo, cedarGeo, rockGeo, bushGeo, houseGeo, houseMaterial, makePrecip, scatter, boathouse, laydown, makeRod, makeLine, makeLure, makeSpray, fishGeo, fishMaterial, fishArchetype, shoreTextures, boxUV } from './props.js';
 import { fishTexture } from './fishtex.js';
 import { disposeTree, geoFromScene, GPU_STATS } from './util3d.js';
 import { MODELS } from './modelpack.js';
@@ -306,7 +306,7 @@ function build(o) {
   }
   const hGeos = [houseGeo(0), houseGeo(1), houseGeo(2)];
   let houseWorstMinY = -99, houseMaxTris = 0;
-  const houseMat = houses.length ? new THREE.MeshLambertMaterial({ vertexColors: true }) : null;
+  const houseMat = houses.length ? houseMaterial() : null;
   hGeos.forEach((hg2, vi) => {
     hg2.computeBoundingBox();
     const minY = hg2.boundingBox ? hg2.boundingBox.min.y : 0;
@@ -320,6 +320,7 @@ function build(o) {
   groundingInfo.houseSkirtMinY = Math.round(houseWorstMinY * 100) / 100;
   groundingInfo.houseVariants = 3;
   groundingInfo.houseMaxTris = houseMaxTris;
+  groundingInfo.houseDetails = hGeos[0].userData.houseDetails || null;
   if (rocks.length) { const rg = MODELS.rocks && MODELS.rocks.length ? MODELS.rocks : [rockGeo(3)]; const rm = new THREE.MeshLambertMaterial({ vertexColors: true }); rg.forEach((g, i) => nearTrees.add(scatter(g, rm, rocks.filter((_, k) => k % rg.length === i)))); }
   trees.add(nearTrees, farTrees);
   scene.add(trees);
@@ -338,7 +339,7 @@ function build(o) {
       const bhLen = zOuter - z0;
       const bhW = k.w * P;
       const bh = boathouse(bhLen, bhW, r); bh.position.set(X, 0, z0); rawAbove.add(bh);
-      coverInfo.docks.push({ x: X, w3d: bhW, wSim: k.w * P, zOuter3d: z0 + bhLen, zOuterSim: zOuter });
+      coverInfo.docks.push({ x: X, w3d: bhW, wSim: k.w * P, zOuter3d: z0 + bhLen, zOuterSim: zOuter, touchpoints: bh.userData.touchpoints || null });
       if (sc.type !== 'ramp') {
         const eave = { x: X, y: 3.15, z: z0 + bhLen - 0.15, sz: 1.45, playable: true };
         lampAnchors.push(eave); dockEaves.push(eave);
@@ -500,7 +501,7 @@ function build(o) {
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, lastPhase: '', buttOffX: 0, rodSockets: { rodYaw: 0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, surgeShake: 0 }, fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, lastPhase: '', buttOffX: 0, rodSockets: { rodYaw: 0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, surgeShake: 0 }, fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 // Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
@@ -1004,6 +1005,9 @@ export function renderSpot3D(o) {
   for (const dm of s.duskMats) {
     dm.mat.emissive.setHex(LOOK.twilight.lampHex);
     dm.mat.emissiveIntensity = hasLamps ? lt.lampI * (GFX.tier === 'high' ? dm.high : dm.low) : 0;
+  }
+  if (s.houseMat && s.houseMat.userData.sh) {
+    s.houseMat.userData.sh.uniforms.uDusk.value = lt.lampI;
   }
   s.lastLight = {
     day: lt.day, moon: lt.moon, ambI: lt.ambI, amb: lt.amb.slice(), zen: lt.zen.slice(), hor: lt.hor.slice(),
@@ -1520,7 +1524,11 @@ export function spotDebug() {
       submergedVisible: !!(S3.coverSubmerged && S3.coverSubmerged.visible),
       noReflSubmerged: !!(S3.scene.userData.noRefl && S3.scene.userData.noRefl.includes(S3.coverSubmerged)),
     },
-    grounding: S3.groundingInfo || null,
+    grounding: S3.groundingInfo ? {
+      ...S3.groundingInfo,
+      houseMatSharedConcrete: !!(S3.houseMat && S3.houseMat.map && S3.houseMat.map.userData && S3.houseMat.map.userData.shared === true && !S3.houseMat.map.userData.own),
+      houseWindowDuskI: (S3.houseMat && S3.houseMat.userData.sh) ? Math.round(S3.houseMat.userData.sh.uniforms.uDusk.value * 1000) / 1000 : 0,
+    } : null,
     terrainPatch: S3.terrainPatch || null,
     perf: {
       mainCalls: S3.lastMainCalls || 0,

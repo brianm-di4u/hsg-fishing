@@ -1397,4 +1397,57 @@ export const tests = [
       t.equal([s.gfx.spot.waterCfg.current, s.gfx.spot.waterCfg.flowAxis], [1, '+X'], 'creek mouth activates +X horizontal current flow');
     },
   },
+  {
+    name: '3D human-scale boathouse touchpoints and concrete-skirted dusk-window lake houses (W3-S3-02)',
+    async run(t) {
+      // 1. Lake Hamilton Docks (h-docks): 11-14 ft boathouses with 1.0 m handrails, 0.22 m cleats, rubber bumpers, 0.45 m 2-rung ladder, -0.10..+0.45 m rot collars, eave sconce, <= 4 static cover draw calls, and shore-spot DEM grounding
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'stained' } });
+      await ready3d(t);
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(4);
+      let s = await t.state();
+      const ci = s.gfx.spot && s.gfx.spot.coverInfo;
+      const cb = s.gfx.spot && s.gfx.spot.coverBatches;
+      t.expect(!!ci && ci.docks.length === 3, `h-docks renders 3 synced playable boathouses (${ci && ci.docks.length})`);
+      for (const dk of ci.docks) {
+        const tp = dk.touchpoints;
+        t.expect(!!tp, 'boathouse exposes 1.75 m human-scale touchpoints');
+        t.equal(tp.handrailH, 1.0, 'boathouse includes 1.0 m walkway handrails');
+        t.equal([tp.cleatLen, tp.cleats, tp.bumpers], [0.22, 4, 4], 'boathouse includes 0.22 m corner cleats and 4 dark rubber bumpers');
+        t.equal([tp.ladderWidth, tp.ladderRungs], [0.45, 2], 'boathouse includes 0.45 m 2-rung swim ladder');
+        t.expect(tp.rotCollars >= 8 && tp.rotCollarRange[0] === -0.10 && tp.rotCollarRange[1] === 0.45, `boathouse pilings include -0.10..+0.45 m waterline rot collars (${JSON.stringify(tp.rotCollarRange)}, n=${tp.rotCollars})`);
+        t.equal(tp.eaveSconce, true, 'boathouse includes physical outer eave sconce fixture');
+      }
+      t.expect(cb && cb.drawCalls <= 4 && cb.unmergedTextured === 0, `CD-WF3-02: boathouses + touchpoints + seawall stay merged in <= 4 static cover draw calls (${JSON.stringify(cb)})`);
+      const gdDock = s.gfx.spot && s.gfx.spot.grounding;
+      if (gdDock && gdDock.demTrees > 0) {
+        t.expect(gdDock.maxTreeFloat <= -1.75, `shore-spot DEM trees stay embedded -1.8 m into hole-aware rendered DEM (${gdDock.maxTreeFloat})`);
+      }
+      varied(t, await t.shot('57d-boathouses-human-scale'), 'Hamilton boathouses with human-scale touchpoints');
+
+      // 2. Hillside lake houses on h-hatch (daytime -> dusk): 2.1 m door, 1.2x1.1 m dusk-lit window bays, 1.0 m deck rails, shared concrete foundation skirt, <= 80 tris
+      await t.game('act', 'leave');
+      await fishAt(t, 'h-hatch');
+      await t.waitFrames(4);
+      s = await t.state();
+      const gd = s.gfx.spot && s.gfx.spot.grounding;
+      t.expect(!!gd && gd.houseDetails, 'houseGeo exposes architectural detail telemetry');
+      t.equal(gd.houseDetails.doorH, 2.1, 'lake houses include 2.1 m entry door');
+      t.equal([gd.houseDetails.windowCount, gd.houseDetails.windowSize[0], gd.houseDetails.windowSize[1]], [2, 1.2, 1.1], 'lake houses include two 1.2x1.1 m window bays');
+      t.equal(gd.houseDetails.railH, 1.0, 'lake houses include 1.0 m deck railings');
+      t.equal(gd.houseDetails.skirtConcrete, true, 'lake-house 4.0 m foundation skirts carry concrete UVs');
+      t.expect(gd.houseSkirtMinY <= -3.95 && gd.houseMaxTris <= 80, `all 3 house variants keep -4.0 m skirt and <= 80 tris (minY=${gd.houseSkirtMinY}, maxTris=${gd.houseMaxTris})`);
+      if (gd.demHouses > 0) {
+        t.equal(gd.houseMatSharedConcrete, true, 'houseMaterial binds shared formboard_concrete texture (CD-WF3-04)');
+        t.equal(gd.houseWindowDuskI, 0, 'midday lake-house windows stay unlit (uDusk=0)');
+        // Shift to dusk (lt.day < 0.35) -> window bays illuminate warm 2800K
+        await t.game('setState', { day: { month: 3, clock: 19 * 60 + 37 } });
+        await t.waitFrames(3);
+        const sDusk = await t.state();
+        t.expect(sDusk.gfx.spot.grounding.houseWindowDuskI > 0.5, `dusk lake-house windows illuminate at 2800K (uDusk=${sDusk.gfx.spot.grounding.houseWindowDuskI})`);
+        varied(t, await t.shot('58g-houses-dusk-windows'), 'hillside lake houses with 2800K dusk windows');
+      }
+      t.equal(s.gfx.gpuStats.sharedDisposed, 0, 'zero shared shore textures disposed by boathouse/house materials');
+    },
+  },
 ];

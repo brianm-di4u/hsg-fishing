@@ -254,40 +254,142 @@ export function bushGeo(variant = 0) {
     shrubLobe(0.58, 0.42, 0.48, 0.26, 0.32, -0.50, 5),
   ]);
 }
+// Build an indexed low-poly box with optional top/bottom caps (saves hidden tris so 3 house variants stay <= 80 tris).
+function openBox(w, h, d, { top = false, bottom = false, tileU = 2.5, tileV = 2.5, tagUv = null, col = null, tx = 0, ty = 0, tz = 0 } = {}) {
+  const hw = w / 2, hh = h / 2, hd = d / 2;
+  const ps = [], ns = [], uvs = [], idx = [];
+  const addQuad = (a, b, c, e, n, su, sv) => {
+    const o = ps.length / 3;
+    ps.push(...a, ...b, ...c, ...e);
+    for (let k = 0; k < 4; k++) ns.push(...n);
+    if (tagUv) { for (let k = 0; k < 4; k++) uvs.push(tagUv[0], tagUv[1]); }
+    else uvs.push(0, 0, su, 0, su, sv, 0, sv);
+    idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+  };
+  // +Z front, -Z back, +X right, -X left
+  addQuad([-hw, -hh, hd], [hw, -hh, hd], [hw, hh, hd], [-hw, hh, hd], [0, 0, 1], w / tileU, h / tileV);
+  addQuad([hw, -hh, -hd], [-hw, -hh, -hd], [-hw, hh, -hd], [hw, hh, -hd], [0, 0, -1], w / tileU, h / tileV);
+  addQuad([hw, -hh, hd], [hw, -hh, -hd], [hw, hh, -hd], [hw, hh, hd], [1, 0, 0], d / tileU, h / tileV);
+  addQuad([-hw, -hh, -hd], [-hw, -hh, hd], [-hw, hh, hd], [-hw, hh, -hd], [-1, 0, 0], d / tileU, h / tileV);
+  if (top) addQuad([-hw, hh, hd], [hw, hh, hd], [hw, hh, -hd], [-hw, hh, -hd], [0, 1, 0], w / tileU, d / tileV);
+  if (bottom) addQuad([-hw, -hh, -hd], [hw, -hh, -hd], [hw, -hh, hd], [-hw, -hh, hd], [0, -1, 0], w / tileU, d / tileV);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(ps, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(ns, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setIndex(idx);
+  if (tx || ty || tz) g.translate(tx, ty, tz);
+  return col != null ? tint(g, C(col)) : g;
+}
+function tagUvGeo(geo, u, v) {
+  const n = geo.attributes.position.count, a = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) { a[i * 2] = u; a[i * 2 + 1] = v; }
+  geo.setAttribute('uv', new THREE.BufferAttribute(a, 2));
+  return geo;
+}
+function tagQuad(w, h, x, y, z, col, tagUv, rotY = 0) {
+  const g = new THREE.PlaneGeometry(w, h);
+  if (rotY) g.rotateY(rotY);
+  g.translate(x, y, z);
+  return tagUvGeo(tint(g, C(col)), tagUv[0], tagUv[1]);
+}
+function deckRailingParts(deckW, deckD, deckTopY, deckCenterZ, col = 0x6f5438) {
+  const rH = 1.00, zFront = deckCenterZ + deckD / 2 - 0.06, hw = deckW / 2 - 0.06;
+  const topY = deckTopY + rH - 0.05, postY = deckTopY + rH / 2;
+  return [
+    tagQuad(deckW, 0.11, 0, topY, zFront, col, [-1, 1], 0),
+    tagQuad(deckD, 0.11, hw, topY, deckCenterZ, col, [-1, 1], Math.PI / 2),
+    tagQuad(deckD, 0.11, -hw, topY, deckCenterZ, col, [-1, 1], -Math.PI / 2),
+    tagQuad(0.11, rH, -hw, postY, zFront, col, [-1, 1], 0),
+    tagQuad(0.11, rH, hw, postY, zFront, col, [-1, 1], 0),
+    tagQuad(0.10, rH, -hw * 0.36, postY, zFront, col, [-1, 1], 0),
+    tagQuad(0.10, rH, hw * 0.36, postY, zFront, col, [-1, 1], 0),
+  ];
+}
+function concretePier(x, z, topY = 1.2) {
+  const h = topY + 4.0;
+  const g = new THREE.CylinderGeometry(0.28, 0.30, h, 3, 1, true);
+  g.translate(x, topY - h / 2, z);
+  const uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.8, uv.getY(i) * (h / 2.4));
+  return tint(g, C(0xb8b2a6));
+}
+
+// Shared-concrete instanced material for hillside lake houses: maps shared formboard_concrete onto foundation skirts
+// (uv.x >= 0), tints siding walls by instanceColor (uv = -1,0), and illuminates 2800K dusk window bays (uv.x < -1.5)
+// when lt.day < 0.35 (W3-S3-02 / CD-WF3-02 / CD-WF3-04).
+export function houseMaterial() {
+  const stex = shoreTextures();
+  const m = new THREE.MeshLambertMaterial({ map: stex.concrete, vertexColors: true });
+  m.userData.houseMat = true;
+  m.userData.skirtTextured = true;
+  m.userData.duskWindows = true;
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uDusk = { value: 0 };
+    m.userData.sh = sh;
+    const colorVert = THREE.ShaderChunk.color_vertex.replace(
+      'vColor.xyz *= instanceColor.xyz;',
+      'float houseWall = step(-1.5, uv.x) * step(uv.x, -0.5) * step(uv.y, 0.5); vColor.xyz *= mix(vec3(1.0), instanceColor.xyz, houseWall);',
+    );
+    sh.vertexShader = 'varying vec2 vHouseTag;\n' + sh.vertexShader
+      .replace('#include <color_vertex>', colorVert)
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvHouseTag = uv;');
+    sh.fragmentShader = 'uniform float uDusk;\nvarying vec2 vHouseTag;\n' + sh.fragmentShader
+      .replace('#include <map_fragment>', `#ifdef USE_MAP
+        vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+        float isSkirt = step(0.0, vHouseTag.x);
+        diffuseColor.rgb *= mix(vec3(1.0), sampledDiffuseColor.rgb, isSkirt);
+      #endif`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        float isWin = step(vHouseTag.x, -1.5);
+        totalEmissiveRadiance += vec3(0.95, 0.54, 0.16) * isWin * uDusk * 1.25;`);
+  };
+  return m;
+}
+
 // 3 modular skirted lake-house configs (hip-roof, ranch gable, steep A-frame), each <= 80 tris with a 4.0 m
-// concrete/stone foundation skirt below y=0 and grounded deck piers, facing +z (W3-S4-02 / W3-S3-01).
+// concrete/stone foundation skirt below y=0, grounded deck piers, 2.10 m entry door, 1.20x1.10 m dusk-lit window
+// bays, and 1.00 m deck railings, facing +z (W3-S4-02 / W3-S3-01 / W3-S3-02).
 export function houseGeo(variant = 0) {
   const v = ((variant | 0) % 3 + 3) % 3;
+  const winCol = 0x3b4d5e, doorCol = 0x4f3624;
+  let out;
   if (v === 1) {
-    // Variant 1: Ranch gable lake cabin (72 tris)
-    const skirt = tint(new THREE.BoxGeometry(10.8, 4.1, 5.9).translate(0, -1.95, 0), C(0x848078));
-    const pierL = tint(new THREE.BoxGeometry(0.45, 5.2, 0.45).translate(-4.1, -1.4, 5.0), C(0x6e6961));
-    const pierR = tint(new THREE.BoxGeometry(0.45, 5.2, 0.45).translate(4.1, -1.4, 5.0), C(0x6e6961));
-    const walls = tint(new THREE.BoxGeometry(11.0, 3.6, 6.0).translate(0, 1.8, 0), C(0xffffff));
-    const roof = new THREE.CylinderGeometry(3.8, 3.8, 11.6, 3, 1).rotateY(Math.PI / 2).rotateZ(Math.PI / 2).scale(1, 0.55, 1).translate(0, 4.65, 0);
-    tint(roof, C(0x4e5952));
-    const deck = tint(new THREE.BoxGeometry(9.2, 0.3, 2.6).translate(0, 1.1, 4.1), C(0x8e6f4c));
-    return mergeGeo([skirt, pierL, pierR, walls, roof, deck]);
+    // Variant 1: Ranch gable lake cabin (70 tris <= 80)
+    const skirt = openBox(10.8, 4.1, 5.9, { tileU: 2.6, tileV: 2.2, col: 0xc2bcb0, ty: -1.95 });
+    const pierL = concretePier(-4.1, 5.0, 1.15), pierR = concretePier(4.1, 5.0, 1.15);
+    const walls = openBox(11.0, 3.6, 6.0, { tagUv: [-1, 0], col: 0xffffff, ty: 1.8 });
+    const roof = tagUvGeo(tint(new THREE.CylinderGeometry(3.8, 3.8, 11.6, 3, 1).rotateY(Math.PI / 2).rotateZ(Math.PI / 2).scale(1, 0.55, 1).translate(0, 4.65, 0), C(0x4e5952)), -1, 1);
+    const deck = openBox(9.2, 0.3, 2.6, { top: true, tagUv: [-1, 1], col: 0x8e6f4c, ty: 1.1, tz: 4.1 });
+    const door = tagQuad(1.0, 2.1, 0, 2.30, 3.04, doorCol, [-1, 1]);
+    const winL = tagQuad(1.2, 1.1, -3.1, 2.45, 3.04, winCol, [-2, 1]);
+    const winR = tagQuad(1.2, 1.1, 3.1, 2.45, 3.04, winCol, [-2, 1]);
+    out = mergeGeo([skirt, pierL, pierR, walls, roof, deck, door, winL, winR, ...deckRailingParts(9.2, 2.6, 1.25, 4.1)]);
+  } else if (v === 2) {
+    // Variant 2: Steep A-frame Ouachita chalet (64 tris <= 80)
+    const skirt = openBox(7.8, 4.1, 7.6, { tileU: 2.6, tileV: 2.2, col: 0xbcb6aa, ty: -1.95 });
+    const pierL = concretePier(-2.9, 5.8, 1.15), pierR = concretePier(2.9, 5.8, 1.15);
+    const aframe = tagUvGeo(tint(new THREE.CylinderGeometry(4.6, 4.6, 8.0, 3, 1).rotateY(Math.PI).rotateX(Math.PI / 2).translate(0, 2.3, 0), C(0x5b4a3d)), -1, 1);
+    const front = tagQuad(4.2, 3.3, 0, 1.75, 4.04, 0xf2ece0, [-1, 0]);
+    const deck = openBox(6.8, 0.3, 2.8, { top: true, tagUv: [-1, 1], col: 0x886846, ty: 1.1, tz: 5.0 });
+    const door = tagQuad(1.0, 2.1, 0, 2.30, 4.08, doorCol, [-1, 1]);
+    const winL = tagQuad(1.2, 1.1, -1.35, 2.55, 4.08, winCol, [-2, 1]);
+    const winR = tagQuad(1.2, 1.1, 1.35, 2.55, 4.08, winCol, [-2, 1]);
+    out = mergeGeo([skirt, pierL, pierR, aframe, front, deck, door, winL, winR, ...deckRailingParts(6.8, 2.8, 1.25, 5.0)]);
+  } else {
+    // Variant 0: Hip-roof lake house (66 tris <= 80)
+    const skirt = openBox(8.9, 4.1, 6.9, { tileU: 2.6, tileV: 2.2, col: 0xc6c0b4, ty: -1.95 });
+    const pierL = concretePier(-3.1, 5.9, 1.25), pierR = concretePier(3.1, 5.9, 1.25);
+    const walls = openBox(9.0, 4.5, 7.0, { tagUv: [-1, 0], col: 0xffffff, ty: 2.25 });
+    const roof = tagUvGeo(tint(new THREE.CylinderGeometry(0.01, 6.2, 3.0, 4, 1, true).rotateY(Math.PI / 4).scale(1.05, 1, 0.82).translate(0, 5.9, 0), C(0x5a4a42)), -1, 1);
+    const deck = openBox(7.0, 0.3, 3.0, { top: true, tagUv: [-1, 1], col: 0x8a6a48, ty: 1.2, tz: 4.8 });
+    const door = tagQuad(1.0, 2.1, 0, 2.40, 3.54, doorCol, [-1, 1]);
+    const winL = tagQuad(1.2, 1.1, -2.35, 2.65, 3.54, winCol, [-2, 1]);
+    const winR = tagQuad(1.2, 1.1, 2.35, 2.65, 3.54, winCol, [-2, 1]);
+    out = mergeGeo([skirt, pierL, pierR, walls, roof, deck, door, winL, winR, ...deckRailingParts(7.0, 3.0, 1.35, 4.8)]);
   }
-  if (v === 2) {
-    // Variant 2: Steep A-frame Ouachita chalet (72 tris)
-    const skirt = tint(new THREE.BoxGeometry(7.8, 4.1, 7.6).translate(0, -1.95, 0), C(0x807c74));
-    const pierL = tint(new THREE.BoxGeometry(0.45, 5.2, 0.45).translate(-2.9, -1.4, 5.8), C(0x6e6961));
-    const pierR = tint(new THREE.BoxGeometry(0.45, 5.2, 0.45).translate(2.9, -1.4, 5.8), C(0x6e6961));
-    const aframe = new THREE.CylinderGeometry(4.6, 4.6, 8.0, 3, 1).rotateY(Math.PI).rotateX(Math.PI / 2).translate(0, 2.3, 0);
-    tint(aframe, C(0x5b4a3d));
-    const front = tint(new THREE.BoxGeometry(4.2, 3.2, 0.4).translate(0, 1.7, 3.9), C(0xf2ece0));
-    const deck = tint(new THREE.BoxGeometry(6.8, 0.3, 2.8).translate(0, 1.1, 5.0), C(0x886846));
-    return mergeGeo([skirt, pierL, pierR, aframe, front, deck]);
-  }
-  // Variant 0: Hip-roof lake house (76 tris)
-  const skirt = tint(new THREE.BoxGeometry(8.9, 4.1, 6.9).translate(0, -1.95, 0), C(0x88837a));
-  const pierL = tint(new THREE.BoxGeometry(0.45, 5.2, 0.45).translate(-3.1, -1.4, 5.9), C(0x6e6961));
-  const pierR = tint(new THREE.BoxGeometry(0.45, 5.2, 0.45).translate(3.1, -1.4, 5.9), C(0x6e6961));
-  const walls = tint(new THREE.BoxGeometry(9, 4.5, 7).translate(0, 2.25, 0), C(0xffffff));
-  const roof = new THREE.CylinderGeometry(0.01, 6.2, 3, 4, 1).rotateY(Math.PI / 4).scale(1.05, 1, 0.82).translate(0, 5.9, 0); tint(roof, C(0x5a4a42));
-  const deck = tint(new THREE.BoxGeometry(7, 0.3, 3).translate(0, 1.2, 4.8), C(0x8a6a48));
-  return mergeGeo([skirt, pierL, pierR, walls, roof, deck]);
+  out.userData.houseDetails = { variant: v, doorH: 2.1, windowCount: 2, windowSize: [1.2, 1.1], railH: 1.0, skirtConcrete: true, skirtMinY: -4.0 };
+  return out;
 }
 // Novaculite and sandstone rocks.
 export function rockGeo(seed = 1) {
@@ -318,26 +420,82 @@ export function scatter(geo, mat, items) {
   return m;
 }
 
-// Hamilton-style covered boathouse on pilings with a walkway from the bank. Built along −z, then turned to face
-// the water (+z) so it stands out over the lake.
+// Hamilton-style covered boathouse on pilings with a walkway from the bank and 1.75 m human-scale touchpoints
+// (1.0 m walkway handrails, 0.22 m corner cleats, rubber bumpers, 0.45 m 2-rung swim ladder, -0.10..+0.45 m piling
+// waterline rot/algae collars, and outer eave sconce hood). Built along -z, then turned to face the water (+z).
 export function boathouse(len, w, rng) {
-  const out = new THREE.Group(); const g0 = boathouseInner(len, w, rng); g0.rotation.y = Math.PI; out.add(g0); return out;
+  const out = new THREE.Group(); const g0 = boathouseInner(len, w, rng); g0.rotation.y = Math.PI; out.add(g0);
+  out.userData.touchpoints = g0.userData.touchpoints;
+  return out;
 }
 function boathouseInner(len, w, rng) {
-  const g = new THREE.Group(); const wood = new THREE.MeshLambertMaterial({ color: 0xa48664 }), dark = new THREE.MeshLambertMaterial({ color: 0x4a3a2c });
+  const g = new THREE.Group();
+  const wood = new THREE.MeshLambertMaterial({ color: 0xa48664 });
+  const dark = new THREE.MeshLambertMaterial({ color: 0x4a3a2c });
+  const rotMat = new THREE.MeshLambertMaterial({ color: 0x2d3324 });
+  const ironMat = new THREE.MeshLambertMaterial({ color: 0x2e3338 });
+  const rubberMat = new THREE.MeshLambertMaterial({ color: 0x1e2126 });
+  const alumMat = new THREE.MeshLambertMaterial({ color: 0xc6ccd0 });
   const roofCol = [0x8898a2, 0x4b6a54, 0x9b4638, 0xc2bcb0][Math.floor(rng() * 4)];
   const roof = new THREE.MeshLambertMaterial({ color: roofCol });
   const deckL = Math.min(len * 0.55, 9), walkL = len - deckL;
   const walk = new THREE.Mesh(boxUV(new THREE.BoxGeometry(1.2, 0.12, walkL), 1.2, 0.12, walkL, 1.8), wood); walk.position.set(0, 0.7, -walkL / 2); walk.userData.texBucket = 'cedar'; g.add(walk);
   const deck = new THREE.Mesh(boxUV(new THREE.BoxGeometry(w, 0.16, deckL), w, 0.16, deckL, 2.0), wood); deck.position.set(0, 0.7, -walkL - deckL / 2); deck.userData.texBucket = 'cedar'; g.add(deck);
+  // 1.0 m walkway handrails along both sides of the shore walkway (human-scale cue above 0.76 m deck surface)
+  let hasHandrails = false;
+  if (walkL >= 1.2) {
+    hasHandrails = true;
+    const topGeo = boxUV(new THREE.BoxGeometry(0.08, 0.07, walkL), 0.08, 0.07, walkL, 1.6);
+    const midGeo = boxUV(new THREE.BoxGeometry(0.05, 0.05, walkL), 0.05, 0.05, walkL, 1.6);
+    const postGeo = boxUV(new THREE.BoxGeometry(0.08, 1.0, 0.08), 0.08, 1.0, 0.08, 1.4);
+    for (const sx of [-0.56, 0.56]) {
+      const topR = new THREE.Mesh(topGeo, wood); topR.position.set(sx, 1.72, -walkL / 2); topR.userData.texBucket = 'cedar'; g.add(topR);
+      const midR = new THREE.Mesh(midGeo, wood); midR.position.set(sx, 1.26, -walkL / 2); midR.userData.texBucket = 'cedar'; g.add(midR);
+      const nPosts = Math.max(2, Math.round(walkL / 2.2) + 1);
+      for (let pi = 0; pi < nPosts; pi++) {
+        const pz = -(pi / (nPosts - 1)) * walkL;
+        const rp = new THREE.Mesh(postGeo, wood); rp.position.set(sx, 1.24, pz); rp.userData.texBucket = 'cedar'; g.add(rp);
+      }
+    }
+  }
   const zs = []; for (let z = 0; z < len - 0.5; z += 2.6) zs.push(z); zs.push(len - 0.12);
-  for (const z of zs) for (const x of z < walkL ? [-0.6, 0.6] : [-w / 2, w / 2]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 3.5, 5), dark); p.position.set(x, -1, -z); g.add(p); }
+  const pileGeo = new THREE.CylinderGeometry(0.11, 0.11, 3.5, 5);
+  // Waterline rot/algae collar spanning -0.10..+0.45 m around every piling
+  const collarGeo = new THREE.CylinderGeometry(0.128, 0.132, 0.55, 5);
+  let rotCollars = 0;
+  for (const z of zs) for (const x of z < walkL ? [-0.6, 0.6] : [-w / 2, w / 2]) {
+    const p = new THREE.Mesh(pileGeo, dark); p.position.set(x, -1, -z); g.add(p);
+    const col = new THREE.Mesh(collarGeo, rotMat); col.position.set(x, 0.175, -z); g.add(col);
+    rotCollars++;
+  }
   const posts = [[-w / 2, -walkL - 0.3], [w / 2, -walkL - 0.3], [-w / 2, -len + 0.3], [w / 2, -len + 0.3]];
-  for (const [x, z] of posts) { const p = new THREE.Mesh(boxUV(new THREE.BoxGeometry(0.16, 2.6, 0.16), 0.16, 2.6, 0.16, 1.6), wood); p.position.set(x, 2.0, z); p.userData.texBucket = 'cedar'; g.add(p); }
+  const postBox = boxUV(new THREE.BoxGeometry(0.16, 2.6, 0.16), 0.16, 2.6, 0.16, 1.6);
+  for (const [x, z] of posts) { const p = new THREE.Mesh(postBox, wood); p.position.set(x, 2.0, z); p.userData.texBucket = 'cedar'; g.add(p); }
   const rGeo = boxUV(new THREE.BoxGeometry(w * 0.56, 0.08, deckL + 0.6), w * 0.56, 0.08, deckL + 0.6, 2.2);
   const r1 = new THREE.Mesh(rGeo, roof); r1.position.set(-w * 0.24, 3.55, -walkL - deckL / 2); r1.rotation.z = 0.32; r1.userData.texBucket = 'roof'; g.add(r1);
   const r2 = r1.clone(); r2.position.x = w * 0.24; r2.rotation.z = -0.32; r2.userData.texBucket = 'roof'; g.add(r2);
+  // 4 corner mooring cleats (0.22 m) + 4 dark rubber dock bumpers along slip edges
+  const cleatGeo = new THREE.BoxGeometry(0.07, 0.07, 0.22);
+  const bumperGeo = new THREE.BoxGeometry(0.11, 0.44, 0.15);
+  const cx = Math.max(0.4, w / 2 - 0.16);
+  for (const [x, z] of [[-cx, -walkL - 0.55], [cx, -walkL - 0.55], [-cx, -len + 0.55], [cx, -len + 0.55]]) {
+    const cl = new THREE.Mesh(cleatGeo, ironMat); cl.position.set(x, 0.81, z); g.add(cl);
+  }
+  for (const [x, z] of [[-w / 2 - 0.04, -len + 0.45], [w / 2 + 0.04, -len + 0.45], [-w / 2 - 0.04, -walkL - deckL * 0.5], [w / 2 + 0.04, -walkL - deckL * 0.5]]) {
+    const bp = new THREE.Mesh(bumperGeo, rubberMat); bp.position.set(x, 0.54, z); g.add(bp);
+  }
+  // 0.45 m wide 2-rung aluminum swim ladder mounted on the outer slip edge
+  const lx = w * 0.26, lz = -len - 0.04;
+  const railGeo = new THREE.BoxGeometry(0.035, 1.25, 0.035);
+  const rungGeo = new THREE.BoxGeometry(0.45, 0.035, 0.045);
+  for (const dx of [-0.225, 0.225]) { const sr = new THREE.Mesh(railGeo, alumMat); sr.position.set(lx + dx, 0.27, lz); g.add(sr); }
+  for (const ry of [0.18, 0.48]) { const rg = new THREE.Mesh(rungGeo, alumMat); rg.position.set(lx, ry, lz); g.add(rg); }
+  // Outer gable eave sconce hood housing the 2800K dusk lamp anchor
+  const sconce = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.22), ironMat);
+  sconce.position.set(0, 3.24, -len + 0.15);
+  g.add(sconce);
   if (rng() < 0.6) { const lift = new THREE.Mesh(new THREE.BoxGeometry(w * 0.5, 0.1, deckL * 0.7), new THREE.MeshLambertMaterial({ color: 0xd8d8d8 })); lift.position.set(0, 1.1, -walkL - deckL / 2); g.add(lift); }
+  g.userData.touchpoints = { handrailH: hasHandrails ? 1.0 : 0, cleatLen: 0.22, cleats: 4, bumpers: 4, ladderWidth: 0.45, ladderRungs: 2, rotCollars, rotCollarRange: [-0.10, 0.45], eaveSconce: true };
   return g;
 }
 
