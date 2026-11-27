@@ -929,4 +929,121 @@ export const tests = [
       await t.game('act', 'finishAnim');
     },
   },
+  {
+    name: 'phone landscape title fits 844x390 and safe-area insets protect HUD/bars/cards (W2-S4-11)',
+    viewports: ['mobile'],
+    async run(t) {
+      const orig = t.page.viewportSize();
+      try {
+        // 1. Phone landscape 844x390: all 6 Title menu buttons (plus Resume when active) stay strictly inside viewport & >= 44 px
+        await t.page.setViewportSize({ width: 844, height: 390 });
+        await t.waitFrames(3);
+        const checkTitleButtons = () => t.page.evaluate(() => {
+          const btns = [...document.querySelectorAll('#scene-title .menu button')];
+          return btns.map((b) => {
+            const r = b.getBoundingClientRect();
+            return {
+              text: b.textContent.trim().replace(/\s+/g, ' '),
+              top: Math.round(r.top),
+              bottom: Math.round(r.bottom),
+              left: Math.round(r.left),
+              right: Math.round(r.right),
+              w: Math.round(r.width),
+              h: Math.round(r.height),
+              inside: r.top >= 0 && r.bottom <= window.innerHeight && r.left >= 0 && r.right <= window.innerWidth,
+            };
+          });
+        });
+        const btns = await checkTitleButtons();
+        t.equal(btns.length, 6, 'Title renders all 6 menu buttons on 844x390 landscape');
+        t.equal(btns.filter((b) => !b.inside), [], 'all 6 Title menu buttons fit strictly inside 844x390 frame');
+        t.equal(btns.filter((b) => b.w < 44 || b.h < 44), [], 'all 6 Title menu buttons keep >= 44 px touch targets on landscape');
+        await t.shot('01c-title-landscape-844x390');
+
+        // 2. Verify env(safe-area-inset-*) rules exist in stylesheet and --sat/--sar/--sab/--sal actually pad #scenes > section, #hud, #mapbar, #card, #fishbar
+        const cssCheck = await t.page.evaluate(() => {
+          let cssText = '';
+          for (const sheet of document.styleSheets) {
+            try { for (const r of sheet.cssRules) cssText += r.cssText + '\n'; } catch (e) { /* ignore */ }
+          }
+          return {
+            hasTop: /env\(safe-area-inset-top/.test(cssText),
+            hasRight: /env\(safe-area-inset-right/.test(cssText),
+            hasBottom: /env\(safe-area-inset-bottom/.test(cssText),
+            hasLeft: /env\(safe-area-inset-left/.test(cssText),
+          };
+        });
+        t.equal(cssCheck, { hasTop: true, hasRight: true, hasBottom: true, hasLeft: true }, 'stylesheet declares all four env(safe-area-inset-*) tokens');
+
+        // Verify computed padding/offsets react to simulated notch insets across #scenes > section, #hud, #mapbar, #card, #fishbar
+        await t.page.setViewportSize(orig);
+        await t.waitFrames(2);
+        const setSafe = (on) => t.page.evaluate((flag) => {
+          const root = document.documentElement.style;
+          if (flag) {
+            root.setProperty('--sat', '20px');
+            root.setProperty('--sar', '16px');
+            root.setProperty('--sab', '24px');
+            root.setProperty('--sal', '16px');
+          } else {
+            root.removeProperty('--sat');
+            root.removeProperty('--sar');
+            root.removeProperty('--sab');
+            root.removeProperty('--sal');
+          }
+        }, on);
+
+        await setSafe(true);
+        const secPad = await t.page.evaluate(() => {
+          const cs = getComputedStyle(document.getElementById('scene-title'));
+          return [parseFloat(cs.paddingTop), parseFloat(cs.paddingRight), parseFloat(cs.paddingBottom), parseFloat(cs.paddingLeft)];
+        });
+        t.equal(secPad, [20, 16, 24, 16], '#scenes > section applies --sat/--sar/--sab/--sal padding');
+
+        await quick(t, { lake: 'hamilton', month: 5 });
+        await t.game('act', 'select', 'h-garvan');
+        await t.waitFrames(2);
+        const mapSafe = await t.page.evaluate(() => {
+          const hud = getComputedStyle(document.getElementById('hud'));
+          const mb = getComputedStyle(document.getElementById('mapbar'));
+          const card = getComputedStyle(document.getElementById('card'));
+          return {
+            hudPadT: parseFloat(hud.paddingTop),
+            hudPadL: parseFloat(hud.paddingLeft),
+            hudPadR: parseFloat(hud.paddingRight),
+            hudH: Math.round(document.getElementById('hud').getBoundingClientRect().height),
+            mbBottom: parseFloat(mb.bottom),
+            mbLeft: parseFloat(mb.left),
+            mbRight: parseFloat(mb.right),
+            cardBottom: parseFloat(card.bottom),
+            cardLeft: parseFloat(card.left),
+            cardRight: parseFloat(card.right),
+          };
+        });
+        t.expect(mapSafe.hudPadT >= 24 && mapSafe.hudPadL >= 20 && mapSafe.hudPadR >= 20 && mapSafe.hudH >= 76, `#hud applies safe-area insets (${JSON.stringify(mapSafe)})`);
+        t.expect(mapSafe.mbBottom >= 32 && mapSafe.mbLeft >= 24 && mapSafe.mbRight >= 24, `#mapbar applies safe-area insets (${JSON.stringify(mapSafe)})`);
+        t.expect(mapSafe.cardBottom >= 116 && mapSafe.cardLeft >= 24 && mapSafe.cardRight >= 24, `#card applies safe-area insets (${JSON.stringify(mapSafe)})`);
+
+        await fishAt(t, 'h-garvan');
+        await t.waitFrames(2);
+        const fishSafe = await t.page.evaluate(() => {
+          const fb = getComputedStyle(document.getElementById('fishbar'));
+          return {
+            padB: parseFloat(fb.paddingBottom),
+            padL: parseFloat(fb.paddingLeft),
+            padR: parseFloat(fb.paddingRight),
+            h: Math.round(document.getElementById('fishbar').getBoundingClientRect().height),
+          };
+        });
+        t.expect(fishSafe.padB >= 32 && fishSafe.padL >= 24 && fishSafe.padR >= 24 && fishSafe.h >= 154, `#fishbar applies safe-area insets (${JSON.stringify(fishSafe)})`);
+        await setSafe(false);
+      } finally {
+        await t.page.evaluate(() => {
+          const root = document.documentElement.style;
+          root.removeProperty('--sat'); root.removeProperty('--sar'); root.removeProperty('--sab'); root.removeProperty('--sal');
+        });
+        await t.page.setViewportSize(orig);
+      }
+    },
+  },
 ];
