@@ -13,7 +13,7 @@ import { disposeTree, geoFromScene, GPU_STATS } from './util3d.js';
 import { MODELS } from './modelpack.js';
 import { getLake, landcover } from '../lakes.js';
 import { LAKES, LURES, SPECIES } from '../data.js';
-import { sceneFor, ROD, BOAT, ringAt } from '../fishing.js';
+import { sceneFor, ROD, BOAT, MAX_CAST_D, ringAt } from '../fishing.js';
 import { clamp, lerp, makeRng, hash32 } from '../util.js';
 
 export const P = 30.48;
@@ -239,16 +239,41 @@ function build(o) {
   const spray = makeSpray(500); scene.add(spray);
   const precip = makePrecip(high ? 1800 : 900); scene.add(precip);
   const lures = {}; const lureFor = (type, color) => { const k = type + '|' + color; if (!lures[k]) { lures[k] = makeLure(type, LURE_HEX[color] || 0xf2a541); scene.add(lures[k]); } return lures[k]; };
-  // aim ring on the water
+  // aim ring on the water + subtle dashed 95 ft max-range arc
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 48), new THREE.MeshBasicMaterial({ color: 0xf6f3ec, transparent: true, opacity: 0.85, depthWrite: false })); ring.rotation.x = -Math.PI / 2; ring.renderOrder = 4; scene.add(ring);
   const cross = new THREE.Mesh(new THREE.RingGeometry(0.0, 0.12, 16), new THREE.MeshBasicMaterial({ color: 0xf6f3ec, transparent: true, opacity: 0.9, depthWrite: false })); cross.rotation.x = -Math.PI / 2; cross.renderOrder = 4; scene.add(cross);
-  scene.userData.noRefl = [line, spray, precip, ring, cross]; // the fish mesh joins this list when it is created
+  const rangeArc = makeRangeArc(sc, shoreZ); scene.add(rangeArc);
+  scene.userData.noRefl = [line, spray, precip, ring, cross, rangeArc]; // the fish mesh joins this list when it is created
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, camera, sky, hemi, sun, terrain, bank, trees, fol, cover, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fishMesh: null, fishSp: null, fitKey: '', toLake, lastLight: null };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, camera, sky, hemi, sun, terrain, bank, trees, fol, cover, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fishMesh: null, fishSp: null, fitKey: '', toLake, lastLight: null };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
+function makeRangeArc(sc, shoreZ) {
+  const [rx, rz] = toW(ROD.x, ROD.y);
+  const rad = MAX_CAST_D * P;
+  const xLim = 0.47 * P;
+  const pts = [];
+  const segs = 44;
+  for (let i = 0; i < segs; i += 2) {
+    const a0 = -Math.PI + 0.16 + (i / segs) * (Math.PI - 0.32);
+    const a1 = -Math.PI + 0.16 + ((i + 1) / segs) * (Math.PI - 0.32);
+    const x0 = rx + Math.cos(a0) * rad, z0 = rz + Math.sin(a0) * rad;
+    const x1 = rx + Math.cos(a1) * rad, z1 = rz + Math.sin(a1) * rad;
+    const xm = (x0 + x1) * 0.5, zm = (z0 + z1) * 0.5;
+    if (Math.abs(xm) > xLim) continue;
+    if (sc.shore && zm < shoreZ(xm) + 0.015 * P) continue;
+    pts.push(x0, 0.052, z0, x1, 0.052, z1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  const mat = new THREE.LineBasicMaterial({ color: 0xf6f3ec, transparent: true, opacity: 0, depthWrite: false });
+  const arc = new THREE.LineSegments(geo, mat);
+  arc.renderOrder = 4;
+  arc.visible = false;
+  return arc;
+}
 function terrainUniforms() {
   return { sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color(1, 1, 1) }, sunI: { value: 1 }, ambCol: { value: new THREE.Color(0.4, 0.45, 0.5) }, ambI: { value: 1 }, fogCol: { value: new THREE.Color(0.7, 0.8, 0.9) }, fogD: { value: 0.0002 }, zen: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, time: { value: 0 } };
 }
@@ -566,12 +591,20 @@ export function renderSpot3D(o) {
   let target = null, sag = 0.6, tension = 0;
   const lureType = F ? (LURES[F.lure] ? (LURES[F.lure].type || F.lure) : F.lure) : 'craw';
   for (const k in s.lures) s.lures[k].visible = false;
-  s.ring.visible = s.cross.visible = false;
+  s.ring.visible = s.cross.visible = s.rangeArc.visible = false;
   if (F) {
     if (F.phase === 'aim') {
       const [X, Z] = toW(F.aim.x, F.aim.y); const ringK = F.charge != null ? ringAt(F.charge) : 1; const rad = 0.6 + ringK * 2.4;
-      s.ring.visible = s.cross.visible = true; s.ring.position.set(X, 0.03, Z); s.ring.scale.setScalar(rad); s.cross.position.set(X, 0.035, Z);
+      s.ring.visible = s.cross.visible = true; s.ring.position.set(X, 0.05, Z); s.ring.scale.setScalar(rad); s.cross.position.set(X, 0.055, Z);
       s.ring.material.color.set(F.charge != null && ringK < 0.15 ? 0xf2a541 : 0xf6f3ec);
+      const aimD = Math.hypot(F.aim.x - ROD.x, F.aim.y - ROD.y);
+      if (aimD >= 0.78 && s.rangeArc.geometry.attributes.position.count > 0) {
+        s.rangeArc.visible = true;
+        s.rangeArc.material.opacity = clamp((aimD - 0.78) / 0.17, 0, 1) * 0.58;
+        s.rangeArc.material.color.set(aimD >= 0.93 ? 0xf2a541 : 0xf6f3ec);
+      } else {
+        s.rangeArc.material.opacity = 0;
+      }
     }
     if (F.phase === 'flight' && F.flight) {
       const fl = F.flight, u = clamp(fl.t / fl.dur, 0, 1); const [X0, Z0] = toW(fl.x0, fl.y0), [X1, Z1] = toW(fl.x1, fl.y1);
@@ -649,7 +682,7 @@ function renderUnderwater(s, r, o, F, lt) {
   c.aspect = rect.w / rect.h; c.fov = 50; c.position.set(X + 0.75, Math.max(bed + 0.25, Math.min(-0.2, Y + 0.12)), Z + 0.95); c.lookAt(X, Y, Z); c.updateProjectionMatrix();
   const fogc = UW_FOG[clarity].map((v) => v * (0.35 + 0.65 * lt.day));
   const sky = s.sky.visible; const lampsVis = s.lamps ? s.lamps.visible : false;
-  s.sky.visible = false; s.water.mesh.visible = false; s.precip.visible = false; s.ring.visible = false; s.line.visible = false;
+  s.sky.visible = false; s.water.mesh.visible = false; s.precip.visible = false; s.ring.visible = false; s.rangeArc.visible = false; s.line.visible = false;
   if (s.lamps) s.lamps.visible = false;
   const oldFog = s.scene.fog; V.fog.color.setRGB(...fogc, THREE.SRGBColorSpace); V.fog.density = 1.6 / vis; s.scene.fog = V.fog;
   const fogMats = s.fogMats || (s.fogMats = [s.bank.material, s.terrain && s.terrain.material].filter(Boolean)); const saved = s.fogSaved || (s.fogSaved = fogMats.map(() => [0, new THREE.Color()]));
@@ -695,6 +728,13 @@ export function screenToSpot(px, py) {
   V.ray.setFromCamera(V.v2, S3.camera); const hit = V.ray.ray.intersectPlane(V.plane, V.b); if (!hit) return null;
   return { x: hit.x / P + 0.5, y: hit.z / P + 1 };
 }
+export function screenToMaxArc(px, py) {
+  if (!S3) return null; V.v2.set(px / window.innerWidth * 2 - 1, -(py / window.innerHeight) * 2 + 1);
+  V.ray.setFromCamera(V.v2, S3.camera); const dir = V.ray.ray.direction;
+  if (dir.z >= -0.05) return null;
+  const len = Math.hypot(dir.x, dir.z) || 1;
+  return { x: ROD.x + (dir.x / len) * MAX_CAST_D, y: ROD.y + (dir.z / len) * MAX_CAST_D };
+}
 export const spot3DFor = (lakeId, spotId) => !!(S3 && S3.lakeId === lakeId && S3.spotId === spotId);
 export function spotBusy() { return !!(S3 && S3.spray.busy()); }
 export function dropSpot() {
@@ -723,6 +763,14 @@ export function spotDebug() {
     activeRipples,
     rodNormals: S3.rod.userData.normalsCount || 0,
     light: S3.lastLight || null,
+    aimRing: {
+      vis: S3.ring.visible,
+      x: S3.ring.position.x,
+      y: S3.ring.position.y,
+      z: S3.ring.position.z,
+      rangeArcVis: S3.rangeArc.visible,
+      rangeArcOpacity: S3.rangeArc.material.opacity,
+    },
   };
 }
 export function fishDebug() { const m = S3 && S3.fishMesh; if (!m) return null; m.geometry.computeBoundingBox(); const bb = m.geometry.boundingBox; m.updateMatrixWorld();

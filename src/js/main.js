@@ -12,7 +12,7 @@ import { phaseOf, biteTable, fieldBag, weatherFactor, isNight, waterTempBase, ge
 import * as ui from './ui.js';
 import { GFX, initGL, glActive, resizeGL, frameTiming, glMemory } from './gfx/gl.js';
 import { renderMap3D, projectMap, mapHeight, mapScalePx, mapReady, mapDebug, dropMap } from './gfx/map3d.js';
-import { renderSpot3D, spotToScreen, screenToSpot, splash3D, clearSpotSpray, spotBusy, spotDebug, underwaterRect, fishDebug, dropSpot } from './gfx/spot3d.js';
+import { renderSpot3D, spotToScreen, screenToSpot, screenToMaxArc, splash3D, clearSpotSpray, spotBusy, spotDebug, underwaterRect, fishDebug, dropSpot } from './gfx/spot3d.js';
 import { loadPlates, PLATE_STATE } from './gfx/plates.js';
 import { GPU_STATS } from './gfx/util3d.js';
 import { modelsDebug } from './gfx/modelpack.js';
@@ -615,7 +615,7 @@ document.getElementById('btn-sound').addEventListener('click', (e) => {
 });
 
 // ---------- pointer input ----------
-const toLocal = (px, py) => (gl3dSpot() ? (screenToSpot(px, py) || { x: -1, y: -1 }) : { x: (px - L.R.x) / L.R.w, y: (py - L.R.y) / L.R.h });
+const toLocal = (px, py) => (gl3dSpot() ? screenToSpot(px, py) : { x: (px - L.R.x) / L.R.w, y: (py - L.R.y) / L.R.h });
 function applyNonMouseRod() {
   if (st.steerDir) { fishing.setRod(st.steerDir); return true; }
   const kd = (st.keys.right ? 1 : 0) - (st.keys.left ? 1 : 0);
@@ -624,14 +624,18 @@ function applyNonMouseRod() {
 }
 function pDown(px, py, fromButton, at = performance.now()) {
   const S = G.S, F = S.fish; if (!F || S.ui.modal) return;
-  if (F.phase === 'aim') { if (!fromButton) { const p = toLocal(px, py); if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1) return; fishing.aimAt(p.x, p.y); } fishing.beginCharge(true, at); }
+  if (F.phase === 'aim') { if (!fromButton) { const p = toLocal(px, py); if (!p || p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1) return; fishing.aimAt(p.x, p.y); } fishing.beginCharge(true, at); }
   else if (F.phase === 'bite') fishing.setHook();
   else if (F.phase === 'retrieve' || F.phase === 'fight') { F.reel = true; st.downAt = performance.now(); if (F.phase === 'fight' && !fromButton) rodFrom(px); }
   ui.renderFishbar(); statusHint(); kick();
 }
 function pMove(px, py) {
   const S = G.S, F = S.fish; if (!F) return;
-  if (F.phase === 'aim' && F.charge != null) { const p = toLocal(px, py); fishing.aimAt(p.x, p.y); }
+  if (F.phase === 'aim' && F.charge != null) {
+    const p = toLocal(px, py);
+    if (p) fishing.aimAt(p.x, p.y);
+    else if (gl3dSpot()) { const arc = screenToMaxArc(px, py); if (arc) fishing.aimAt(arc.x, arc.y); }
+  }
   if (F.phase === 'fight') rodFrom(px);
 }
 function pUp(at = performance.now(), keepMouseSteer = false) {

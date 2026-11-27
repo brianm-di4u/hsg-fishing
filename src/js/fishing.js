@@ -9,6 +9,7 @@ import { spend, bus, logCatch, keepFish, keepInfo, timeUp, lureList } from './ga
 export const FT = 100;            // local unit = 100 ft
 export const BOAT = { x: 0.5, y: 1.0 };
 export const ROD = { x: 0.5, y: 0.94 };
+export const MAX_CAST_D = 0.95;
 export const RING_PERIOD = 1.1;
 export const SPOOL_WARN = 155;
 export const SPOOL_MAX = 190;
@@ -123,7 +124,24 @@ export function oddsHere(over = {}) {
 
 // ---------- aim and cast ----------
 export const ringAt = (t) => (1 + Math.cos((2 * Math.PI * t) / RING_PERIOD)) / 2; // 1 = widest (worst), 0 = tightest
-export function aimAt(x, y) { const F = G.S.fish; if (!F || F.phase !== 'aim') return; F.aim.x = clamp(x, 0.02, 0.98); F.aim.y = clamp(y, 0.02, 0.9); }
+export function aimAt(x, y) {
+  const S = G.S, F = S.fish;
+  if (!F || F.phase !== 'aim') return;
+  let dx = x - ROD.x, dy = y - ROD.y;
+  const d = Math.hypot(dx, dy);
+  if (d > MAX_CAST_D) { dx *= MAX_CAST_D / d; dy *= MAX_CAST_D / d; }
+  let ax = clamp(ROD.x + dx, 0.03, 0.97);
+  let ay = clamp(ROD.y + dy, 0.03, 0.9);
+  if (S.day) {
+    const sc = sceneFor(getLake(S.day.lake).spot(F.spot));
+    if (sc.shore) {
+      const minY = sc.shoreY(ax) + 0.015;
+      if (ay < minY) ay = minY;
+    }
+  }
+  F.aim.x = ax;
+  F.aim.y = clamp(ay, 0.03, 0.9);
+}
 // A real press measures the hold in wall-clock time (fair on slow frames); main.js shifts the start across pauses.
 export const CHARGE = { start: null };
 // `at` is the input event's timestamp, so a busy frame between the event and its handler doesn't shorten the hold.
@@ -140,7 +158,7 @@ export function cast(x, y, acc = 1) {
   const sc = sceneFor(getLake(S.day.lake).spot(F.spot));
   const rng = G.rng;
   let dx = x - ROD.x, dy = y - ROD.y; let d = Math.hypot(dx, dy) || 0.01;
-  const maxD = 0.95; if (d > maxD) { dx *= maxD / d; dy *= maxD / d; d = maxD; }
+  const maxD = MAX_CAST_D; if (d > maxD) { dx *= maxD / d; dy *= maxD / d; d = maxD; }
   const scatter = (1 - clamp(acc, 0, 1)) * 0.18 * d;
   const wind = (S.day.weather.wind || 0) * 0.0012;
   let lx = ROD.x + dx + rng.normal() * scatter * 0.7 + wind, ly = ROD.y + dy + rng.normal() * scatter * 0.7;

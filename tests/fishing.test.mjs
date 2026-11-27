@@ -1085,4 +1085,74 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: '3D aim shoreline/range clamp and horizon-safe drag (W2-P-N01)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 41 });
+      await fishAt(t, 'h-garvan');
+      await waitFor(t, (q) => q.gfx && q.gfx.spot && q.gfx.spot.aimRing, 15000, '3D spot ready');
+      const scPoint = await t.game('act', 'spotScene');
+      t.expect(scPoint.shore && scPoint.shoreMid > 0.28, `h-garvan has projecting point shore (${scPoint.shoreMid.toFixed(3)})`);
+
+      // 1. ArrowUp / aimAt toward shore clamps strictly to >= shoreY + 0.015 (never buries at 0.02)
+      await t.page.focus('#cv');
+      for (let i = 0; i < 18; i++) await t.page.keyboard.press('ArrowUp');
+      await t.waitFrames(2);
+      let s = await t.state();
+      t.expect(s.fish.aim.y >= scPoint.shoreMid + 0.014, `ArrowUp clamps aim above shoreY+0.015 (${s.fish.aim.y.toFixed(3)} >= ${(scPoint.shoreMid + 0.015).toFixed(3)})`);
+      t.expect(s.gfx.spot.aimRing.vis && s.gfx.spot.aimRing.y >= 0.049, `3D aim ring sits above ripples at y=${s.gfx.spot.aimRing.y}`);
+
+      // 2. Real drag from water upward past the horizon does NOT snap to (0.02, 0.02)
+      const [sx, sy] = await toScreen(t, 0.65, 0.58);
+      const lay = await t.game('act', 'layout');
+      const skyX = Math.min(lay.water.x + lay.water.w - 20, Math.max(sx, lay.water.x + lay.water.w * 0.62));
+      const skyY = 8; // above horizon (screenToSpot returns null)
+      if (t.viewport === 'mobile') {
+        await t.page.evaluate(({ x0, y0, x1, y1 }) => {
+          const cv = document.getElementById('cv');
+          cv.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 11, pointerType: 'touch', clientX: x0, clientY: y0, bubbles: true, cancelable: true }));
+          cv.dispatchEvent(new PointerEvent('pointermove', { pointerId: 11, pointerType: 'touch', clientX: x1, clientY: y1, bubbles: true, cancelable: true }));
+        }, { x0: sx, y0: sy, x1: skyX, y1: skyY });
+      } else {
+        await t.page.mouse.move(sx, sy);
+        await t.page.mouse.down();
+        await t.page.mouse.move(skyX, skyY, { steps: 6 });
+      }
+      await t.waitFrames(2);
+      s = await t.state();
+      t.expect(s.fish.charge != null, 'charge remains active during above-horizon drag');
+      t.expect(s.fish.aim.x > 0.45, `horizon drag preserves right-side azimuth instead of snapping to 0.02 (${s.fish.aim.x.toFixed(3)})`);
+      t.expect(s.fish.aim.y > 0.14, `horizon drag on shore spot stays at waterline instead of snapping to 0.02 (${s.fish.aim.y.toFixed(3)})`);
+      const dShore = Math.hypot(s.fish.aim.x - 0.5, s.fish.aim.y - 0.94);
+      t.expect(dShore <= 0.951, `shore-clamped aim stays within 0.95 maxD (${dShore.toFixed(3)})`);
+      if (t.viewport === 'mobile') {
+        await t.page.evaluate(({ x1, y1 }) => {
+          const cv = document.getElementById('cv');
+          cv.dispatchEvent(new PointerEvent('pointerup', { pointerId: 11, pointerType: 'touch', clientX: x1, clientY: y1, bubbles: true, cancelable: true }));
+        }, { x1: skyX, y1: skyY });
+      } else {
+        await t.page.mouse.up();
+      }
+      s = await t.state();
+      t.expect(['flight', 'retrieve'].includes(s.fish.phase), 'releasing after horizon drag casts cleanly');
+      await t.game('act', 'finishAnim');
+
+      // 3. Open-water spot: radial maxD = 0.95 clamp and dashed 95 ft range arc visibility
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 42 });
+      await fishAt(t, 'h-channel');
+      await waitFor(t, (q) => q.gfx && q.gfx.spot && q.gfx.spot.aimRing, 15000, '3D open-water spot ready');
+      await t.game('act', 'aim', 0.5, 0.55);
+      await t.waitFrames(2);
+      s = await t.state();
+      t.equal(s.gfx.spot.aimRing.rangeArcVis, false, '95 ft range arc hidden when aiming close');
+
+      await t.game('act', 'aim', 0.0, 0.0);
+      await t.waitFrames(2);
+      s = await t.state();
+      const dCorner = Math.hypot(s.fish.aim.x - 0.5, s.fish.aim.y - 0.94);
+      t.expect(dCorner <= 0.951 && dCorner >= 0.90, `corner aim (0,0) clamps radially onto maxD=0.95 arc (d=${dCorner.toFixed(3)}, aim=${s.fish.aim.x.toFixed(3)},${s.fish.aim.y.toFixed(3)})`);
+      t.expect(s.gfx.spot.aimRing.rangeArcVis && s.gfx.spot.aimRing.rangeArcOpacity > 0.25, `dashed 95 ft range arc visible near maxD (op=${s.gfx.spot.aimRing.rangeArcOpacity.toFixed(2)})`);
+      await t.shot('09c-aim-range-arc');
+    },
+  },
 ];
