@@ -3,9 +3,60 @@
 /* global THREE */
 import { G } from '../state.js';
 import { loadModels } from './modelpack.js';
+import { markShared } from './util3d.js';
 
 // loading stays true until initGL settles (3D ready or 2D fallback)
-export const GFX = { mode: '2d', want: '3d', ready: false, loading: true, tier: 'high', renderer: null, error: null, gpu: '', slow: 0, frames: 0, ms: 0, contextLost: false, restores: 0 };
+export const GFX = { mode: '2d', want: '3d', ready: false, loading: true, tier: 'high', renderer: null, envMap: null, envRT: null, envCount: 0, error: null, gpu: '', slow: 0, frames: 0, ms: 0, contextLost: false, restores: 0 };
+
+// Static high-tier 32x16 equirectangular sky-ground PMREM cubemap generated ONCE per WebGL context (CD-WF3-03; 0 PMREM on low tier).
+export function ensureSkyIBL() {
+  if (GFX.tier !== 'high' || !GFX.renderer || GFX.contextLost || GFX.envMap) return GFX.envMap;
+  if (typeof THREE === 'undefined' || !THREE.PMREMGenerator) return null;
+  const W = 32, H = 16, data = new Uint8Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    const v = 1 - (y + 0.5) / H; // 1 zenith -> 0 nadir
+    for (let x = 0; x < W; x++) {
+      const u = (x + 0.5) / W;
+      let r, g, b;
+      if (v >= 0.5) {
+        const t = Math.pow((v - 0.5) * 2, 0.6); // 0 horizon -> 1 zenith
+        r = 218 + (58 - 218) * t; g = 212 + (111 - 212) * t; b = 196 + (181 - 196) * t;
+        // warm golden-hour sun patch near u=0.25, v=0.68
+        const du = Math.min(Math.abs(u - 0.25), 1 - Math.abs(u - 0.25));
+        const dv = v - 0.68;
+        const sun = Math.exp(-(du * du * 24 + dv * dv * 32));
+        r = Math.min(255, r + sun * 90); g = Math.min(255, g + sun * 72); b = Math.min(255, b + sun * 42);
+      } else {
+        const t = (0.5 - v) * 2; // 0 horizon -> 1 nadir (lake & pine bounce)
+        r = 168 + (38 - 168) * t; g = 174 + (62 - 174) * t; b = 166 + (58 - 166) * t;
+      }
+      const k = (y * W + x) * 4;
+      data[k] = r | 0; data[k + 1] = g | 0; data[k + 2] = b | 0; data[k + 3] = 255;
+    }
+  }
+  const eq = new THREE.DataTexture(data, W, H, THREE.RGBAFormat);
+  eq.mapping = THREE.EquirectangularReflectionMapping;
+  eq.colorSpace = THREE.SRGBColorSpace;
+  eq.needsUpdate = true;
+  const pmrem = new THREE.PMREMGenerator(GFX.renderer);
+  pmrem.compileEquirectangularShader();
+  const rt = pmrem.fromEquirectangular(eq);
+  eq.dispose();
+  pmrem.dispose();
+  markShared(rt.texture);
+  GFX.envRT = rt;
+  GFX.envMap = rt.texture;
+  GFX.envCount++;
+  return GFX.envMap;
+}
+function dropSkyIBL() {
+  if (GFX.envRT) {
+    if (GFX.envMap && GFX.envMap.userData) delete GFX.envMap.userData.shared;
+    GFX.envRT.dispose();
+    GFX.envRT = null;
+    GFX.envMap = null;
+  }
+}
 const params = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
 let canvas = null, loadP = null, glInitAttempted = false;
 let ctxHooks = { onLost: null, onRestored: null };
@@ -49,6 +100,7 @@ export function initGL() {
     r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.0;
     r.autoClear = true;
     GFX.renderer = r; GFX.mode = '3d';
+    if (GFX.tier === 'high') ensureSkyIBL();
     return loadModels().then(() => { GFX.ready = true; GFX.loading = false; return r; });
   }).then((r) => {
     if (!r) return null;
@@ -58,6 +110,7 @@ export function initGL() {
       GFX.contextLost = true;
       GFX.mode = '2d';
       GFX.error = 'context lost';
+      dropSkyIBL();
       document.body.classList.remove('gl');
       if (ctxHooks.onLost) ctxHooks.onLost();
     });
@@ -70,6 +123,7 @@ export function initGL() {
       if (GFX.want === '3d' && GFX.ready) {
         GFX.mode = '3d';
         GFX.tier = pickTier(GFX.gpu);
+        if (GFX.tier === 'high') ensureSkyIBL();
         document.body.classList.add('gl');
         resizeGL();
       }
@@ -117,7 +171,7 @@ export function resizeGL() {
   const r = GFX.renderer; if (!r) return;
   r.setPixelRatio(pixelRatio()); r.setSize(window.innerWidth, window.innerHeight, true);
 }
-export function setTier(t) { GFX.tier = t; resizeGL(); }
+export function setTier(t) { GFX.tier = t; if (t === 'high') ensureSkyIBL(); resizeGL(); }
 export const glActive = () => GFX.mode === '3d' && GFX.ready;
 export function glMemory() {
   const m = GFX.renderer && GFX.renderer.info && GFX.renderer.info.memory;

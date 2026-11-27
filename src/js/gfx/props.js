@@ -279,16 +279,26 @@ export function makeRod() {
   const body = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.09, 12), new THREE.MeshStandardMaterial({ color: 0xc8ced4, metalness: 0.72, roughness: 0.28 })); body.rotation.z = Math.PI / 2; reel.add(body);
   const handle = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.012, 0.09), new THREE.MeshStandardMaterial({ color: 0x2a2e34, metalness: 0.4, roughness: 0.4 })); handle.position.set(0.06, 0, 0); reel.add(handle);
   const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.016, 0.28, 8), new THREE.MeshStandardMaterial({ color: 0x9c7a55, roughness: 0.85, metalness: 0.0 }));
-  const g = new THREE.Group(); g.add(mesh, reel, grip);
+  // 4 low-poly ceramic/gunmetal line-guide rings along the tapered graphite blank (36 tris each, total rod ~452 tris)
+  const guideMat = new THREE.MeshStandardMaterial({ color: 0x353c45, metalness: 0.72, roughness: 0.28 });
+  const guideIdxs = [5, 9, 13, 17];
+  const guideRads = [0.012, 0.0095, 0.0075, 0.0058];
+  const guides = guideIdxs.map((si, k) => {
+    const gm = new THREE.Mesh(new THREE.TorusGeometry(guideRads[k], 0.0022, 3, 6), guideMat);
+    gm.frustumCulled = false;
+    return { mesh: gm, idx: si, rad: guideRads[k] };
+  });
+  const g = new THREE.Group(); g.add(mesh, reel, grip, ...guides.map((x) => x.mesh));
   const socketState = { rodYaw: 0, rodYawDeg: 0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, surgeShake: 0 };
-  g.userData = { mesh, reel, grip, handle, blankMat: mat, gripMat: grip.material, parallelTransport: true, sockets: socketState, tip: [0, 0, 0] };
+  const rodTris = seg * rad * 2 + 60 + 32 + guides.length * 36;
+  g.userData = { mesh, reel, grip, handle, guides, guideCount: guides.length, tris: rodTris, blankMat: mat, gripMat: grip.material, parallelTransport: true, sockets: socketState, tip: [0, 0, 0] };
   g.sockets = socketState;
   const P = [];
   for (let i = 0; i <= seg; i++) P.push(new THREE.Vector3());
-  const UP = new THREE.Vector3(0, 1, 0), ALT_UP = new THREE.Vector3(1, 0, 0);
+  const UP = new THREE.Vector3(0, 1, 0), ALT_UP = new THREE.Vector3(1, 0, 0), Z_AXIS = new THREE.Vector3(0, 0, 1);
   const wButt = new THREE.Vector3(), wDir = new THREE.Vector3(), wBend = new THREE.Vector3();
   const rightAxis = new THREE.Vector3(), tang = new THREE.Vector3(), prevTang = new THREE.Vector3();
-  const n1 = new THREE.Vector3(), n2 = new THREE.Vector3(), ptQ = new THREE.Quaternion();
+  const n1 = new THREE.Vector3(), n2 = new THREE.Vector3(), ptQ = new THREE.Quaternion(), gQ = new THREE.Quaternion();
   const cosT = new Float32Array(rad), sinT = new Float32Array(rad);
   for (let j = 0; j < rad; j++) { const th = j / rad * Math.PI * 2; cosT[j] = Math.cos(th); sinT[j] = Math.sin(th); }
   const MAX_YAW = 22 * Math.PI / 180;
@@ -354,6 +364,15 @@ export function makeRod() {
         pos[o + 1] = P[i].y + (n1.y * c + n2.y * sn) * r;
         pos[o + 2] = P[i].z + (n1.z * c + n2.z * sn) * r;
       }
+      for (let gi = 0; gi < guides.length; gi++) {
+        if (guides[gi].idx === i) {
+          const gm = guides[gi].mesh;
+          const off = r + guides[gi].rad * 0.72;
+          gm.position.set(P[i].x + n2.x * off, P[i].y + n2.y * off, P[i].z + n2.z * off);
+          gQ.setFromUnitVectors(Z_AXIS, tang);
+          gm.quaternion.copy(gQ);
+        }
+      }
     }
     geo.attributes.position.needsUpdate = true;
     const tNow = animTime != null ? animTime : (g.userData.normalsT ?? 0) + 0.033;
@@ -408,24 +427,115 @@ export function makeLine(n = 32) {
   return mesh;
 }
 
-// ---------- lures (by type), a few centimetres long, shown scaled up a little for readability ----------
+// ---------- 7-class modular lures (<= 80 tris each, nose eyelet at local +X tip, grass-foul overlay; W3-S1-02 / CD-WF3-01) ----------
+function geoTris(geo) { return Math.round((geo.index ? geo.index.count : geo.attributes.position.count) / 3); }
 export function makeLure(type, color) {
   const g = new THREE.Group(); const col = new THREE.Color(color);
   const rimCol = col.clone().lerp(new THREE.Color(0xc8eef4), 0.55);
-  const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.4, metalness: 0.1, emissive: rimCol, emissiveIntensity: 0.05 });
+  const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.4, metalness: 0.12, emissive: rimCol, emissiveIntensity: 0.05 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x2a2e34, roughness: 0.45, metalness: 0.55 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: col.clone().offsetHSL(0, 0.04, 0.14), roughness: 0.45, metalness: 0.08, emissive: rimCol, emissiveIntensity: 0.04 });
   g.userData.rimMat = mat;
-  if (/craw|worm|tube|jig|dropshot|crawler|waxworm|dough/.test(type)) {
-    const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.07, 4, 8), mat); b.rotation.z = Math.PI / 2; g.add(b);
-    if (/jig/.test(type)) { const h = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.6 })); h.position.x = 0.045; g.add(h); }
+  let lureClass = 'crank_jerk', noseX = 0.044;
+  if (/^craw$/.test(type)) {
+    // Class 1a: twin-claw Texas-rigged craw
+    lureClass = 'craw_jig'; noseX = 0.044;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.007, 0.052, 6), mat); body.rotation.z = -Math.PI / 2; body.position.x = 0.004; g.add(body);
+    const weight = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.016, 5), darkMat); weight.rotation.z = -Math.PI / 2; weight.position.x = 0.036; g.add(weight);
+    for (const sgn of [-1, 1]) {
+      const claw = new THREE.Mesh(new THREE.BoxGeometry(0.030, 0.005, 0.011), accentMat);
+      claw.position.set(-0.032, 0, sgn * 0.011); claw.rotation.y = sgn * 0.32; g.add(claw);
+    }
+  } else if (/^jig$/.test(type)) {
+    // Class 1b: skirted bass jig + twin craw trailer
+    lureClass = 'craw_jig'; noseX = 0.042;
+    const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.013, 0), darkMat); head.position.x = 0.030; g.add(head);
+    const skirt = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.036, 6, 1, true), mat); skirt.rotation.z = -Math.PI / 2; skirt.position.x = 0.006; skirt.material.side = THREE.DoubleSide; g.add(skirt);
+    for (const sgn of [-1, 1]) {
+      const tr = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.004, 0.009), accentMat);
+      tr.position.set(-0.024, -0.002, sgn * 0.009); tr.rotation.y = sgn * 0.25; g.add(tr);
+    }
+  } else if (/dropshot|crawler|waxworm|worm/.test(type)) {
+    // Class 2: slender finesse worm / nightcrawler / grub
+    lureClass = 'worm_finesse'; noseX = 0.044;
+    const nose = new THREE.Mesh(new THREE.OctahedronGeometry(0.006, 0), darkMat); nose.position.x = 0.038; g.add(nose);
+    const seg1 = new THREE.Mesh(new THREE.CylinderGeometry(0.0065, 0.0055, 0.030, 5), mat); seg1.rotation.z = -Math.PI / 2; seg1.position.x = 0.020; g.add(seg1);
+    const seg2 = new THREE.Mesh(new THREE.CylinderGeometry(0.0055, 0.0045, 0.028, 5), mat); seg2.rotation.z = -Math.PI / 2; seg2.position.set(-0.008, -0.003, 0.003); seg2.rotation.y = 0.18; g.add(seg2);
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.0045, 0.026, 5), accentMat); tail.rotation.z = Math.PI / 2; tail.position.set(-0.032, -0.005, 0.006); tail.rotation.y = -0.22; g.add(tail);
+  } else if (/tube/.test(type)) {
+    // Class 3: tentacled crappie tube jig
+    lureClass = 'tube'; noseX = 0.036;
+    const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.009, 0), darkMat); head.position.x = 0.028; g.add(head);
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.0095, 0.036, 6), mat); body.rotation.z = -Math.PI / 2; body.position.x = 0.006; g.add(body);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      const t = new THREE.Mesh(new THREE.ConeGeometry(0.0028, 0.024, 3, 1, true), accentMat);
+      t.rotation.z = Math.PI / 2; t.position.set(-0.022, Math.sin(a) * 0.006, Math.cos(a) * 0.006);
+      t.rotation.y = Math.cos(a) * 0.25; g.add(t);
+    }
+  } else if (/eggfly|dough/.test(type)) {
+    // Class 4: buoyant eggfly / trout dough bead cluster (fixes crankbait fallthrough)
+    lureClass = 'egg_bead'; noseX = 0.024;
+    const beadCol = /eggfly/.test(type) ? new THREE.Color(0xf08c4a) : new THREE.Color(0xe8d99a);
+    const beadMat = new THREE.MeshStandardMaterial({ color: beadCol, roughness: 0.28, metalness: 0.05, emissive: beadCol.clone().multiplyScalar(0.35), emissiveIntensity: 0.14 });
+    g.userData.rimMat = beadMat;
+    const shank = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.0022, 0.0022), darkMat); shank.position.x = 0.006; g.add(shank);
+    for (const [bx, by, bz, r] of [[0.008, 0.005, 0, 0.0105], [-0.005, 0.003, 0.007, 0.0095], [-0.006, -0.005, -0.006, 0.0095]]) {
+      const b = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), beadMat); b.position.set(bx, by, bz); g.add(b);
+    }
   } else if (/popper/.test(type)) {
-    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.012, 0.06, 10), mat); b.rotation.z = Math.PI / 2; g.add(b);
-  } else if (/spinner|swim/.test(type)) {
-    const b = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), mat); b.scale.set(1.8, 1, 1); g.add(b);
-    const blade = new THREE.Mesh(new THREE.CircleGeometry(0.02, 10), new THREE.MeshStandardMaterial({ color: 0xd8d0b0, metalness: 0.9, roughness: 0.15, side: THREE.DoubleSide })); blade.scale.set(1.6, 1, 1); blade.position.set(0.04, 0.02, 0); g.add(blade); g.userData.blade = blade;
-  } else { // crankbaits, jerkbaits
-    const b = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), mat); b.scale.set(2.2, 1.1, 0.8); g.add(b);
-    const lip = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.002, 0.016), new THREE.MeshStandardMaterial({ color: 0xdddddd, transparent: true, opacity: 0.7 })); lip.position.set(0.045, -0.008, 0); lip.rotation.z = -0.6; g.add(lip);
+    // Class 5: cupped topwater popper with feathered tail
+    lureClass = 'popper'; noseX = 0.034;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.009, 0.056, 6), mat); body.rotation.z = -Math.PI / 2; g.add(body);
+    const cup = new THREE.Mesh(new THREE.ConeGeometry(0.013, 0.010, 6, 1, true), darkMat); cup.rotation.z = Math.PI / 2; cup.position.x = 0.028; cup.material.side = THREE.DoubleSide; g.add(cup);
+    const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.010, 0.022, 5, 1, true), accentMat); tuft.rotation.z = -Math.PI / 2; tuft.position.x = -0.036; tuft.material.side = THREE.DoubleSide; g.add(tuft);
+  } else if (/spinner/.test(type)) {
+    // Class 6: L-wire spinning-blade spinnerbait (strictly separated from swimbait)
+    lureClass = 'spinnerbait'; noseX = 0.042;
+    const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.012, 0), mat); head.position.set(0.024, -0.010, 0); g.add(head);
+    const skirt = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.034, 6, 1, true), accentMat); skirt.rotation.z = -Math.PI / 2; skirt.position.set(0.002, -0.010, 0); skirt.material.side = THREE.DoubleSide; g.add(skirt);
+    const wireMat = new THREE.MeshStandardMaterial({ color: 0xc8ced4, metalness: 0.85, roughness: 0.2 });
+    const armLow = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.0022, 0.0022), wireMat); armLow.position.set(0.024, 0.004, 0); armLow.rotation.z = 0.55; g.add(armLow);
+    const armTop = new THREE.Mesh(new THREE.BoxGeometry(0.040, 0.0022, 0.0022), wireMat); armTop.position.set(0.016, 0.020, 0); armTop.rotation.z = -0.18; g.add(armTop);
+    const blade = new THREE.Mesh(new THREE.CircleGeometry(0.017, 6), new THREE.MeshStandardMaterial({ color: 0xe2d9b6, metalness: 0.92, roughness: 0.14, side: THREE.DoubleSide }));
+    blade.scale.set(1.55, 0.82, 1); blade.position.set(-0.008, 0.024, 0); g.add(blade); g.userData.blade = blade;
+  } else if (/swim/.test(type)) {
+    // Class 7: elongated wagging paddle-tail swimbait (zero spinnerbait blade)
+    lureClass = 'swimbait'; noseX = 0.038;
+    const body = new THREE.Mesh(new THREE.IcosahedronGeometry(0.016, 0), mat); body.scale.set(2.3, 1.0, 0.55); body.position.x = 0.004; g.add(body);
+    const dorsal = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.008, 0.003), accentMat); dorsal.position.set(0.002, 0.015, 0); g.add(dorsal);
+    const tailGrp = new THREE.Group(); tailGrp.position.set(-0.026, 0, 0);
+    const wrist = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.007, 0.004), mat); wrist.position.x = -0.010; tailGrp.add(wrist);
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.020, 0.016), accentMat); boot.position.set(-0.022, -0.002, 0); boot.rotation.z = 0.32; tailGrp.add(boot);
+    g.add(tailGrp); g.userData.tail = tailGrp;
+  } else {
+    // Class 8: shallow/deep crankbaits and slender suspending jerkbait
+    const isJerk = /jerk/.test(type), isDeep = /crankD/.test(type);
+    lureClass = isJerk ? 'jerkbait' : isDeep ? 'crank_deep' : 'crank_shallow';
+    noseX = isDeep ? 0.054 : isJerk ? 0.048 : 0.044;
+    const body = new THREE.Mesh(new THREE.IcosahedronGeometry(isJerk ? 0.013 : 0.017, 0), mat);
+    body.scale.set(isJerk ? 3.1 : 1.9, isJerk ? 0.72 : 1.05, isJerk ? 0.50 : 0.72); g.add(body);
+    const lipLen = isDeep ? 0.032 : isJerk ? 0.014 : 0.018;
+    const lip = new THREE.Mesh(new THREE.BoxGeometry(lipLen, 0.002, isJerk ? 0.010 : 0.015), new THREE.MeshStandardMaterial({ color: 0xe4eaee, transparent: true, opacity: 0.72 }));
+    lip.position.set(isJerk ? 0.042 : 0.036 + lipLen * 0.25, -0.008, 0); lip.rotation.z = isDeep ? -0.78 : -0.52; g.add(lip); g.userData.lip = lip;
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.012, 0.003), accentMat); tail.position.x = isJerk ? -0.042 : -0.034; g.add(tail);
   }
+  // Visible grass-foul strands toggled when F.fouled === true (4 tris total)
+  const foulMat = new THREE.MeshLambertMaterial({ color: 0x3f642c, side: THREE.DoubleSide });
+  const foul = new THREE.Group();
+  for (const ang of [0.55, -0.65]) {
+    const strand = new THREE.Mesh(new THREE.PlaneGeometry(0.055, 0.010), foulMat);
+    strand.rotation.set(ang, ang * 0.7, ang * 1.1); foul.add(strand);
+  }
+  foul.visible = false; g.add(foul); g.userData.foulMesh = foul;
+  let tris = 0;
+  g.traverse((o) => { if (o.isMesh && o.geometry) tris += geoTris(o.geometry); });
+  g.userData.lureClass = lureClass;
+  g.userData.tris = tris;
+  g.userData.noseX = noseX;
+  g.userData.hasBlade = !!g.userData.blade;
+  g.userData.hasPaddleTail = !!g.userData.tail;
+  g.userData.hasLip = !!g.userData.lip;
   g.scale.setScalar(2.6);
   return g;
 }

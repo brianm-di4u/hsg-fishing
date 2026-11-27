@@ -3,7 +3,7 @@
 // The scene is placed in the real lake, facing the nearest shore: the real terrain (USGS 3DEP) rises behind a
 // procedural bank built from the sim's own shoreline curve, and the water reflects both.
 /* global THREE */
-import { GFX } from './gl.js';
+import { GFX, ensureSkyIBL } from './gl.js';
 import { lakeRes, terrainMaterial, seasonColors, applyLight } from './lake3d.js';
 import { lightFor, makeSky, setC, LOOK } from './sky.js';
 import { makeBoat } from './models.js';
@@ -39,6 +39,10 @@ function build(o) {
   const rng = makeRng(hash32(spot.id + '3d')); const r = () => rng.next();
   const high = GFX.tier === 'high';
   const scene = new THREE.Scene();
+  if (high) {
+    const env = ensureSkyIBL();
+    if (env) { scene.environment = env; scene.environmentIntensity = 0.65; }
+  }
   const aboveFog = new THREE.FogExp2(0x8899aa, 0.00045);
   scene.fog = aboveFog;
   const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 9000);
@@ -994,8 +998,16 @@ export function renderSpot3D(o) {
       const [X, Z] = toW(F.lureP.x, F.lureP.y); const dm = (F.lureP.depth || 0) * 0.3048;
       const lm = s.lureFor(lureType, F.color); lm.visible = true; lm.position.set(X, -dm + (dm < 0.05 ? 0.02 : 0), Z);
       if (F.phase === 'bite' && !o.reduced) { lm.position.x += Math.sin(s.animTime * 60) * 0.05; }
-      lm.rotation.y = Math.atan2(-X, -Z) + Math.PI / 2; if (lm.userData.blade) lm.userData.blade.rotation.x = s.envTime * 30;
-      targetV.set(X, Math.min(0, -dm), Z); hasTarget = true; sag = F.reel ? 0.08 : 0.45; tension = F.reel ? 0.3 : 0;
+      lm.rotation.y = Math.atan2(-X, -Z) + Math.PI / 2;
+      if (lm.userData.blade) lm.userData.blade.rotation.x = s.envTime * 30;
+      if (lm.userData.tail) lm.userData.tail.rotation.y = o.reduced ? 0 : Math.sin(s.envTime * 14) * 0.45;
+      if (lm.userData.foulMesh) lm.userData.foulMesh.visible = !!F.fouled;
+      lm.updateMatrixWorld(true);
+      targetV.set(lm.userData.noseX || 0.04, 0, 0); lm.localToWorld(targetV);
+      s.activeLure = { type: lureType, mesh: lm, nose: [targetV.x, targetV.y, targetV.z] };
+      hasTarget = true; sag = F.reel ? 0.08 : 0.45; tension = F.reel ? 0.3 : 0;
+    } else {
+      s.activeLure = null;
     }
     if (inFight) {
       const fi = F.fight; const [X, Z] = toW(fi.x, fi.y); tension = fi.tension;
@@ -1075,7 +1087,7 @@ export function renderSpot3D(o) {
     bend.y -= tension * 0.35;
   }
   const tip = s.rod.pose(rodButt, rodDir, 2.1, bend, F && F.reel ? s.animTime * 14 : 0, s.animTime, rs);
-  if (hasTarget) { s.line.visible = true; s.line.set(tip, targetV, sag); s.line.material.uniforms.res.value.set(o.W, o.H); s.line.material.uniforms.width.value = 1.5; s.line.material.uniforms.col.value.set(tension > 0.85 ? 0xff6a5a : 0xf5e9a8); }
+  if (hasTarget) { s.line.visible = true; s.line.set(tip, targetV, sag); s.line.material.uniforms.res.value.set(o.W, o.H); s.line.material.uniforms.width.value = 1.5; s.line.material.uniforms.col.value.set(tension > 0.85 ? 0xff6b5a : 0xf6f3ec); }
   else s.line.visible = false;
   // ripples, spray, and world-first ecological sightlines (W2-S5-01: eagle, breaking shad schools, freshwater jellyfish)
   if (o.eagle) {
@@ -1306,6 +1318,7 @@ export const spot3DFor = (lakeId, spotId) => !!(S3 && S3.lakeId === lakeId && S3
 export function spotBusy() { return !!(S3 && S3.spray.busy()); }
 export function dropSpot() {
   if (S3) {
+    S3.scene.environment = null;
     disposeTree(S3.scene);
     if (S3.water && S3.water.rt) { S3.water.rt.dispose(); GPU_STATS.rtDisposed++; }
     S3 = null;
@@ -1405,11 +1418,30 @@ export function spotDebug() {
       blankHex: S3.rod.userData.blankMat ? S3.rod.userData.blankMat.color.getHex(THREE.SRGBColorSpace) : null,
       gripHex: S3.rod.userData.gripMat ? S3.rod.userData.gripMat.color.getHex(THREE.SRGBColorSpace) : null,
       hasSkyRim: !!(S3.rod.userData.blankMat && S3.rod.userData.blankMat.userData.hasSkyRim),
+      guideCount: S3.rod.userData.guideCount || 0,
+      tris: S3.rod.userData.tris || 0,
+      iblActive: !!(S3.scene.environment && S3.scene.environment === GFX.envMap),
+      iblIntensity: S3.scene.environment ? S3.scene.environmentIntensity : 0,
+      iblCount: GFX.envCount || 0,
       parallelTransport: !!S3.rod.userData.parallelTransport,
       buttOffX: S3.buttOffX || 0,
       sockets: S3.rod.userData.sockets ? { ...S3.rod.userData.sockets } : null,
       tip: S3.rod.userData.tip ? S3.rod.userData.tip.slice() : null,
     },
+    lure: S3.activeLure ? (() => {
+      const lm = S3.activeLure.mesh, n = S3.activeLure.nose;
+      const le = [p[p.length - 3], p[p.length - 2], p[p.length - 1]];
+      return {
+        type: S3.activeLure.type,
+        lureClass: lm.userData.lureClass,
+        tris: lm.userData.tris,
+        hasBlade: !!lm.userData.hasBlade,
+        hasPaddleTail: !!lm.userData.hasPaddleTail,
+        hasLip: !!lm.userData.hasLip,
+        fouledVis: !!(lm.userData.foulMesh && lm.userData.foulMesh.visible),
+        noseLineDist: Math.round(Math.hypot(le[0] - n[0], le[1] - n[1], le[2] - n[2]) * 10000) / 10000,
+      };
+    })() : null,
     uw: S3.uwInfo || null,
     cues: {
       eagleVis: !!(S3.eagle && S3.eagle.visible),

@@ -988,4 +988,69 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: '3D rod guide rings, static high-tier sky IBL, and 7-class <=80-tri lure silhouettes (W3-S1-02)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' } });
+      await ready3d(t);
+      // Unlock all lures in profile so we can inspect every class cleanly
+      await t.game('setState', { profile: { lures: ['craw', 'jig', 'crankS', 'crankD', 'spinner', 'popper', 'dropshot', 'jerk', 'swim', 'tube', 'crawler', 'dough', 'waxworm', 'eggfly'] } });
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(3);
+      let s = await t.state();
+      const rod = s.gfx.spot && s.gfx.spot.rod;
+      t.equal(rod.guideCount, 4, 'makeRod() adds 4 low-poly line-guide rings');
+      t.expect(rod.tris > 350 && rod.tris <= 500, `rod rig stays compact (~452 tris, got ${rod.tris})`);
+      t.equal(rod.parallelTransport, true, 'makeRod() uses pinch-free parallel-transport frame');
+      if (s.gfx.tier === 'high') {
+        t.equal(rod.iblActive, true, 'CD-WF3-03: desktop high tier binds static sky-ground PMREM IBL');
+        t.equal(rod.iblIntensity, 0.65, 'high-tier sky IBL intensity locked at 0.65');
+        t.equal(rod.iblCount, 1, 'CD-WF3-03: PMREM generated strictly ONCE per WebGL context (0 mid-play rebuilds)');
+      } else {
+        t.equal(rod.iblActive, false, 'CD-WF3-03: mobile low tier runs 0 PMREM IBL');
+        t.equal(rod.iblCount, 0, 'CD-WF3-03: low tier never allocates PMREM');
+      }
+
+      // Inspect all distinct lure classes underwater (<= 80 tris each, nose eyelet line anchor, swimbait has paddle-tail & NO blade, eggfly is bead cluster & NO lip)
+      const cases = [
+        ['craw', 'craw_jig', false, false, false],
+        ['dropshot', 'worm_finesse', false, false, false],
+        ['tube', 'tube', false, false, false],
+        ['eggfly', 'egg_bead', false, false, false],
+        ['popper', 'popper', false, false, false],
+        ['spinner', 'spinnerbait', true, false, false],
+        ['swim', 'swimbait', false, true, false],
+        ['crankD', 'crank_deep', false, false, true],
+        ['jerk', 'jerkbait', false, false, true],
+      ];
+      const seenClasses = new Set();
+      await t.game('pause');
+      for (const [id, wantClass, wantBlade, wantTail, wantLip] of cases) {
+        await t.game('setState', { fish: { phase: 'aim', lureP: null, fight: null, fouled: false } });
+        await t.game('act', 'lure', id);
+        await t.game('act', 'cast', 0.5, 0.42, 1);
+        await t.game('act', 'finishAnim');
+        await t.game('setState', { fish: { lureP: { x: 0.5, y: 0.42, depth: 3.5 } } });
+        await t.waitFrames(2);
+        s = await t.state();
+        const lu = s.gfx.spot && s.gfx.spot.lure;
+        t.expect(!!lu && lu.lureClass === wantClass, `${id} renders as ${wantClass} (got ${lu && lu.lureClass})`);
+        t.expect(lu.tris > 0 && lu.tris <= 80, `${id} stays <= 80 tris (${lu.tris} tris)`);
+        t.equal([lu.hasBlade, lu.hasPaddleTail, lu.hasLip], [wantBlade, wantTail, wantLip], `${id} silhouette flags [blade, paddleTail, lip]`);
+        t.expect(lu.noseLineDist < 0.02, `${id} s.line anchors to nose eyelet (err=${lu.noseLineDist} m)`);
+        t.equal(s.gfx.spot.uw && s.gfx.spot.uw.lineVis, true, `${id} keeps underwater s.line visible`);
+        seenClasses.add(lu.lureClass);
+        if (id === 'swim') varied(t, await t.shot('51g-uw-swimbait', { wait: false }), 'underwater paddle-tail swimbait');
+        if (id === 'eggfly') varied(t, await t.shot('51h-uw-eggfly', { wait: false }), 'underwater eggfly bead cluster');
+      }
+      t.expect(seenClasses.size >= 7, `makeLure() builds >= 7 distinct lure silhouettes (${seenClasses.size})`);
+
+      // Grass-foul visual strands toggle cleanly when F.fouled === true
+      await t.game('setState', { fish: { fouled: true } });
+      await t.waitFrames(2);
+      s = await t.state();
+      t.equal(s.gfx.spot.lure && s.gfx.spot.lure.fouledVis, true, 'F.fouled toggles visible 3D grass-foul strands on lure');
+      await t.game('resume');
+    },
+  },
 ];
