@@ -6,7 +6,7 @@ import { GFX } from './gl.js';
 import { lakeRes, terrainMaterial, waterMaterial, seasonColors, applyLight } from './lake3d.js';
 import { lightFor, makeSky, setC, LOOK } from './sky.js';
 import { makeBoat, makeWake } from './models.js';
-import { disposeTree } from './util3d.js';
+import { disposeTree, geoFromScene } from './util3d.js';
 import { getLake, damLines, pathPoint, LW, LH } from '../lakes.js';
 import { LAKES } from '../data.js';
 import { clamp, lerp } from '../util.js';
@@ -16,16 +16,20 @@ const DAM_INFO = { // crest height (m) and kind; sources in research/visual-rese
   catherine: { h: 21, kind: 'buttress' }, hamilton: { h: 35, kind: 'gravity' }, ouachita: { h: 70, kind: 'earth' }, degray: { h: 74, kind: 'earth' },
 };
 let M = null; // current map scene
-let tmpV = null; // created once three.js has loaded
+let tmpV = null, tmpTgt = null, tmpBoat = null, tmpClear = null; // created once three.js has loaded
 
 function build(lakeId, month) {
   tmpV = tmpV || new THREE.Vector3();
+  tmpTgt = tmpTgt || new THREE.Vector3();
+  tmpBoat = tmpBoat || new THREE.Vector3();
+  tmpClear = tmpClear || new THREE.Color();
   const res = lakeRes(lakeId); if (!res) return null;
   const L = getLake(lakeId), mpu = res.mpu, vScale = EXAG / mpu;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 1, 5, 20000);
   // the terrain runs 40% past the frame on every side (edge heights clamp), so the tilted view never shows an edge
-  const segW = GFX.tier === 'high' ? 560 : 220, segH = GFX.tier === 'high' ? 350 : 138;
+  // right-sized to 320x200 high (128K tris) / 160x100 low (32K tris) per W3-S4-01
+  const segW = GFX.tier === 'high' ? 320 : 160, segH = GFX.tier === 'high' ? 200 : 100;
   const plane = new THREE.PlaneGeometry(1.8, 1.8, segW, segH); plane.rotateX(-Math.PI / 2); plane.translate(0.5, 0, 0.5);
   const tmat = terrainMaterial(res, { worldW: LW, worldH: LH, vScale, detail: 0.6, hillK: 0.85, sat: 1.1, winter: month === 12 || month <= 2, lcK: 0.5, roadK: 0.75 });
   const sc = seasonColors(month); setC(tmat.uniforms.cA.value, sc.a); setC(tmat.uniforms.cB.value, sc.b); setC(tmat.uniforms.cC.value, sc.c); setC(tmat.uniforms.cPine.value, sc.pine); tmat.uniforms.fleck.value = sc.fleck;
@@ -39,8 +43,8 @@ function build(lakeId, month) {
   const skirt = new THREE.Mesh(new THREE.PlaneGeometry(12000, 12000), new THREE.MeshBasicMaterial({ color: 0x1a2c1c }));
   skirt.rotation.x = -Math.PI / 2; skirt.position.set(LW / 2, -2, LH / 2); scene.add(skirt);
   const sky = makeSky(9000); scene.add(sky);
-  // dams: concrete walls (Carpenter, Remmel) or earth embankments (Blakely Mountain, DeGray) along the crest line
-  const dams = new THREE.Group(); const info = DAM_INFO[lakeId];
+  // dams: concrete walls (Carpenter, Remmel) or earth embankments (Blakely Mountain, DeGray) merged into 1 draw call via geoFromScene()
+  const rawDams = new THREE.Group(); const info = DAM_INFO[lakeId];
   for (const d of damLines(L)) {
     const own = d.own; const h = (own ? info.h : 35) * vScale; const kind = own ? info.kind : 'gravity';
     for (let i = 0; i < d.pts.length - 1; i++) {
@@ -50,7 +54,7 @@ function build(lakeId, month) {
       shape.moveTo(-wB, -4); shape.lineTo(wB, -4); shape.lineTo(wT, h); shape.lineTo(-wT, h); shape.closePath();
       const geo = new THREE.ExtrudeGeometry(shape, { depth: len, bevelEnabled: false }); geo.translate(0, 0, -len / 2);
       const mat = new THREE.MeshLambertMaterial({ color: earth ? 0x7d8a5a : 0xd8d3c8 });
-      const m = new THREE.Mesh(geo, mat); m.position.set((ax + bx) / 2, 0, (az + bz) / 2); m.rotation.y = Math.atan2(bx - ax, bz - az); dams.add(m);
+      const m = new THREE.Mesh(geo, mat); m.position.set((ax + bx) / 2, 0, (az + bz) / 2); m.rotation.y = Math.atan2(bx - ax, bz - az); rawDams.add(m);
       if (!earth) { // dark gate bays along a concrete crest
         for (let k = 1; k < Math.floor(len / 3); k++) { const bay = new THREE.Mesh(new THREE.BoxGeometry(1.4, h * 0.45, 0.9), new THREE.MeshLambertMaterial({ color: 0x5c5a55 })); bay.position.set(wT + 0.1, h * 0.55, -len / 2 + k * 3); m.add(bay); }
       } else { // rock riprap band on the upstream face
@@ -58,19 +62,25 @@ function build(lakeId, month) {
       }
     }
   }
-  scene.add(dams);
-  // bridges from the national road data
-  const bridges = new THREE.Group();
+  const damsGeo = geoFromScene(rawDams);
+  disposeTree(rawDams);
+  const dams = damsGeo ? new THREE.Mesh(damsGeo, new THREE.MeshLambertMaterial({ vertexColors: true })) : null;
+  if (dams) scene.add(dams);
+  // bridges from the national road data merged into 1 draw call via geoFromScene()
+  const rawBridges = new THREE.Group();
   for (const b of (L.geo && L.geo.bridges) || []) {
     const len = Math.hypot(b.b[0] - b.a[0], b.b[1] - b.a[1]); const hw = b.cls === 'highway' ? 3.2 : 2.4, y = 9 * vScale; // drawn wider than life so bridges read at map scale
     const deck = new THREE.Mesh(new THREE.BoxGeometry(hw * 2, 0.5, len + 2), new THREE.MeshLambertMaterial({ color: 0xcfcac0 }));
     const g = new THREE.Group(); g.position.set((b.a[0] + b.b[0]) / 2, 0, (b.a[1] + b.b[1]) / 2); g.rotation.y = Math.atan2(b.b[0] - b.a[0], b.b[1] - b.a[1]);
     deck.position.y = y; g.add(deck);
-    const road = new THREE.Mesh(new THREE.BoxGeometry(hw * 1.5, 0.52, len + 2), new THREE.MeshLambertMaterial({ color: 0xe6e1d4, emissive: 0x2a2824 })); road.position.y = y + 0.02; g.add(road);
+    const road = new THREE.Mesh(new THREE.BoxGeometry(hw * 1.5, 0.52, len + 2), new THREE.MeshLambertMaterial({ color: 0xf0ebe0 })); road.position.y = y + 0.02; g.add(road);
     for (let k = -len / 2 + 3; k < len / 2 - 1; k += 5) { const p = new THREE.Mesh(new THREE.BoxGeometry(hw * 1.4, y, 0.6), new THREE.MeshLambertMaterial({ color: 0xa9a499 })); p.position.set(0, y / 2, k); g.add(p); }
-    bridges.add(g);
+    rawBridges.add(g);
   }
-  scene.add(bridges);
+  const bridgesGeo = geoFromScene(rawBridges);
+  disposeTree(rawBridges);
+  const bridges = bridgesGeo ? new THREE.Mesh(bridgesGeo, new THREE.MeshLambertMaterial({ vertexColors: true })) : null;
+  if (bridges) scene.add(bridges);
   const boat = makeBoat(); boat.scale.setScalar(4.5); boat.visible = false; scene.add(boat);
   const wake = makeWake(80); scene.add(wake);
   const lights = [new THREE.HemisphereLight(0xbfd6ff, 0x3a4a2a, 1.2), new THREE.DirectionalLight(0xffffff, 2)];
@@ -80,7 +90,7 @@ function build(lakeId, month) {
   for (let j = 0; j < h; j += 2) for (let i = 0; i < w; i += 2) if (L.mask[j * w + i]) { const x = i * cell, z = j * cell; x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
   for (const p of [...L.allPoints(), ...LAKES[lakeId].landmarks]) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.y); z1 = Math.max(z1, p.y); }
   const pad = 22; const box = [clamp(x0 - pad, 0, LW), clamp(z0 - pad, 0, LH), clamp(x1 + pad, 0, LW), clamp(z1 + pad, 0, LH)];
-  return { lakeId, month, tier: GFX.tier, res, L, scene, camera, terrain, water, sky, dams, bridges, boat, wake, lights, vScale, box, fitKey: '', time: 0, follow: 0, lastRun: null };
+  return { lakeId, month, tier: GFX.tier, segW, segH, res, L, scene, camera, terrain, water, sky, dams, bridges, boat, wake, lights, vScale, box, fitKey: '', time: 0, follow: 0, lastRun: null, lastPerf: null };
 }
 
 // Fit the camera so the framing box fills the map rectangle (tilted perspective, north up; portrait: north right).
@@ -119,7 +129,7 @@ export function renderMap3D(o) {
   m.terrain.material.uniforms.fogD.value = 0.00006 * lt.fogDensity; m.water.material.uniforms.fogD.value = 0.00006 * lt.fogDensity;
   m.water.material.uniforms.wind.value = 0.25 + ((o.weather && o.weather.wind) || 6) / 30;
   m.sky.update(lt, m.time); m.sky.position.copy(m.camera.position);
-  m.scene.fog = null; r.setClearColor(new THREE.Color().setRGB(...lt.fog, THREE.SRGBColorSpace));
+  m.scene.fog = null; r.setClearColor(tmpClear.setRGB(...lt.fog, THREE.SRGBColorSpace));
   const [hemi, dir] = m.lights;
   const mapAmbI = Math.max(LOOK.twilight.ambIMin, lt.ambI);
   if (lt.moon > 0) {
@@ -148,7 +158,7 @@ export function renderMap3D(o) {
   // camera: ease toward the boat during a run, back to the framing afterwards
   const want = o.run && !o.reduced ? 1 : 0; m.follow += (want - m.follow) * Math.min(1, o.dt * 2.2);
   if (m.base) {
-    const k = m.follow * 0.55, tgt = m.base.target.clone().lerp(new THREE.Vector3(b.x, 0, b.y), k);
+    const k = m.follow * 0.55, tgt = tmpTgt.copy(m.base.target).lerp(tmpBoat.set(b.x, 0, b.y), k);
     const d = m.base.d * (1 - 0.45 * m.follow);
     const fx = -Math.sin(m.base.yaw), fz = -Math.cos(m.base.yaw);
     m.camera.position.set(tgt.x - fx * d * Math.cos(m.base.pitch), d * Math.sin(m.base.pitch), tgt.z - fz * d * Math.cos(m.base.pitch));
@@ -156,6 +166,7 @@ export function renderMap3D(o) {
   }
   r.toneMappingExposure = 1.0;
   r.render(m.scene, m.camera);
+  m.lastPerf = { drawCalls: r.info.render.calls, tris: r.info.render.triangles };
   return true;
 }
 
@@ -174,4 +185,17 @@ export function mapScalePx() {
   const a = projectMap(t.x, t.z), b = projectMap(t.x + 50, t.z); return Math.hypot(b[0] - a[0], b[1] - a[1]) / 50;
 }
 export function dropMap() { if (M) { disposeTree(M.scene); M = null; } }
-export function mapDebug() { return M && { pos: M.camera.position.toArray().map(Math.round), base: M.base && { d: Math.round(M.base.d), off: [M.base.offX, M.base.offY] }, box: M.box, p: projectMap(500, 300), light: M.lastLight || null, boat3dVisible: !!M.boat.visible, wakeActive: !!M.wakeActive }; }
+export function mapDebug() {
+  return M && {
+    pos: M.camera.position.toArray().map(Math.round),
+    base: M.base && { d: Math.round(M.base.d), off: [M.base.offX, M.base.offY] },
+    box: M.box, p: projectMap(500, 300),
+    light: M.lastLight || null, boat3dVisible: !!M.boat.visible, wakeActive: !!M.wakeActive,
+    perf: {
+      segW: M.segW, segH: M.segH, terrainTris: M.segW * M.segH * 2,
+      damDrawCalls: M.dams ? 1 : 0, bridgeDrawCalls: M.bridges ? 1 : 0,
+      drawCalls: M.lastPerf ? M.lastPerf.drawCalls : 0,
+      tris: M.lastPerf ? M.lastPerf.tris : 0,
+    },
+  };
+}

@@ -61,11 +61,16 @@ function build(o) {
   const res = lakeRes(o.lakeId);
   const realH = (X, Z) => { if (!res) return 6; const [x, y] = toLake(X, Z); return res.heightAt(x, y); };
   let terrain = null;
-  const segX = high ? 360 : 140, segZ = Math.round(segX * 0.625);
+  // Spot-centered forward-biased ±1.5 km DEM patch (128x96 high = 24.5K tris / 80x60 low = 9.6K tris per W3-S4-01 / CD-WF3-06)
+  const segX = high ? 128 : 80, segZ = high ? 96 : 60;
+  const patchX0 = -1500, patchX1 = 1500, patchZ0 = -2200, patchZ1 = 800;
   const holeX = ox / 1000, holeY = oy / 625, holeR = sc.shore ? 150 / (625 * mpu) : 0, holeW = 4;
-  // Exact rendered DEM terrain triangle height (matching PlaneGeometry(1,1,segX,segZ) + lake3d.js vertex hole smoothstep)
+  // Exact rendered DEM patch triangle height (matching spot-centered patch vertices + lake3d.js vertex hole smoothstep)
   const vtxDemH = (i, j) => {
-    const u = clamp(i / segX, 0, 1), v = clamp(j / segZ, 0, 1);
+    const X = lerp(patchX0, patchX1, clamp(i / segX, 0, 1));
+    const Z = lerp(patchZ0, patchZ1, clamp(j / segZ, 0, 1));
+    const [lx, ly] = toLake(X, Z);
+    const u = clamp(lx / 1000, 0, 1), v = clamp(ly / 625, 0, 1);
     let h = res.heightAt(u * 1000, v * 625);
     if (holeR > 0) {
       const dd = Math.hypot((u - holeX) * (1000 / 625), v - holeY);
@@ -76,9 +81,8 @@ function build(o) {
   };
   const renderedDemH = (X, Z) => {
     if (!res) return 6;
-    const [lx, ly] = toLake(X, Z);
-    const u = clamp(lx / 1000, 0, 1), v = clamp(ly / 625, 0, 1);
-    const fx = u * segX, fz = v * segZ;
+    const fx = clamp((X - patchX0) / (patchX1 - patchX0), 0, 1) * segX;
+    const fz = clamp((Z - patchZ0) / (patchZ1 - patchZ0), 0, 1) * segZ;
     const i0 = Math.min(segX - 1, Math.floor(fx)), j0 = Math.min(segZ - 1, Math.floor(fz));
     const fu = fx - i0, fv = fz - j0;
     const h00 = vtxDemH(i0, j0), h10 = vtxDemH(i0 + 1, j0), h01 = vtxDemH(i0, j0 + 1), h11 = vtxDemH(i0 + 1, j0 + 1);
@@ -87,13 +91,22 @@ function build(o) {
   };
   const renderedDemCornersMin = (X, Z) => {
     if (!res) return 6;
-    const [lx, ly] = toLake(X, Z);
-    const u = clamp(lx / 1000, 0, 1), v = clamp(ly / 625, 0, 1);
-    const i0 = Math.min(segX - 1, Math.floor(u * segX)), j0 = Math.min(segZ - 1, Math.floor(v * segZ));
+    const fx = clamp((X - patchX0) / (patchX1 - patchX0), 0, 1) * segX;
+    const fz = clamp((Z - patchZ0) / (patchZ1 - patchZ0), 0, 1) * segZ;
+    const i0 = Math.min(segX - 1, Math.floor(fx)), j0 = Math.min(segZ - 1, Math.floor(fz));
     return Math.min(vtxDemH(i0, j0), vtxDemH(i0 + 1, j0), vtxDemH(i0, j0 + 1), vtxDemH(i0 + 1, j0 + 1));
   };
+  const terrainPatch = { segX, segZ, tris: segX * segZ * 2, spanX: patchX1 - patchX0, spanZ: patchZ1 - patchZ0, forwardBiasZ: -(patchZ0 + patchZ1) / 2 };
   if (res) {
-    const plane = new THREE.PlaneGeometry(1, 1, segX, segZ); plane.rotateX(-Math.PI / 2); plane.translate(0.5, 0, 0.5);
+    const plane = new THREE.PlaneGeometry(1, 1, segX, segZ); plane.rotateX(-Math.PI / 2);
+    const pos = plane.attributes.position;
+    for (let k = 0; k < pos.count; k++) {
+      const X = lerp(patchX0, patchX1, pos.getX(k) + 0.5);
+      const Z = lerp(patchZ0, patchZ1, pos.getZ(k) + 0.5);
+      const [lx, ly] = toLake(X, Z);
+      pos.setXYZ(k, lx / 1000, 0, ly / 625);
+    }
+    pos.needsUpdate = true;
     const tmat = terrainMaterial(res, { worldW: 1000 * mpu, worldH: 625 * mpu, vScale: 1, detail: 1, sat: 1.05, winter: o.month === 12 || o.month <= 2 });
     setC(tmat.uniforms.cA.value, season.a); setC(tmat.uniforms.cB.value, season.b); setC(tmat.uniforms.cC.value, season.c); setC(tmat.uniforms.cPine.value, season.pine); tmat.uniforms.fleck.value = season.fleck;
     // sink the real terrain under the procedural bank (aspect-corrected uv radius)
@@ -246,13 +259,28 @@ function build(o) {
   for (const b of bushes) { const [px, py] = sxy(b.x, b.z); shx.fillStyle = 'rgba(255,255,255,0.25)'; shx.beginPath(); shx.arc(px, py, b.s * 1.2 / 300 * 512, 0, 7); shx.fill(); }
   const shTex = new THREE.CanvasTexture(shCv); shTex.userData.own = true;
   bankMat.uniforms.shadowTex = { value: shTex };
-  const trees = new THREE.Group();
+  // Partition vegetation into nearTrees (<= 180 m, reflected) vs farTrees (> 180 m, excluded from planar reflections per W3-S4-01)
+  const trees = new THREE.Group(); trees.name = 'trees';
+  const nearTrees = new THREE.Group(); nearTrees.name = 'nearTrees';
+  const farTrees = new THREE.Group(); farTrees.name = 'farTrees';
+  const NEAR_R2 = 180 * 180;
+  let nearTreeCount = 0, farTreeCount = 0;
+  const addSplit = (geo, mat, list) => {
+    const near = [], far = [];
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      if (it.x * it.x + it.z * it.z <= NEAR_R2) near.push(it);
+      else far.push(it);
+    }
+    if (near.length) { nearTrees.add(scatter(geo, mat, near)); nearTreeCount += near.length; }
+    if (far.length) { farTrees.add(scatter(geo, mat, far)); farTreeCount += far.length; }
+  };
   // Blender trees are modelled at full height (pine 18 m, oak 14 m); the stand-ins are smaller, so scale to match
   const pg = MODELS.pine || pineGeo(), hg = (winter && MODELS.oak_bare) || MODELS.oak || hardwoodGeo(), cg = MODELS.cedar || cedarGeo();
   const ks = MODELS.pine ? 0.62 : 1;
-  if (pines.length) trees.add(scatter(pg, fol, ks === 1 ? pines : pines.map((t) => ({ ...t, s: t.s * ks }))));
-  if (hards.length) trees.add(scatter(hg, fol, MODELS.oak ? hards.map((t) => ({ ...t, s: t.s * 0.62 })) : hards));
-  if (cedars.length) trees.add(scatter(cg, fol, cedars));
+  if (pines.length) addSplit(pg, fol, ks === 1 ? pines : pines.map((t) => ({ ...t, s: t.s * ks })));
+  if (hards.length) addSplit(hg, fol, MODELS.oak ? hards.map((t) => ({ ...t, s: t.s * 0.62 })) : hards);
+  if (cedars.length) addSplit(cg, fol, cedars);
   let bushInfo = null;
   if (bushes.length) {
     const bGeos = [bushGeo(0), bushGeo(1), bushGeo(2)];
@@ -271,7 +299,7 @@ function build(o) {
       if (tris > maxTris) maxTris = tris;
       if (cv < minCv) minCv = cv;
       const slice = bushes.filter((_, k) => k % 3 === vi);
-      if (slice.length) trees.add(scatter(bg2, fol, slice));
+      if (slice.length) { nearTrees.add(scatter(bg2, fol, slice)); nearTreeCount += slice.length; }
       else bg2.dispose();
     });
     bushInfo = { variants: 3, tris: maxTris, radialCv: Math.round(minCv * 1000) / 1000, count: bushes.length };
@@ -286,13 +314,14 @@ function build(o) {
     const tris = Math.round((hg2.index ? hg2.index.count : hg2.attributes.position.count) / 3);
     if (tris > houseMaxTris) houseMaxTris = tris;
     const slice = houses.filter((_, k) => k % 3 === vi);
-    if (slice.length) trees.add(scatter(hg2, houseMat, slice));
+    if (slice.length) addSplit(hg2, houseMat, slice);
     else hg2.dispose();
   });
   groundingInfo.houseSkirtMinY = Math.round(houseWorstMinY * 100) / 100;
   groundingInfo.houseVariants = 3;
   groundingInfo.houseMaxTris = houseMaxTris;
-  if (rocks.length) { const rg = MODELS.rocks && MODELS.rocks.length ? MODELS.rocks : [rockGeo(3)]; const rm = new THREE.MeshLambertMaterial({ vertexColors: true }); rg.forEach((g, i) => trees.add(scatter(g, rm, rocks.filter((_, k) => k % rg.length === i)))); }
+  if (rocks.length) { const rg = MODELS.rocks && MODELS.rocks.length ? MODELS.rocks : [rockGeo(3)]; const rm = new THREE.MeshLambertMaterial({ vertexColors: true }); rg.forEach((g, i) => nearTrees.add(scatter(g, rm, rocks.filter((_, k) => k % rg.length === i)))); }
+  trees.add(nearTrees, farTrees);
   scene.add(trees);
   // ---- cover from the sim's scene (partitioned into live coverAbove & coverSubmerged groups per W3-P-N02) ----
   const rawAbove = new THREE.Group();
@@ -467,11 +496,11 @@ function build(o) {
   const rangeArc = makeRangeArc(sc, shoreZ); scene.add(rangeArc);
   const school = sc.school ? makeSchool3D() : null;
   if (school) scene.add(school);
-  scene.userData.noRefl = [coverSubmerged, line, spray, precip, ring, cross, rangeArc, ...(school ? [school] : [])]; // eagle, jelly, and fishMesh join when created
+  scene.userData.noRefl = [farTrees, coverSubmerged, boat, rod, line, spray, precip, ring, cross, rangeArc, ...(school ? [school] : [])]; // eagle, jelly, and fishMesh join when created
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, bank, trees, fol, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, lastPhase: '', buttOffX: 0, rodSockets: { rodYaw: 0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, surgeShake: 0 }, fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, lastPhase: '', buttOffX: 0, rodSockets: { rodYaw: 0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, surgeShake: 0 }, fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 // Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
@@ -832,25 +861,52 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
       }`,
   });
   const mesh = new THREE.Mesh(geo, mat); mesh.renderOrder = 3; mesh.frustumCulled = false;
-  // reflection camera (mirror across y = 0, Reflector-style with an oblique clip plane)
+  // reflection camera (mirror across y = 0, Reflector-style with an oblique clip plane, zero per-frame allocations)
   const virt = new THREE.PerspectiveCamera(); const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
-  const renderRefl = (renderer, scene, cam) => {
-    if (!rt) return;
+  const rLook = new THREE.Vector3(), rTgt = new THREE.Vector3(), rPlane = new THREE.Plane(), rUp = new THREE.Vector3(0, 1, 0);
+  const rCp = new THREE.Vector4(), rQ = new THREE.Vector4();
+  const lastCamPos = new THREE.Vector3(NaN, NaN, NaN), lastCamQuat = new THREE.Quaternion(NaN, NaN, NaN, NaN);
+  let lastFov = -1, lastLightKey = '';
+  const reflStats = { rendered: 0, skipped: 0, lastRendered: false, calls: 0, tris: 0 };
+  const renderRefl = (renderer, scene, cam, fighting = false, lightKey = '') => {
+    if (!rt) { reflStats.lastRendered = false; return; }
+    // Skip planar reflection pass strictly when camera pose & lighting are stationary (!fighting && |dPos|<1e-4 && |dQuat|<1e-4)
+    const posMoved = !Number.isFinite(lastCamPos.x) || cam.position.distanceToSquared(lastCamPos) >= 1e-8;
+    let quatMoved = !Number.isFinite(lastCamQuat.w);
+    if (!quatMoved) {
+      const q = cam.quaternion, lq = lastCamQuat;
+      const sgn = (q.x * lq.x + q.y * lq.y + q.z * lq.z + q.w * lq.w) < 0 ? -1 : 1;
+      const dq = Math.hypot(q.x * sgn - lq.x, q.y * sgn - lq.y, q.z * sgn - lq.z, q.w * sgn - lq.w);
+      quatMoved = dq >= 1e-4;
+    }
+    const fovMoved = Math.abs(cam.fov - lastFov) >= 1e-4;
+    const lightMoved = lightKey !== lastLightKey;
+    if (!fighting && !posMoved && !quatMoved && !fovMoved && !lightMoved) {
+      reflStats.skipped++;
+      reflStats.lastRendered = false;
+      return;
+    }
+    lastCamPos.copy(cam.position);
+    lastCamQuat.copy(cam.quaternion);
+    lastFov = cam.fov;
+    lastLightKey = lightKey;
     virt.copy(cam); virt.position.set(cam.position.x, -cam.position.y, cam.position.z);
-    const look = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); const tgt = cam.position.clone().add(look); tgt.y = -tgt.y;
-    virt.up.set(0, 1, 0).applyQuaternion(cam.quaternion); virt.up.y = -virt.up.y; virt.lookAt(tgt); virt.updateMatrixWorld();
+    rLook.set(0, 0, -1).applyQuaternion(cam.quaternion); rTgt.copy(cam.position).add(rLook); rTgt.y = -rTgt.y;
+    virt.up.set(0, 1, 0).applyQuaternion(cam.quaternion); virt.up.y = -virt.up.y; virt.lookAt(rTgt); virt.updateMatrixWorld();
     virt.projectionMatrix.copy(cam.projectionMatrix);
     // oblique near plane at the water so nothing below the surface reflects
-    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0).applyMatrix4(virt.matrixWorldInverse);
-    const cp = new THREE.Vector4(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant); const pm = virt.projectionMatrix; const q = new THREE.Vector4();
-    q.x = (Math.sign(cp.x) + pm.elements[8]) / pm.elements[0]; q.y = (Math.sign(cp.y) + pm.elements[9]) / pm.elements[5]; q.z = -1; q.w = (1 + pm.elements[10]) / pm.elements[14];
-    cp.multiplyScalar(2 / cp.dot(q)); pm.elements[2] = cp.x; pm.elements[6] = cp.y; pm.elements[10] = cp.z + 1; pm.elements[14] = cp.w;
+    rPlane.set(rUp, 0).applyMatrix4(virt.matrixWorldInverse);
+    rCp.set(rPlane.normal.x, rPlane.normal.y, rPlane.normal.z, rPlane.constant); const pm = virt.projectionMatrix;
+    rQ.set((Math.sign(rCp.x) + pm.elements[8]) / pm.elements[0], (Math.sign(rCp.y) + pm.elements[9]) / pm.elements[5], -1, (1 + pm.elements[10]) / pm.elements[14]);
+    rCp.multiplyScalar(2 / rCp.dot(rQ)); pm.elements[2] = rCp.x; pm.elements[6] = rCp.y; pm.elements[10] = rCp.z + 1; pm.elements[14] = rCp.w;
     uniforms.texMat.value.copy(bias).multiply(virt.projectionMatrix).multiply(virt.matrixWorldInverse);
     const hide = scene.userData.noRefl || []; const was = hide.map((o) => o.visible); hide.forEach((o) => { o.visible = false; });
-    mesh.visible = false; const old = renderer.getRenderTarget(); renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, virt); renderer.setRenderTarget(old); mesh.visible = true;
+    mesh.visible = false; const old = renderer.getRenderTarget(); renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, virt);
+    reflStats.rendered++; reflStats.lastRendered = true; reflStats.calls = renderer.info.render.calls; reflStats.tris = renderer.info.render.triangles;
+    renderer.setRenderTarget(old); mesh.visible = true;
     hide.forEach((o, i) => { o.visible = was[i]; });
   };
-  return { mesh, uniforms, renderRefl, rt, ripN: 0 };
+  return { mesh, uniforms, renderRefl, reflStats, rt, ripN: 0 };
 }
 
 // ---------- per-frame ----------
@@ -1204,9 +1260,12 @@ export function renderSpot3D(o) {
   s.precip.material.uniforms.time.value = s.envTime; s.precip.material.uniforms.snow.value = snow ? 1 : 0; s.precip.material.uniforms.amount.value = lt.sky === 'storm' ? 1 : 0.7; s.precip.material.uniforms.light.value = 0.5 + lt.day * 0.5;
   s.spray.step(o.dt); s.spray.material.uniforms.light.value = 0.45 + lt.day * 0.55; s.spray.material.uniforms.scale.value = o.H * 0.9;
   wu.time.value = s.envTime; wu.ripTime.value = s.animTime; wu.reduced.value = o.reduced ? 1 : 0;
-  // render: reflection pass, then the scene
-  s.water.renderRefl(r, s.scene, cam);
+  // render: reflection pass (skipped strictly on stationary non-fighting frames), then the main scene
+  const reflKey = `${Math.round(o.clock)}|${lt.sky}|${Math.round(lt.lampI * 100)}|${o.gen ? 1 : 0}|${s.fitKey}`;
+  s.water.renderRefl(r, s.scene, cam, inFight, reflKey);
   r.render(s.scene, cam);
+  s.lastMainCalls = r.info.render.calls;
+  s.lastMainTris = r.info.render.triangles;
   s.uw = null;
   s.uwInfo = null;
   if (o.underwater && F && ((F.phase === 'retrieve' && F.lureP) || (F.phase === 'fight' && F.fight && !(F.fight.jump > 0)))) s.uw = renderUnderwater(s, r, o, F, lt);
@@ -1243,9 +1302,17 @@ function renderUnderwater(s, r, o, F, lt) {
   const eagleVis = s.eagle ? s.eagle.visible : false; const schoolVis = s.school ? s.school.visible : false;
   const sprayVis = s.spray.visible, crossVis = s.cross.visible, lineVis = s.line.visible;
   const covAboveVis = s.coverAbove ? s.coverAbove.visible : false;
+  const treesVis = s.trees ? s.trees.visible : false;
+  const terrainVis = s.terrain ? s.terrain.visible : false;
+  const boatVis = s.boat ? s.boat.visible : false;
+  const rodVis = s.rod ? s.rod.visible : false;
   s.sky.visible = false; s.water.mesh.visible = false; s.precip.visible = false; s.ring.visible = false; s.rangeArc.visible = false;
   s.spray.visible = false; s.cross.visible = false;
   if (s.coverAbove) s.coverAbove.visible = false;
+  if (s.trees) s.trees.visible = false;
+  if (s.terrain) s.terrain.visible = false;
+  if (s.boat) s.boat.visible = false;
+  if (s.rod) s.rod.visible = false;
   if (s.lamps) s.lamps.visible = false;
   if (s.eagle) s.eagle.visible = false;
   if (s.school) s.school.visible = false;
@@ -1282,13 +1349,20 @@ function renderUnderwater(s, r, o, F, lt) {
     crossHidden: !s.cross.visible,
     coverAboveHidden: !!(s.coverAbove && !s.coverAbove.visible),
     coverSubmergedVis: !!(s.coverSubmerged && s.coverSubmerged.visible),
+    treesHidden: !!(s.trees && !s.trees.visible),
+    terrainHidden: !!(s.terrain && !s.terrain.visible),
+    boatHidden: !!(s.boat && !s.boat.visible),
     fogD: Math.round(uwFogD * 1000) / 1000,
     lureRim: activeLures.length ? activeLures[0].mat.emissiveIntensity : 0,
+    drawCalls: 0,
+    tris: 0,
   };
   const H = o.H; const y = H - rect.y - rect.h;
   r.setScissorTest(true); r.setScissor(rect.x, y, rect.w, rect.h); r.setViewport(rect.x, y, rect.w, rect.h);
   r.setClearColor(V.c2.setRGB(...fogc, THREE.SRGBColorSpace)); r.clear();
   r.render(s.scene, c);
+  s.uwInfo.drawCalls = r.info.render.calls;
+  s.uwInfo.tris = r.info.render.triangles;
   r.setScissorTest(false); r.setViewport(0, 0, o.W, o.H);
   s.scene.fog = oldFog; fogMats.forEach((m, i) => { m.uniforms.fogD.value = saved[i][0]; m.uniforms.fogCol.value.copy(saved[i][1]); });
   if (s.fishMesh && s.fishMurk != null) s.fishMesh.material.uniforms.murk.value = s.fishMurk;
@@ -1297,6 +1371,10 @@ function renderUnderwater(s, r, o, F, lt) {
   if (lineVis) s.line.material.uniforms.res.value.set(o.W, o.H);
   s.sky.visible = sky; s.water.mesh.visible = true; s.line.visible = lineVis; s.spray.visible = sprayVis; s.cross.visible = crossVis;
   if (s.coverAbove) s.coverAbove.visible = covAboveVis;
+  if (s.trees) s.trees.visible = treesVis;
+  if (s.terrain) s.terrain.visible = terrainVis;
+  if (s.boat) s.boat.visible = boatVis;
+  if (s.rod) s.rod.visible = rodVis;
   if (s.lamps) s.lamps.visible = lampsVis;
   if (s.eagle) s.eagle.visible = eagleVis;
   if (s.school) s.school.visible = schoolVis;
@@ -1435,6 +1513,18 @@ export function spotDebug() {
       noReflSubmerged: !!(S3.scene.userData.noRefl && S3.scene.userData.noRefl.includes(S3.coverSubmerged)),
     },
     grounding: S3.groundingInfo || null,
+    terrainPatch: S3.terrainPatch || null,
+    perf: {
+      mainCalls: S3.lastMainCalls || 0,
+      mainTris: S3.lastMainTris || 0,
+      nearTrees: S3.nearTreeCount || 0,
+      farTrees: S3.farTreeCount || 0,
+      farTreesInNoRefl: !!(S3.scene.userData.noRefl && S3.scene.userData.noRefl.includes(S3.farTrees)),
+      treesVisible: !!(S3.trees && S3.trees.visible),
+      terrainVisible: !!(S3.terrain && S3.terrain.visible),
+      boatVisible: !!(S3.boat && S3.boat.visible),
+      refl: S3.water && S3.water.reflStats ? { ...S3.water.reflStats } : null,
+    },
     dam,
     riprap: S3.riprapInfo || null,
     waterCfg: {

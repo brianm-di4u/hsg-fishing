@@ -1247,4 +1247,70 @@ export const tests = [
       t.expect(cbConc.drawCalls <= 3 && cbConc.unmergedTextured === 0 && cbConc.buckets.includes('concrete'), `Carpenter Dam merges wall + piers into shared concrete bucket (${JSON.stringify(cbConc)})`);
     },
   },
+  {
+    name: 'GPU headroom: spot DEM patch, underwater culling, farTrees/stationary reflection skip, and merged map3d (W3-S4-01)',
+    async run(t) {
+      // 1. Map3D: right-sized 320x200 high / 160x100 low terrain + 1-draw-call merged dams & bridges (<= 10 high / <= 9 low draw calls)
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await ready3d(t);
+      await t.waitFrames(3);
+      let s = await t.state();
+      const mp = s.gfx.dbg && s.gfx.dbg.perf;
+      t.expect(!!mp, 'map3d exposes perf telemetry');
+      if (s.gfx.tier === 'high') {
+        t.equal([mp.segW, mp.segH, mp.terrainTris], [320, 200, 128000], 'high-tier map3d right-sized to 320x200 (128K tris)');
+        t.expect(mp.drawCalls > 0 && mp.drawCalls <= 10, `high-tier map3d stays <= 10 draw calls (got ${mp.drawCalls})`);
+      } else {
+        t.equal([mp.segW, mp.segH, mp.terrainTris], [160, 100, 32000], 'low-tier map3d right-sized to 160x100 (32K tris)');
+        t.expect(mp.drawCalls > 0 && mp.drawCalls <= 9, `low-tier map3d stays <= 9 draw calls (got ${mp.drawCalls})`);
+      }
+      t.equal([mp.damDrawCalls, mp.bridgeDrawCalls], [1, 1], 'map3d merges dams and bridges into 1 draw call each');
+
+      // 2. Spot3D DEM patch (128x96 high / 80x60 low, +-1.5 km forward-biased), farTrees excluded from reflections, stationary renderRefl skip
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(6);
+      s = await t.state();
+      const tp = s.gfx.spot && s.gfx.spot.terrainPatch;
+      const pf = s.gfx.spot && s.gfx.spot.perf;
+      t.expect(!!tp && tp.spanX === 3000 && tp.spanZ === 3000 && tp.forwardBiasZ > 0, `spot3d uses forward-biased +-1.5 km DEM patch (${JSON.stringify(tp)})`);
+      if (s.gfx.tier === 'high') {
+        t.equal([tp.segX, tp.segZ, tp.tris], [128, 96, 24576], 'high-tier spot DEM patch is 128x96 (24.5K tris)');
+        t.expect(pf.farTrees > 0 && pf.farTreesInNoRefl === true, `farTrees (>180 m, n=${pf.farTrees}) excluded from planar reflection pass`);
+        t.expect(pf.refl && pf.refl.rendered >= 1 && pf.refl.skipped >= 2, `stationary non-fighting camera skips redundant renderRefl() passes (${JSON.stringify(pf.refl)})`);
+        t.expect(pf.refl.calls > 0 && pf.refl.calls <= 18, `reflection pass stays <= 18 draw calls (got ${pf.refl.calls})`);
+      } else {
+        t.equal([tp.segX, tp.segZ, tp.tris], [80, 60, 9600], 'low-tier spot DEM patch is 80x60 (9.6K tris)');
+        t.equal(pf.refl.rendered, 0, 'low-tier runs 0 planar reflection passes');
+      }
+
+      // 3. Underwater scissor pass culling: hides s.trees, s.terrain, s.boat, s.rod, s.spray, s.coverAbove (>95% underwater tri cut) and restores cleanly
+      await castTo(t, 0.48, 0.36);
+      await t.game('act', 'reel', true);
+      await t.waitFrames(4);
+      s = await t.state();
+      const uw = s.gfx.spot && s.gfx.spot.uw;
+      const pf2 = s.gfx.spot && s.gfx.spot.perf;
+      t.expect(!!uw && uw.treesHidden && uw.terrainHidden && uw.boatHidden && uw.sprayHidden && uw.coverAboveHidden, `renderUnderwater() hides trees, terrain, boat, spray, and coverAbove (${JSON.stringify(uw)})`);
+      t.equal([pf2.treesVisible, pf2.terrainVisible, pf2.boatVisible], [true, true, true], 'above-water visibility restored cleanly after renderUnderwater()');
+      t.expect(uw.tris > 0 && uw.tris <= 25000, `underwater pass stays <= 25K tris (uwTris=${uw.tris}, mainTris=${pf2.mainTris})`);
+      t.expect(uw.tris < pf2.mainTris * 0.05, `renderUnderwater() cuts underwater triangles by >95% (uwTris=${uw.tris} vs mainTris=${pf2.mainTris})`);
+      t.expect(uw.drawCalls > 0 && uw.drawCalls <= (s.gfx.tier === 'high' ? 10 : 8), `underwater draw calls stay <= ${s.gfx.tier === 'high' ? 10 : 8} (got ${uw.drawCalls})`);
+
+      // 4. Fight active: renderRefl() NEVER skips during fight on high tier (CD-WF3-06)
+      await t.game('pause');
+      await t.game('act', 'forceBite', 'largemouth', 4.8);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { tension: 0.55, dist: 38, x: 0.5, y: 0.44, heading: 1, jump: 0, surge: 0, surgeT: 99, jumpT: 99 } } });
+      await t.waitFrames(2);
+      const rBefore = (await t.state()).gfx.spot.perf.refl.rendered;
+      const skBefore = (await t.state()).gfx.spot.perf.refl.skipped;
+      await t.waitFrames(4);
+      const sFight = await t.state();
+      if (sFight.gfx.tier === 'high') {
+        t.expect(sFight.gfx.spot.perf.refl.rendered >= rBefore + 3 && sFight.gfx.spot.perf.refl.skipped === skBefore, `CD-WF3-06: renderRefl() renders every frame during active fight (rendered ${rBefore}->${sFight.gfx.spot.perf.refl.rendered}, skipped ${skBefore}->${sFight.gfx.spot.perf.refl.skipped})`);
+      }
+      t.log(`W3-S4-01 [${sFight.gfx.tier}]: mapCalls=${mp.drawCalls} mapTris=${mp.tris} | spotMainCalls=${pf2.mainCalls} spotMainTris=${pf2.mainTris} | uwCalls=${uw.drawCalls} uwTris=${uw.tris} | refl=${JSON.stringify(sFight.gfx.spot.perf.refl)}`);
+      await t.game('resume');
+    },
+  },
 ];
