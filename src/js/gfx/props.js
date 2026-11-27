@@ -14,17 +14,31 @@ function blob(r, x, y, z, detail = 1) {
   g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.translate(x, y, z); return g;
 }
 
-// Wind-swayed instanced foliage material (vertex colours × instance colour, sway grows with height).
+// Wind-swayed instanced foliage material (vertex colours × instance colour, sway grows with height,
+// warm half-Lambert wrap 0.35 + 0.65*dotNL + sky-ambient underside lift 0.18 per W2-S1-02 / W3-S2-02 / CD-WF3-05).
 export function foliageMaterial() {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true });
+  m.userData.halfLambert = true;
+  m.userData.undersideLift = 0.18;
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.time = { value: 0 }; sh.uniforms.wind = { value: 0.5 }; m.userData.sh = sh;
+    sh.uniforms.time = { value: 0 };
+    sh.uniforms.wind = { value: 0.5 };
+    sh.uniforms.uSkyAmb = { value: new THREE.Color(0.38, 0.44, 0.50) };
+    m.userData.sh = sh;
     sh.vertexShader = 'uniform float time; uniform float wind;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       #ifdef USE_INSTANCING
         vec3 ip = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
         float sway = (sin(time * 1.3 + ip.x * 0.37 + ip.z * 0.21) + 0.5 * sin(time * 2.7 + ip.z)) * wind * 0.02 * max(position.y, 0.0);
         transformed.x += sway; transformed.z += sway * 0.6;
       #endif`);
+    const lambertPars = THREE.ShaderChunk.lights_lambert_pars_fragment.replace(
+      'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
+      'float dotNL = 0.35 + 0.65 * saturate( dot( geometryNormal, directLight.direction ) );',
+    );
+    sh.fragmentShader = 'uniform vec3 uSkyAmb;\n' + sh.fragmentShader
+      .replace('#include <lights_lambert_pars_fragment>', lambertPars)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      reflectedLight.indirectDiffuse += diffuseColor.rgb * uSkyAmb * 0.18;`);
   };
   return m;
 }
@@ -47,8 +61,34 @@ export function hardwoodGeo() {
 export function cedarGeo() {
   return mergeGeo([tint(new THREE.CylinderGeometry(0.1, 0.16, 2, 5).translate(0, 1, 0), C(0x5a4030)), tint(new THREE.ConeGeometry(1.4, 5.5, 8).translate(0, 4.2, 0), C(0x2c4a30))]);
 }
-// Understory bush: a squashed cluster of blobs.
-export function bushGeo() { return mergeGeo([blob(0.9, 0, 0.6, 0), blob(0.6, 0.6, 0.45, 0.2), blob(0.55, -0.5, 0.4, -0.2)]); }
+// Understory bush: asymmetric low-poly organic shrub cluster (<= 140 tris, breaking up spherical blob silhouettes per W2-S1-02).
+function shrubLobe(rx, ry, rz, ox, oy, oz, seed) {
+  let s = seed * 9301 + 17;
+  const r = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
+  const g = new THREE.IcosahedronGeometry(1, 0);
+  const p = g.attributes.position;
+  const col = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
+    const k = 0.68 + r() * 0.56;
+    const flatY = vy < -0.2 ? vy * 0.45 : vy * (0.82 + r() * 0.36);
+    p.setXYZ(i, vx * rx * k + ox, flatY * ry + oy, vz * rz * k + oz);
+    const ao = 0.60 + 0.40 * Math.max(0, Math.min(1, (vy + 1) * 0.5));
+    col[i * 3] = ao * 0.94; col[i * 3 + 1] = ao * 0.96; col[i * 3 + 2] = ao * 0.90;
+  }
+  g.computeVertexNormals();
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+export function bushGeo() {
+  return mergeGeo([
+    shrubLobe(0.95, 0.58, 0.72, 0.0, 0.48, 0.0, 1),
+    shrubLobe(0.68, 0.48, 0.54, 0.64, 0.36, 0.24, 2),
+    shrubLobe(0.62, 0.44, 0.66, -0.58, 0.34, -0.22, 3),
+    shrubLobe(0.52, 0.62, 0.46, -0.18, 0.68, 0.36, 4),
+    shrubLobe(0.58, 0.42, 0.48, 0.26, 0.32, -0.50, 5),
+  ]);
+}
 // A lake house: 4.0 m stone/concrete foundation skirt below y=0, walls, gable roof, deck with grounded piers, facing +z.
 export function houseGeo() {
   const skirt = tint(new THREE.BoxGeometry(8.9, 4.1, 6.9).translate(0, -1.95, 0), C(0x88837a));
@@ -105,18 +145,29 @@ export function laydown(len, rng) {
   return g;
 }
 
-// ---------- rod: a tapered tube whose bend follows the line ----------
+// ---------- rod: a tapered satin-graphite tube with sky rim highlight and warm cork grip ----------
 export function makeRod() {
   const seg = 18, rad = 6; const geo = new THREE.BufferGeometry();
   const pos = new Float32Array((seg + 1) * rad * 3); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
   const idx = []; for (let i = 0; i < seg; i++) for (let j = 0; j < rad; j++) { const a = i * rad + j, b = i * rad + (j + 1) % rad; idx.push(a, a + rad, b, b, a + rad, b + rad); } geo.setIndex(idx);
-  const mat = new THREE.MeshStandardMaterial({ color: 0x1b1f26, metalness: 0.2, roughness: 0.35 });
+  const mat = new THREE.MeshStandardMaterial({ color: 0x3a4654, metalness: 0.25, roughness: 0.38 });
+  mat.userData.hasSkyRim = true;
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uRimCol = { value: new THREE.Color(0x9ab8d4) };
+    mat.userData.sh = sh;
+    sh.fragmentShader = 'uniform vec3 uRimCol;\n' + sh.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `float rodRim = pow(1.0 - max(dot(normalize(normal), normalize(vViewPosition)), 0.0), 2.2);
+      outgoingLight += uRimCol * rodRim * 0.45;
+      #include <opaque_fragment>`,
+    );
+  };
   const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false;
   const reel = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.09, 12), new THREE.MeshStandardMaterial({ color: 0x9aa0a6, metalness: 0.8, roughness: 0.3 })); body.rotation.z = Math.PI / 2; reel.add(body);
-  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.012, 0.09), new THREE.MeshStandardMaterial({ color: 0x222222 })); handle.position.set(0.06, 0, 0); reel.add(handle);
-  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.016, 0.28, 8), new THREE.MeshStandardMaterial({ color: 0x3a2a1c, roughness: 0.9 }));
-  const g = new THREE.Group(); g.add(mesh, reel, grip); g.userData = { mesh, reel, grip, handle };
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.09, 12), new THREE.MeshStandardMaterial({ color: 0xc8ced4, metalness: 0.72, roughness: 0.28 })); body.rotation.z = Math.PI / 2; reel.add(body);
+  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.012, 0.09), new THREE.MeshStandardMaterial({ color: 0x2a2e34, metalness: 0.4, roughness: 0.4 })); handle.position.set(0.06, 0, 0); reel.add(handle);
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.016, 0.28, 8), new THREE.MeshStandardMaterial({ color: 0x9c7a55, roughness: 0.85, metalness: 0.0 }));
+  const g = new THREE.Group(); g.add(mesh, reel, grip); g.userData = { mesh, reel, grip, handle, blankMat: mat, gripMat: grip.material };
   const P = [], tmp = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   for (let i = 0; i <= seg; i++) P.push(new THREE.Vector3());
   // butt, rest direction (unit), length, bend vector (world offset of the tip), reel spin, animTime (s)

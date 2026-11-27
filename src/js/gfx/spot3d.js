@@ -38,6 +38,8 @@ function build(o) {
   const rng = makeRng(hash32(spot.id + '3d')); const r = () => rng.next();
   const high = GFX.tier === 'high';
   const scene = new THREE.Scene();
+  const aboveFog = new THREE.FogExp2(0x8899aa, 0.00045);
+  scene.fog = aboveFog;
   const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 9000);
   const sky = makeSky(7000); scene.add(sky);
   const hemi = new THREE.HemisphereLight(0xbfd6ff, 0x4a5a3a, 1.1), sun = new THREE.DirectionalLight(0xffffff, 2.2); scene.add(hemi, sun, sun.target);
@@ -245,7 +247,20 @@ function build(o) {
   if (pines.length) trees.add(scatter(pg, fol, ks === 1 ? pines : pines.map((t) => ({ ...t, s: t.s * ks }))));
   if (hards.length) trees.add(scatter(hg, fol, MODELS.oak ? hards.map((t) => ({ ...t, s: t.s * 0.62 })) : hards));
   if (cedars.length) trees.add(scatter(cg, fol, cedars));
-  if (bushes.length) trees.add(scatter(bushGeo(), fol, bushes));
+  let bushInfo = null;
+  if (bushes.length) {
+    const bg2 = bushGeo();
+    const bp = bg2.attributes.position;
+    let sumR = 0, sumR2 = 0;
+    for (let i = 0; i < bp.count; i++) {
+      const rr = Math.hypot(bp.getX(i), bp.getY(i) - 0.45, bp.getZ(i));
+      sumR += rr; sumR2 += rr * rr;
+    }
+    const meanR = sumR / Math.max(1, bp.count);
+    const stdR = Math.sqrt(Math.max(0, sumR2 / Math.max(1, bp.count) - meanR * meanR));
+    bushInfo = { tris: Math.round((bg2.index ? bg2.index.count : bp.count) / 3), radialCv: Math.round((stdR / Math.max(1e-4, meanR)) * 1000) / 1000, count: bushes.length };
+    trees.add(scatter(bg2, fol, bushes));
+  }
   const houseG = houseGeo(); houseG.computeBoundingBox();
   groundingInfo.houseSkirtMinY = houseG.boundingBox ? Math.round(houseG.boundingBox.min.y * 100) / 100 : 0;
   if (houses.length) trees.add(scatter(houseG, new THREE.MeshLambertMaterial({ vertexColors: true }), houses));
@@ -381,7 +396,7 @@ function build(o) {
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, camera, sky, hemi, sun, terrain, bank, trees, fol, cover, coverInfo, groundingInfo, damInfo, riprapInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, fishMesh: null, fishSp: null, fitKey: '', toLake, lastLight: null, lastRect: null, lastW: 0, lastH: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, bank, trees, fol, bushInfo, cover, coverInfo, groundingInfo, damInfo, riprapInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, fishMesh: null, fishSp: null, fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 // Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
@@ -492,7 +507,7 @@ function makeLamps(anchors) {
   const grp = new THREE.Group();
   const n = anchors.length;
   const bulbGeo = new THREE.SphereGeometry(0.14, 8, 6);
-  const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffe6b3 });
+  const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffe6b3, fog: false });
   const bulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, n);
   const dummy = new THREE.Object3D();
   const pos = new Float32Array(n * 3), sz = new Float32Array(n);
@@ -643,10 +658,12 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
   const rt = high ? new THREE.WebGLRenderTarget(512, 512, { type: THREE.HalfFloatType }) : null;
   const clarity = (o.weather && o.weather.clarity) || 'stained';
   const vis = { clear: 4.2, stained: 1.6, muddy: 0.55 }[clarity];
-  const body = { clear: [0.08, 0.27, 0.32], stained: [0.12, 0.24, 0.19], muddy: [0.30, 0.26, 0.18] }[clarity];
+  const body = { clear: [0.122, 0.337, 0.400], stained: [0.149, 0.290, 0.243], muddy: [0.361, 0.298, 0.212] }[clarity];
+  const baseReflMix = { clear: 0.36, stained: 0.30, muddy: 0.22 }[clarity];
   const lightPool = Array.from({ length: 4 }, (_, i) => (poolAnchors[i] ? new THREE.Vector4(...poolAnchors[i]) : new THREE.Vector4(0, 0, 0, 0)));
   const uniforms = {
     ...terrainUniforms(), bedTex: { value: bedTex }, refl: { value: rt ? rt.texture : null }, useRefl: { value: rt ? 1 : 0 }, texMat: { value: new THREE.Matrix4() },
+    reflMix: { value: baseReflMix }, reflTint: { value: 0.26 }, fresCap: { value: 0.52 },
     vis: { value: vis }, body: { value: new THREE.Color().setRGB(...body, THREE.SRGBColorSpace) }, wind: { value: 0.5 }, rain: { value: 0 },
     rip: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -10, 0)) }, ripTime: { value: 0 }, reduced: { value: 0 }, current: { value: sc.current ? 1 : 0 }, gen: { value: 0 },
     hasLedge: { value: sc.ledgeY != null ? 1 : 0 }, ledgeZ: { value: sc.ledgeY != null ? (sc.ledgeY - 1) * P : -9999 },
@@ -656,7 +673,7 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
     uniforms, transparent: true, depthWrite: false,
     vertexShader: `uniform mat4 texMat; varying vec3 vW; varying vec4 vR; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vR = texMat * w; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: `
-      uniform sampler2D bedTex, refl; uniform float useRefl, vis, wind, rain, time, ripTime, reduced, sunI, ambI, fogD, current, gen, poolI, hasLedge, ledgeZ; uniform vec3 body, sunDir, sunCol, ambCol, fogCol, zen, hor, poolCol; uniform vec4 rip[8], lightPool[4];
+      uniform sampler2D bedTex, refl; uniform float useRefl, reflMix, reflTint, fresCap, vis, wind, rain, time, ripTime, reduced, sunI, ambI, fogD, current, gen, poolI, hasLedge, ledgeZ; uniform vec3 body, sunDir, sunCol, ambCol, fogCol, zen, hor, poolCol; uniform vec4 rip[8], lightPool[4];
       varying vec3 vW; varying vec4 vR;
       float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
       float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x), mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x), f.y); }
@@ -690,12 +707,13 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
           g += normalize(f + 1e-4) * sin((rr - ph * 0.45) * 46.0) * (1.0 - ph) * (1.0 - ph) * smoothstep(0.3, 0.0, rr) * 0.09 * rain * fade * fade; }
         vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
         vec3 V = normalize(cameraPosition - vW);
-        float fres = 0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
+        // Checkerboard water reflection ceiling (W2-S1-02 / CD-WF2-01): no +0.05 floor or 1.25x boost,
+        // near-zone Fresnel capped <= 0.52, planar mix <= 0.35 (0.38 max calm clear), tinted 26% toward clarity body.
+        float fres = min(0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0), fresCap);
         vec3 R = reflect(-V, N);
         vec3 skyc = mix(hor, zen, pow(clamp(R.y, 0.0, 1.0), 0.5));
         vec3 rc = skyc;
-        if (useRefl > 0.5) { vec4 q = vR; q.xy += N.xz * 0.6 * q.w * 0.06; rc = mix(skyc, texture2DProj(refl, q).rgb, 0.9); }
-        fres = clamp(fres * 1.25 + 0.05, 0.0, 1.0);
+        if (useRefl > 0.5) { vec4 q = vR; q.xy += N.xz * 0.6 * q.w * 0.06; rc = mix(skyc, texture2DProj(refl, q).rgb, reflMix); }
         vec3 lightCol = ambCol * ambI * 0.75 + sunCol * sunI * 0.35 * max(sunDir.y, 0.0);
         float brushHalo = inside * bd.a * step(bd.b, 0.5);
         vec3 deepC = body * lightCol * (1.0 - brushHalo * 0.48);
@@ -703,6 +721,7 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
           float ledgeT = smoothstep(ledgeZ - 2.8, ledgeZ + 2.8, vW.z);
           deepC *= mix(vec3(1.12, 1.15, 1.05), vec3(0.70, 0.80, 0.98), ledgeT);
         }
+        rc = mix(rc, deepC, reflTint);
         float a = 1.0 - exp(-depth / vis);                       // how much of the bed the water hides
         a = max(a, fres);
         vec3 col = mix(deepC, rc, fres);
@@ -810,9 +829,14 @@ export function renderSpot3D(o) {
     if (fi && s.zoom > 0.001) { const [X, Z] = toW(fi.x, fi.y); tgt = tgt.clone().lerp(V.a.set(X, 0.8, Z), 0.75 * s.zoom); }
     cam.lookAt(tgt); const f = s.fov0 * (1 - 0.55 * s.zoom); if (Math.abs(cam.fov - f) > 0.01) { cam.fov = f; cam.updateProjectionMatrix(); } cam.updateMatrixWorld(); }
   const lt = lightFor(o.clock, o.month, o.weather, { mist: (o.month <= 3 || o.month >= 10) && o.clock < 9 * 60 });
-  if (s.terrain) { applyLight(s.terrain.material, lt, s.envTime); s.terrain.material.uniforms.fogD.value = 0.00045 * lt.fogDensity; }
+  const fogD = 0.00045 * lt.fogDensity;
+  s.lastFogD = fogD;
+  s.aboveFog.color.setRGB(...lt.fog, THREE.SRGBColorSpace);
+  s.aboveFog.density = fogD;
+  s.scene.fog = s.aboveFog;
+  if (s.terrain) { applyLight(s.terrain.material, lt, s.envTime); s.terrain.material.uniforms.fogD.value = fogD; }
   for (const m of [s.bank.material, s.water.mesh.material]) applyLight(m, lt, s.envTime);
-  s.bank.material.uniforms.fogD.value = 0.00045 * lt.fogDensity; s.water.mesh.material.uniforms.fogD.value = 0.00045 * lt.fogDensity;
+  s.bank.material.uniforms.fogD.value = fogD; s.water.mesh.material.uniforms.fogD.value = fogD;
   s.sky.update(lt, s.envTime); s.sky.position.copy(s.camera.position);
   s.hemi.intensity = 0.6 + lt.ambI * 1.1; setC(s.hemi.color, lt.zen.map((v) => v * 0.6 + 0.35)); setC(s.hemi.groundColor, [0.25, 0.27, 0.18]);
   if (lt.moon > 0) {
@@ -850,8 +874,26 @@ export function renderSpot3D(o) {
     sunPos: s.sun.position.toArray(), sunI: s.sun.intensity, sunHex: s.sun.color.getHex(THREE.SRGBColorSpace),
     lampI: lt.lampI, lampFixtures: s.lampCount, pointLights: s.pointLights.length, activePointLights, poolCount: s.poolCount,
   };
-  if (s.fol.userData.sh) { s.fol.userData.sh.uniforms.time.value = s.envTime; s.fol.userData.sh.uniforms.wind.value = 0.3 + ((o.weather && o.weather.wind) || 6) / 14; }
-  const wu = s.water.uniforms; wu.wind.value = 0.25 + ((o.weather && o.weather.wind) || 6) / 22; wu.rain.value = /rain|storm/.test(lt.sky) ? 1 : 0; wu.gen.value = o.gen ? 1 : 0;
+  if (s.fol.userData.sh) {
+    s.fol.userData.sh.uniforms.time.value = s.envTime;
+    s.fol.userData.sh.uniforms.wind.value = 0.3 + ((o.weather && o.weather.wind) || 6) / 14;
+    setC(s.fol.userData.sh.uniforms.uSkyAmb.value, lt.amb);
+    s.fol.userData.sh.uniforms.uSkyAmb.value.multiplyScalar(lt.ambI);
+  }
+  if (s.rod.userData.blankMat && s.rod.userData.blankMat.userData.sh) {
+    const rimU = s.rod.userData.blankMat.userData.sh.uniforms.uRimCol.value;
+    setC(rimU, [lerp(lt.hor[0], lt.zen[0], 0.35), lerp(lt.hor[1], lt.zen[1], 0.35), lerp(lt.hor[2], lt.zen[2], 0.35)]);
+    rimU.multiplyScalar(0.55 + lt.day * 0.45);
+  }
+  const wu = s.water.uniforms;
+  const clarity = (o.weather && o.weather.clarity) || 'stained';
+  const windVal = 0.25 + ((o.weather && o.weather.wind) || 6) / 22;
+  wu.wind.value = windVal; wu.rain.value = /rain|storm/.test(lt.sky) ? 1 : 0; wu.gen.value = o.gen ? 1 : 0;
+  wu.reflMix.value = clarity === 'clear'
+    ? clamp(0.36 - windVal * 0.04, 0.24, 0.38)
+    : clarity === 'stained'
+      ? clamp(0.30 - windVal * 0.03, 0.20, 0.32)
+      : clamp(0.22 - windVal * 0.02, 0.14, 0.24);
   r.setClearColor(V.clear.setRGB(...lt.fog, THREE.SRGBColorSpace));
   r.toneMappingExposure = 1.1 + (1 - lt.day) * 0.25 + lt.cloud * 0.12;
   // ---- the fishing state ----
@@ -1163,6 +1205,26 @@ export function spotDebug() {
     grounding: S3.groundingInfo || null,
     dam,
     riprap: S3.riprapInfo || null,
+    waterCfg: {
+      reflMix: Math.round(S3.water.uniforms.reflMix.value * 1000) / 1000,
+      reflTint: S3.water.uniforms.reflTint.value,
+      fresCap: S3.water.uniforms.fresCap.value,
+    },
+    fog: {
+      active: !!(S3.scene.fog && S3.scene.fog.isFogExp2),
+      density: S3.scene.fog ? Math.round(S3.scene.fog.density * 1e6) / 1e6 : 0,
+      expectedDensity: Math.round((S3.lastFogD || 0) * 1e6) / 1e6,
+    },
+    foliage: {
+      halfLambert: !!(S3.fol && S3.fol.userData.halfLambert),
+      undersideLift: (S3.fol && S3.fol.userData.undersideLift) || 0,
+      bush: S3.bushInfo || null,
+    },
+    rod: {
+      blankHex: S3.rod.userData.blankMat ? S3.rod.userData.blankMat.color.getHex(THREE.SRGBColorSpace) : null,
+      gripHex: S3.rod.userData.gripMat ? S3.rod.userData.gripMat.color.getHex(THREE.SRGBColorSpace) : null,
+      hasSkyRim: !!(S3.rod.userData.blankMat && S3.rod.userData.blankMat.userData.hasSkyRim),
+    },
     cues: {
       eagleVis: !!(S3.eagle && S3.eagle.visible),
       eaglePos: S3.eagle && S3.eagle.visible ? S3.eagle.position.toArray().map((v) => Math.round(v * 100) / 100) : null,

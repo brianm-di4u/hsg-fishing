@@ -479,4 +479,43 @@ export const tests = [
       varied(t, await t.shot('53f-rain-dam-calm-riprap'), 'calm mid-value dam riprap');
     },
   },
+  {
+    name: '3D Checkerboard water reflections, above-water FogExp2, asymmetric bushes, half-Lambert foliage, and satin graphite rod (W2-S1-02)',
+    url: 'index.html?q=high',
+    async run(t) {
+      // 1. Stained water (Hamilton Docks, high tier): planar reflection mix <= 0.35, Fresnel cap <= 0.52, tint 20-30%, above-water FogExp2, half-Lambert foliage, non-spherical bushes, satin graphite rod + cork grip
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'stained', wind: 6 } });
+      await ready3d(t);
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(3);
+      let s = await t.state();
+      const sp = s.gfx.spot;
+      t.expect(!!sp.waterCfg && sp.waterCfg.reflMix <= 0.35 && sp.waterCfg.reflMix >= 0.15, `stained planar reflection mix capped <= 0.35 (${sp.waterCfg && sp.waterCfg.reflMix})`);
+      t.expect(sp.waterCfg.fresCap <= 0.52, `near-zone Fresnel capped <= 0.52 (${sp.waterCfg.fresCap})`);
+      t.expect(sp.waterCfg.reflTint >= 0.20 && sp.waterCfg.reflTint <= 0.30, `reflections tinted 20-30% toward body color (${sp.waterCfg.reflTint})`);
+      t.equal(sp.fog.active, true, 'above-water THREE.FogExp2 assigned to s.scene.fog');
+      t.expect(sp.fog.density > 0 && Math.abs(sp.fog.density - sp.fog.expectedDensity) < 1e-6, `above-water FogExp2 density synced to 0.00045 * lt.fogDensity (${sp.fog.density})`);
+      t.equal(sp.foliage.halfLambert, true, 'foliageMaterial enables warm half-Lambert wrap');
+      t.expect(sp.foliage.undersideLift >= 0.15, `foliageMaterial lifts underside sky ambient (${sp.foliage.undersideLift})`);
+      t.expect(!!sp.foliage.bush && sp.foliage.bush.tris <= 140 && sp.foliage.bush.radialCv >= 0.18, `bushGeo() builds asymmetric low-poly shrub cluster (tris=${sp.foliage.bush && sp.foliage.bush.tris}, radialCv=${sp.foliage.bush && sp.foliage.bush.radialCv})`);
+      t.equal(sp.rod.blankHex, 0x3a4654, 'rod blank upgraded to satin graphite #3A4654');
+      t.equal(sp.rod.gripHex, 0x9c7a55, 'rod grip upgraded to warm cork #9C7A55');
+      t.equal(sp.rod.hasSkyRim, true, 'rod blank includes sky rim highlight');
+      varied(t, await t.shot('51c-checkerboard-spot3d'), 'Checkerboard water + fog + graphite rod');
+
+      // 2. Calm clear water (Ouachita, wind 0): planar reflection mix still <= 0.38 ceiling (CD-WF2-01)
+      await quick(t, { lake: 'ouachita', month: 10, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear', wind: 0 } });
+      await ready3d(t);
+      await fishAt(t, 'o-geo');
+      await t.waitFrames(3);
+      s = await t.state();
+      t.expect(s.gfx.spot.waterCfg.reflMix <= 0.38, `calm clear planar reflection mix stays <= 0.38 max (CD-WF2-01: ${s.gfx.spot.waterCfg.reflMix})`);
+      // Verify above-water fog survives an underwater retrieve pass cleanly
+      await castTo(t, 0.5, 0.38);
+      await t.waitFrames(3);
+      s = await t.state();
+      t.equal(s.gfx.spot.fog.active, true, 'above-water FogExp2 restored cleanly after renderUnderwater()');
+      t.expect(Math.abs(s.gfx.spot.fog.density - s.gfx.spot.fog.expectedDensity) < 1e-6, 'above-water fog density intact after underwater render pass');
+    },
+  },
 ];
