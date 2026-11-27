@@ -122,4 +122,70 @@ export const tests = [
       await t.shot('46c-confetti', { wait: false });
     },
   },
+  {
+    name: '3-station lure-decoupled sonar, Tackle Box conditions strip, and Journal breadcrumbs (W2-S5-03)',
+    async run(t) {
+      // 1. Pre-upgrade Ch. 1 free baseline depth-band clouds & 3-station transect across channel ledge
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'stained' } });
+      await fishAt(t, 'h-channel');
+      await t.game('setState', { profile: { upgrades: { sonar: false } } });
+      await t.game('act', 'aim', 0.5, 0.15);
+      await t.game('act', 'lure', 'craw', 'green pumpkin');
+      await t.game('act', 'speed', 'slow');
+      let lay1 = await t.game('act', 'layout');
+      const st1 = lay1.fishHud && lay1.fishHud.sonar && lay1.fishHud.sonar.stations;
+      t.expect(Array.isArray(st1) && st1.length === 3, `sonar samples 3 transect stations (${st1 && st1.length})`);
+      t.equal(st1.map((x) => x.t), [0.35, 0.6, 0.85], 'transect stations sit at t = 0.35, 0.60, 0.85');
+      t.expect(st1.every((x) => x.mode === 'clouds'), 'pre-upgrade sonar renders free depth-band clouds (CD-WF1-05)');
+      t.expect(st1.some((x) => x.marks.length >= 1), 'free baseline sonar shows holding depth-band clouds');
+      t.expect(st1[0].bottom > st1[2].bottom + 10, `stations use true channel-ledge bottom depths (${st1[0].bottom} ft vs ${st1[2].bottom} ft)`);
+      await t.shot('10b-sonar-clouds-free');
+
+      // Lure/color/speed invariance: switching to mismatched eggfly/natural/fast leaves ambient sonar marks identical
+      await t.game('act', 'lure', 'eggfly', 'natural');
+      await t.game('act', 'speed', 'fast');
+      let lay2 = await t.game('act', 'layout');
+      const st2 = lay2.fishHud.sonar.stations;
+      t.equal(st2, st1, 'ambient sonar marks are 100% invariant to equipped lure, color, and speed');
+
+      // Upgraded Side-Scan Sonar ($500): crisp strength-coded arches across all 3 stations
+      await t.game('setState', { profile: { upgrades: { sonar: true } } });
+      let lay3 = await t.game('act', 'layout');
+      const st3 = lay3.fishHud.sonar.stations;
+      t.expect(st3.every((x) => x.mode === 'arches'), 'upgraded Side-Scan Sonar switches to crisp arches');
+      t.expect(st3.some((x) => x.marks.length >= 1 && ['strong', 'medium'].includes(x.marks[0].strength)), 'upgraded sonar renders strength-coded arches');
+      await t.shot('10c-sonar-arches-upgraded');
+
+      // 2. Tackle Box 1-line Spot Conditions Strip (depth, cover, temp+phase, clarity + color-class cue)
+      await t.game('act', 'leave');
+      await fishAt(t, 'h-hatch');
+      await t.page.locator('#fishbar [data-act="lureMenu"]').click();
+      await waitFor(t, (q) => q.ui.modal === 'tackle', 2000, 'tackle modal open');
+      let condTxt = await t.page.locator('#modal .spot-cond').innerText();
+      t.expect(/Hatchery Cove Brush/.test(condTxt) && /~16 ft/.test(condTxt) && /brush/i.test(condTxt) && /°F est\./.test(condTxt) && /stained water/i.test(condTxt), `Tackle Box pins Spot Conditions Strip (${condTxt})`);
+      await t.shot('10d-tackle-conditions');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+      await t.game('setState', { day: { weather: { clarity: 'muddy' } } });
+      await t.page.locator('#fishbar [data-act="lureMenu"]').click();
+      condTxt = await t.page.locator('#modal .spot-cond').innerText();
+      t.expect(/muddy water.*bright\/dark/i.test(condTxt), `muddy water shows bright/dark + thump color cue (${condTxt})`);
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+
+      // 3. Journal breadcrumbs (Species & Sightings) + clean X / N Dock Notes collected counter
+      await t.game('scene', 'journal');
+      const spTxt = await t.page.locator('#scene-journal').innerText();
+      t.expect(/\?\?\?/.test(spTxt), 'uncaught species keep mystery ??? title');
+      t.expect(!/not caught yet/i.test(spTxt), 'uncaught species replace bare "not caught yet" with breadcrumbs');
+      t.expect(/Lakes?:.*ft/.test(spTxt) && /Nov–Apr stocked/.test(spTxt), 'uncaught species display lake/habitat/season breadcrumbs from data.js');
+      await t.page.locator('[data-act="jtab"][data-v="events"]').click();
+      const evTxt = await t.page.locator('#scene-journal').innerText();
+      t.expect(!/Not seen yet\./.test(evTxt), 'unseen sightings replace bare "Not seen yet." with breadcrumbs');
+      t.expect(/Ouachita/.test(evTxt) && /Garvan Woodland Gardens/.test(evTxt), 'unseen sightings display lake/season breadcrumbs');
+      await t.page.locator('[data-act="jtab"][data-v="notes"]').click();
+      const notesCountTxt = await t.page.locator('#scene-journal .notes-count').innerText();
+      t.expect(/\d+\s*\/\s*\d+\s+Dock Notes collected/.test(notesCountTxt), `Dock Notes shows clean X / N counter (${notesCountTxt})`);
+      t.equal(await t.page.locator('#scene-journal .notes li.locked').count(), 0, 'zero unread placeholder Dock Note rows rendered');
+      await t.shot('35b-journal-breadcrumbs');
+    },
+  },
 ];

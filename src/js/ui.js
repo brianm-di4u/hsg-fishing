@@ -1,9 +1,9 @@
 // DOM screens, HUD, spot card, fishing controls, modals and toasts.
 import { G } from './state.js';
-import { LAKES, LAKE_IDS, MONTHS, TIERS, CHAPTERS, SPECIES, LURES, SPOT_TYPES, UPGRADES, LURE_PRICES, STATE_RECORDS, RECORD_RULE, LIMITS_TEXT, EVENT_TEXT, CLIMATE } from './data.js';
+import { LAKES, LAKE_IDS, MONTHS, TIERS, CHAPTERS, SPECIES, ABUNDANCE, HABITAT, LURES, SPOT_TYPES, UPGRADES, LURE_PRICES, STATE_RECORDS, RECORD_RULE, LIMITS_TEXT, EVENT_TEXT, CLIMATE } from './data.js';
 import { getLake } from './lakes.js';
 import { fmtW, fmtWShort, fmtClock, fmtMoney, esc, clamp } from './util.js';
-import { airTemp, troutSeason, kickerActive, genAt } from './sim.js';
+import { airTemp, phaseOf, troutSeason, kickerActive, genAt } from './sim.js';
 import { runHome, runMinutes, limits, standings, playerBag, tournamentPace, generating, canFish, lureList } from './game.js';
 import { drawFish, SCENES as ART_SCENES } from './art.js';
 import { stopAllContinuous } from './audio.js';
@@ -525,8 +525,19 @@ export function livewellDrawer() {
 export function lureMenu() {
   if (isCatchLocked()) return;
   const F = G.S.fish; if (!F || !['aim', 'back'].includes(F.phase)) return;
+  const D = G.S.day, sp = D ? getLake(D.lake).spot(F.spot) : null;
+  const ty = sp ? SPOT_TYPES[sp.type] : null;
+  let condStrip = '';
+  if (sp && D && ty) {
+    const coverList = ty.cover.length ? ty.cover.join('/') : 'open water';
+    const snagNote = ['brush', 'docks', 'cove', 'creek'].includes(sp.type) ? ' (weedless safest)' : sp.type === 'grass' ? ' (fouls trebles)' : '';
+    const phase = phaseOf('largemouth', D.weather.water, D.month);
+    const clar = D.weather.clarity;
+    const colCue = clar === 'clear' ? 'natural colors' : clar === 'muddy' ? 'bright/dark + thump' : 'natural or bright';
+    condStrip = `<p class="spot-cond" aria-label="Spot conditions">${esc(sp.name)} · ~${sp.depth} ft · ${esc(coverList + snagNote)} · ${Math.round(D.weather.water)}°F est. (${esc(phase)}) · ${esc(clar)} water → ${esc(colCue)}</p>`;
+  }
   const ids = lureList();
-  showModal(`<h2>Tackle box</h2><div class="lures">${ids.map((id) => {
+  showModal(`<h2>Tackle box</h2>${condStrip}<div class="lures">${ids.map((id) => {
     const L = LURES[id];
     return `<div class="lure-row ${F.lure === id ? 'on' : ''}"><div><b>${esc(L.name)}</b><p>${esc(L.tip)}</p></div><div class="chips">${L.colors.map((c) => `<button class="chip ${F.lure === id && F.color === c ? 'on' : ''}" data-act="pickLure" data-id="${id}" data-c="${c}">${esc(c)}</button>`).join('')}</div></div>`;
   }).join('')}</div><div class="row center"><button class="btn" data-act="closeModal">Done</button></div>`, 'tackle');
@@ -632,15 +643,51 @@ R.shop = () => {
     <h3>Upgrades</h3><ul class="shop">${up}</ul><h3>Lures</h3><ul class="shop">${lures}</ul></div>`;
 };
 
+const HAB_LABEL = { shallow: 'coves/flats', docks: 'docks', point: 'points', brush: 'brush', grass: 'grass', channel: 'channels', riprap: 'riprap', tailrace: 'tailrace', creek: 'creeks', island: 'islands', open: 'open water' };
+function speciesHint(id, sp) {
+  const lakes = LAKE_IDS.filter((lid) => ABUNDANCE[lid] && ABUNDANCE[lid][id] > 0).map((lid) => LAKES[lid].short);
+  const habTbl = HABITAT[sp.group] || {};
+  const phases = Object.values(habTbl);
+  const score = {};
+  let minD = 999, maxD = 0;
+  for (const ph of phases) {
+    if (ph.d) { minD = Math.min(minD, ph.d[0]); maxD = Math.max(maxD, ph.d[1]); }
+    for (const [k, v] of Object.entries(ph.h || {})) {
+      if (v >= 0.7 && HAB_LABEL[k]) score[k] = Math.max(score[k] || 0, v);
+    }
+  }
+  const topHabs = Object.entries(score).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => HAB_LABEL[k]);
+  const depthTxt = minD <= maxD ? `${minD}–${maxD} ft` : '';
+  const seasonTxt = sp.group === 'trout' ? 'Nov–Apr stocked' : (sp.spawn && sp.spawn[0] > 0 ? `spawns ~${sp.spawn[0]}–${sp.spawn[1]}°F` : '');
+  const parts = [];
+  if (lakes.length) parts.push(`${lakes.length === 1 ? 'Lake' : 'Lakes'}: ${lakes.join(', ')}`);
+  if (topHabs.length) parts.push(`${topHabs.join(', ')}${depthTxt ? ` (${depthTxt})` : ''}`);
+  if (seasonTxt) parts.push(seasonTxt);
+  return parts.join(' · ') || 'not caught yet';
+}
+
 R.journal = () => {
   const J = G.S.profile.journal; const tab = UI.journalTab;
   const tabs = [['species', 'Species'], ['records', 'Records & rules'], ['events', 'Sightings'], ['notes', 'Dock Notes'], ['history', 'History']];
   let body = '';
-  if (tab === 'species') body = `<ul class="species">${Object.entries(SPECIES).map(([id, sp]) => { const e = J.species[id]; return `<li class="${e ? 'got' : ''}"><canvas data-fish="${id}" width="96" height="44" aria-hidden="true"></canvas><div><b>${e ? esc(sp.name) : '???'}</b><small>${e ? `${e.n} caught · best ${W(e.best)} · ${e.lakes.map((l) => LAKES[l].short).join(', ')}` : 'not caught yet'}</small></div></li>`; }).join('')}</ul><p class="sm">Weights are game estimates; only species our sources list for each lake appear there.</p>`;
+  if (tab === 'species') body = `<ul class="species">${Object.entries(SPECIES).map(([id, sp]) => { const e = J.species[id]; return `<li class="${e ? 'got' : ''}"><canvas data-fish="${id}" width="96" height="44" aria-hidden="true"></canvas><div><b>${e ? esc(sp.name) : '???'}</b><small>${e ? `${e.n} caught · best ${W(e.best)} · ${e.lakes.map((l) => LAKES[l].short).join(', ')}` : esc(speciesHint(id, sp))}</small></div></li>`; }).join('')}</ul><p class="sm">Weights are game estimates; only species our sources list for each lake appear there.</p>`;
   if (tab === 'records') body = `<table class="board"><caption>Arkansas state records (AGFC)</caption><thead><tr><th>Species</th><th>Weight</th><th>Water</th><th>Date</th></tr></thead><tbody>${STATE_RECORDS.map((r) => `<tr><td>${esc(r.sp)}</td><td>${esc(r.w)}</td><td>${esc(r.water)}</td><td>${esc(r.date)}</td></tr>`).join('')}</tbody></table>
     <p>${esc(RECORD_RULE)}</p><p>No state records come from the Hot Springs lakes in our sources, and AGFC does not appear to publish per-lake records.</p><h3>Limits</h3><p>${esc(LIMITS_TEXT)}</p>`;
-  if (tab === 'events') { const evs = [['eagle', 'Bald eagle circling', EVENT_TEXT.eagle], ['jelly', 'Freshwater jellyfish', EVENT_TEXT.jelly], ['lights', 'Garvan Holiday Lights', EVENT_TEXT.lights], ['generation', 'Generation at Carpenter Dam', EVENT_TEXT.generation], ['snow', 'Snow day', EVENT_TEXT.snow]]; body = `<ul class="events">${evs.map(([id, n, t]) => `<li class="${J.events[id] ? 'got' : ''}"><b>${J.events[id] ? esc(n) : '???'}</b><p>${J.events[id] ? esc(t) : 'Not seen yet.'}</p></li>`).join('')}</ul>`; }
-  if (tab === 'notes') body = `<ul class="notes">${NOTES.map((n) => J.notes[n.id] ? `<li>${noteHTML(n)}</li>` : '<li class="locked">A Dock Note you have not read yet.</li>').join('')}</ul>`;
+  if (tab === 'events') {
+    const evs = [
+      ['eagle', 'Bald eagle circling', EVENT_TEXT.eagle, 'Lakes: Ouachita, DeGray · Season: Dec–Feb.'],
+      ['jelly', 'Freshwater jellyfish', EVENT_TEXT.jelly, 'Lake: Ouachita · Season: Jun–Sep, out on the water.'],
+      ['lights', 'Garvan Holiday Lights', EVENT_TEXT.lights, 'Lake: Hamilton (Garvan Woodland Gardens) · Season: Nov–Dec after sunset.'],
+      ['generation', 'Generation at Carpenter Dam', EVENT_TEXT.generation, 'Lake: Catherine · Carpenter Dam tailrace during scheduled generation.'],
+      ['snow', 'Snow day', EVENT_TEXT.snow, 'Lakes: any · Season: Dec–Feb (rare winter snow day).'],
+    ];
+    body = `<ul class="events">${evs.map(([id, n, t, hint]) => `<li class="${J.events[id] ? 'got' : ''}"><b>${J.events[id] ? esc(n) : '???'}</b><p>${J.events[id] ? esc(t) : esc(hint)}</p></li>`).join('')}</ul>`;
+  }
+  if (tab === 'notes') {
+    const read = NOTES.filter((n) => J.notes[n.id]);
+    body = `<p class="notes-count"><b>${read.length} / ${NOTES.length} Dock Notes collected</b>${read.length < NOTES.length ? ' · New notes appear on the Title, Briefing, and Results screens.' : ' · All collected!'}</p>`
+      + (read.length ? `<ul class="notes">${read.map((n) => `<li>${noteHTML(n)}</li>`).join('')}</ul>` : '<p class="sm">No Dock Notes collected yet.</p>');
+  }
   if (tab === 'history') body = G.S.profile.history.length ? `<table class="board"><thead><tr><th>Event</th><th>Place</th><th>Bag</th></tr></thead><tbody>${G.S.profile.history.map((h) => `<tr><td>${esc(h.name)}<small>${MONTHS[h.month - 1]}</small></td><td>${h.rank ? `${ord(h.rank)} / ${h.of}` : '—'}</td><td>${fmtWShort(h.total)}</td></tr>`).join('')}</tbody></table>` : '<p>No events yet.</p>';
   return `<div class="page"><header class="page-h"><button class="btn ghost back" data-act="back">← Back</button><h2>Journal</h2></header>
     <div class="tabs" role="tablist">${tabs.map(([k, n]) => `<button role="tab" class="chip ${tab === k ? 'on' : ''}" aria-selected="${tab === k}" data-act="jtab" data-v="${k}">${n}</button>`).join('')}</div>${body}</div>`;

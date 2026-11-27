@@ -1248,6 +1248,7 @@ window.__game = {
       case 'stock': doAct('stock', { v: a[0] ? 'yes' : 'no' }); return S.profile.stocking;
       case 'spend': game.spend(a[0], a[1] || 'test'); afterAction(); return S.day.clock;
       case 'odds': return S.fish ? fishing.oddsHere(a[0] || {}) : null;
+      case 'ambient': return fishing.ambientFishHere(a[0] || (S.fish && S.fish.spot), a[1] ?? 0.5, a[2] ?? 0.5);
       case 'table': return biteTable(a[0]);
       case 'phase': return phaseOf(a[0], a[2] != null ? a[2] : waterTempBase(a[1]), a[1]);
       case 'waterTemp': return Math.round(waterTempBase(a[0]) * 10) / 10;

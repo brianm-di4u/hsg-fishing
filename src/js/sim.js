@@ -156,6 +156,59 @@ export function biteTable(ctx) {
   return { total, rows };
 }
 
+// Lure-decoupled ambient fish presence (A * H * C * T * E * P * M) independent of equipped lure, color, or speed (W2-S5-03 / CD-WF6-05).
+export function ambientTable(ctx) {
+  const ab = ABUNDANCE[ctx.lake] || {};
+  const hab = SPOT_TYPES[ctx.spot.type].hab;
+  const low = isLowLight(ctx.min, ctx.month);
+  const night = isNight(ctx.min, ctx.month);
+  const overcast = ['overcast', 'rain', 'storm'].includes(ctx.sky);
+  const heat = (ctx.air ?? 0) > 88 && ctx.min >= 11 * 60 && ctx.min <= 16 * 60;
+  const rows = [];
+  let total = 0;
+  for (const spId of Object.keys(ab)) {
+    const sp = SPECIES[spId]; const g = sp.group;
+    let A = ab[spId];
+    if (spId === 'striper' && ctx.lake === 'ouachita' && ctx.stocking) A *= 1.8;
+    if (g === 'trout') {
+      if (ctx.spot.type !== 'tailrace' || !troutSeason(ctx.month)) A = 0;
+      if (ctx.gen) A *= 0.15;
+    }
+    if (!A) continue;
+    const phase = phaseOf(spId, ctx.Tw, ctx.month);
+    const hb = habitatFor(spId, phase);
+    let H = hb.h[hab] ?? (g === 'trout' ? 0 : 0.2);
+    let [d0, d1] = hb.d;
+    if (phase === 'summer' && g === 'bass' && (low || overcast)) { d0 = 3; d1 = 12; }
+    const bottom = Math.max(1, ctx.bottom);
+    const fishDepth = clamp((d0 + d1) / 2, 0.5, bottom);
+    if (bottom < d0) H *= Math.exp(-(d0 - bottom) / 5);
+    const C = ctx.nearCover && g !== 'temperate' ? 1.6 : 1;
+    let T = 1;
+    if (low) T *= 1.3;
+    if (heat) T *= fishDepth < 12 ? 0.5 : 1.1;
+    if (overcast) T *= 1.15;
+    if (night) T *= g === 'cat' ? 1.3 : 0.4;
+    let E = 1;
+    if (ctx.eagle && (g === 'bass' || g === 'temperate')) E *= 1.6;
+    if (kickerActive(ctx.lake, ctx.month) && spId === 'largemouth' && (hab === 'brush' || hab === 'docks')) E *= 1.25;
+    if (g === 'crappie' && ctx.Tw >= sp.spawn[0] && ctx.Tw <= sp.spawn[1]) E *= 1.2;
+    const P = Math.exp(-(ctx.pressure || 0));
+    const M = MONTH_Q[ctx.month - 1];
+    const v = A * H * C * T * E * P * M;
+    if (v > 0) {
+      rows.push({
+        sp: spId, v, phase,
+        fishDepth: Math.round(fishDepth),
+        depthBand: [Math.round(clamp(d0, 0.5, bottom)), Math.round(clamp(d1, 0.5, bottom))],
+      });
+      total += v;
+    }
+  }
+  rows.sort((a, b) => b.v - a.v);
+  return { total, rows };
+}
+
 export const kickerActive = (lake, month) => lake === 'hamilton' && month === 5;
 
 // Fish weight (lb), game estimate. opts: { lake, month, lure, color, hab }

@@ -2,7 +2,7 @@
 import { G } from './state.js';
 import { LURES, SPECIES, SPEEDS, SPOT_TYPES } from './data.js';
 import { makeRng, hash32, clamp, lerp, dist, makeNoise } from './util.js';
-import { biteTable, sampleWeight, BASE_TICK, airTemp, genAt, pickW } from './sim.js';
+import { biteTable, ambientTable, sampleWeight, BASE_TICK, airTemp, genAt, pickW } from './sim.js';
 import { getLake } from './lakes.js';
 import { spend, bus, logCatch, keepFish, keepInfo, timeUp, lureList } from './game.js';
 
@@ -120,6 +120,28 @@ export function oddsHere(over = {}) {
   const ctx = ctxFor(F, x, y, depth, over.speed || F.speed, over.nearCover ?? sc.coverAt(x, y, depth).near);
   if (over.stillT != null) ctx.stillT = over.stillT;
   return biteTable({ ...ctx, ...over.ctx });
+}
+// Lure-decoupled ambient fish presence at (sx, sy) for 3-station sonar & 4-lake Scan (W2-S5-03 / W2-S5-02).
+export function ambientFishHere(spot, sx = 0.5, sy = 0.5) {
+  const S = G.S, D = S && S.day;
+  if (!D) return { total: 0, rows: [], bottom: 0, nearCover: false, inCover: null };
+  const L = getLake(D.lake);
+  const spObj = typeof spot === 'string' ? L.spot(spot) : (spot || (S.fish ? L.spot(S.fish.spot) : null));
+  if (!spObj || spObj.id === 'ramp') return { total: 0, rows: [], bottom: 0, nearCover: false, inCover: null };
+  const sc = sceneFor(spObj);
+  const bottom = sc.bottom(sx, sy);
+  const cov = sc.coverAt(sx, sy, bottom * 0.8);
+  const tab = ambientTable({
+    lake: D.lake, month: D.month,
+    Tw: D.weather.water + (spObj.depth < 10 && D.clock > 13 * 60 ? 1 : 0),
+    min: D.clock, sky: D.weather.sky, air: airTemp(D.weather, D.clock),
+    spot: spObj, bottom, nearCover: cov.near,
+    eagle: !!(D.eagle && D.eagle.spot === spObj.id),
+    gen: genAt(D.gen, D.clock),
+    pressure: D.spots[spObj.id] ? D.spots[spObj.id].pressure : 0,
+    stocking: !!S.profile.stocking,
+  });
+  return { ...tab, bottom, nearCover: cov.near, inCover: cov.inC };
 }
 
 // ---------- aim and cast ----------

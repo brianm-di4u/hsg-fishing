@@ -1,7 +1,7 @@
 // Spot view rendering: top-down water with cover, boat bow, cast, line, fish, tension gauge, sonar strip.
 import { G } from './state.js';
 import { LURES, SPECIES } from './data.js';
-import { sceneFor, ringAt, ROD, BOAT, SPOOL_WARN, oddsHere } from './fishing.js';
+import { sceneFor, ringAt, ROD, BOAT, SPOOL_WARN, ambientFishHere } from './fishing.js';
 import { getLake, hex } from './lakes.js';
 import { makeRng, clamp, lerp, hash32 } from './util.js';
 import { makeLine, updateLine, drawLine } from './line.js';
@@ -465,13 +465,51 @@ function drawSonar(ctx, SR, F, sc) {
   for (const c of sc.cover) if (c.k === 'brush' || c.k === 'grass') {
     for (let i = 0; i <= N; i++) { const t = i / N; const x = lerp(BOAT.x, target.x, t), y = lerp(BOAT.y, target.y, t); if (Math.hypot(x - c.x, y - c.y) < c.r) { ctx.fillStyle = c.k === 'brush' ? '#5C7A3A' : '#2F8F5B'; const d = prof[i]; ctx.fillRect(ix + t * iw - 2, DY(d) - (c.k === 'brush' ? 14 : 10), 4, c.k === 'brush' ? 14 : 10); } }
   }
-  // fish marks (sonar upgrade)
-  if (S.profile.upgrades.sonar && S.day) {
-    const rows = cachedRows(F, target, sc);
-    rows.slice(0, 3).forEach((r, k) => { if (r.v < 0.08) return; const t = 0.35 + k * 0.22; const d = Math.min(r.fishDepth, prof[Math.round(t * N)] - 1);
-      // fish arches, coloured by return strength
-      ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.strokeStyle = r.v > 0.3 ? '#FF7A3C' : '#FFC23C'; ctx.beginPath(); ctx.arc(ix + t * iw, DY(d) + 5, 7, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke(); ctx.lineCap = 'butt'; });
+  // 3-station lure-decoupled ambient sonar (t = 0.35, 0.60, 0.85): free Ch. 1 translucent depth-band clouds, crisp orange/gold arches with Side-Scan Sonar
+  const sonarStations = [];
+  if (S.day) {
+    const upgraded = !!S.profile.upgrades.sonar;
+    const stations = cachedStations(F, target, sc, prof, N);
+    for (const st of stations) {
+      const cx = ix + st.t * iw;
+      const marks = [];
+      const drawnDepths = [];
+      const maxMarks = upgraded ? 2 : 1;
+      for (const r of st.rows) {
+        if (marks.length >= maxMarks) break;
+        if (r.v < (upgraded ? 0.12 : 0.14)) continue;
+        const d = clamp(Math.min(r.fishDepth, st.bottom - 1), 1, Math.max(1, st.bottom - 0.8));
+        if (drawnDepths.some((prev) => Math.abs(prev - d) < 2.2)) continue;
+        drawnDepths.push(d);
+        const cy = clamp(DY(d), iy + 6, iy + ih - 5);
+        const strong = r.v > 0.45;
+        if (upgraded) {
+          ctx.lineWidth = strong ? 3 : 2.5;
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = strong ? '#FF7A3C' : '#FFC23C';
+          ctx.beginPath(); ctx.arc(cx, cy + 5, 7, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
+          ctx.lineCap = 'butt';
+        } else {
+          // free baseline translucent depth-band cloud (CD-WF1-05)
+          const cw = Math.min(26, iw * 0.14), ch = Math.max(5, Math.min(11, ih * 0.14));
+          ctx.save();
+          ctx.fillStyle = strong ? 'rgba(242,199,122,0.24)' : 'rgba(143,198,218,0.24)';
+          ctx.beginPath(); ctx.ellipse(cx, cy, cw, ch, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = strong ? 'rgba(242,199,122,0.42)' : 'rgba(143,198,218,0.38)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.restore();
+        }
+        marks.push({ sp: r.sp, v: Math.round(r.v * 1000) / 1000, depth: Math.round(d * 10) / 10, strength: strong ? 'strong' : 'medium' });
+      }
+      sonarStations.push({
+        t: st.t, sx: Math.round(st.sx * 1000) / 1000, sy: Math.round(st.sy * 1000) / 1000,
+        bottom: Math.round(st.bottom * 10) / 10, nearCover: st.nearCover,
+        mode: upgraded ? 'arches' : 'clouds', marks,
+      });
+    }
   }
+  FX.hud.sonar.stations = sonarStations;
   if (fighting) {
     ctx.fillStyle = '#F6F3EC'; ctx.textAlign = 'right'; ctx.font = '700 12px system-ui, sans-serif';
     ctx.fillText(`fish on · ${Math.round(F.fight.dist)} ft out`, SR.x + SR.w - pad, SR.y + 17);
@@ -486,11 +524,25 @@ function drawSonar(ctx, SR, F, sc) {
     ctx.fillText(`bottom ${prof[N].toFixed(0)} ft`, SR.x + SR.w - pad, SR.y + 17);
   }
 }
-let rowCache = { k: '', rows: [] };
-function cachedRows(F, target, sc) {
-  const k = `${F.spot}|${F.lure}|${F.color}|${F.speed}|${G.S.day.clock}|${Math.round(target.x * 5)}|${Math.round(target.y * 5)}`;
-  if (rowCache.k !== k) { rowCache = { k, rows: oddsHere({ x: target.x, y: target.y }).rows }; }
-  return rowCache.rows;
+const SONAR_T = [0.35, 0.60, 0.85];
+let stationCache = { k: '', stations: [] };
+function cachedStations(F, target, sc, prof, N) {
+  const S = G.S, D = S.day;
+  const pr = D.spots[F.spot] ? D.spots[F.spot].pressure : 0;
+  const eg = !!(D.eagle && D.eagle.spot === F.spot);
+  // cache key intentionally omits F.lure, F.color, and F.speed (lure-decoupled ambient sonar)
+  const k = `${D.lake}|${F.spot}|${D.clock}|${pr.toFixed(2)}|${Math.round(target.x * 10)}|${Math.round(target.y * 10)}|${eg}|${!!S.profile.stocking}`;
+  if (stationCache.k !== k) {
+    const spot = getLake(D.lake).spot(F.spot);
+    const stations = SONAR_T.map((t) => {
+      const sx = lerp(BOAT.x, target.x, t), sy = lerp(BOAT.y, target.y, t);
+      const bottom = prof[Math.round(t * N)];
+      const amb = ambientFishHere(spot, sx, sy);
+      return { t, sx, sy, bottom, nearCover: amb.nearCover, rows: amb.rows };
+    });
+    stationCache = { k, stations };
+  }
+  return stationCache.stations;
 }
 
 export function roundRect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
