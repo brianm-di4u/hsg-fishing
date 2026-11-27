@@ -6,6 +6,8 @@ import { makeRng, hash32, clamp, dist } from './util.js';
 import { makeWeather, genSchedule, genAt, fieldBag, weatherFactor, MONTH_Q, sunTimes, DERBY_OK, kickerActive } from './sim.js';
 
 export const bus = { fns: [], on(f) { this.fns.push(f); }, emit(type, data) { for (const f of this.fns) f(type, data); } };
+export const DQ_POLICY = 'day'; // Owner Decision 98 (OQ-WF6-02): late day forfeits only that day's weight and big fish; Day 2 counts
+const ACTIVE_FISH_WHY = new Set(['cast', 'catch', 'lost', 'snag']);
 
 const rint = (x) => Math.round(x);
 export const bagTotal = (fish) => Math.round(fish.reduce((s, f) => s + f.w, 0) * 16) / 16;
@@ -49,7 +51,7 @@ export function startDay() {
     lake: E.lake, month: E.month, clock: start, start, end, weather, sun, snow: weather.sky === 'snow',
     boat: { x: L.ramp.x, y: L.ramp.y, at: 'ramp', ang: 0 }, run: null, spots: {}, livewell: [], culled: [], caught: 0, casts: 0,
     gen: E.lake === 'catherine' ? genSchedule(dr, start, end) : [], eagle: null, piles: {}, jelly: null, lightsSeen: false,
-    partnerNext: start + 45, late: 0, dq: false, done: false, log: [], seed: dr.state, warned: false, middayDone: false, finalHourDone: false, finalHalfDone: false, eventsSeen: {},
+    fishMin: 0, partnerNextFishMin: 45, late: 0, dq: false, done: false, log: [], seed: dr.state, warned: false, middayDone: false, finalHourDone: false, finalHalfDone: false, eventsSeen: {},
   };
   for (const sp of L.spots) S.day.spots[sp.id] = { pressure: 0, revealed: !sp.hidden };
   if ((E.lake === 'ouachita' || E.lake === 'degray') && (E.month === 12 || E.month <= 2)) moveEagle(dr);
@@ -85,18 +87,25 @@ export function spend(min, why) {
   const before = D.clock;
   D.clock = rint(D.clock + min);
   for (const id in D.spots) if (id !== D.boat.at) D.spots[id].pressure = Math.max(0, D.spots[id].pressure - 0.1 * min / 60);
-  // partner (pairs) boats a bass every so often
-  if (E.partner) {
-    while (D.clock >= D.partnerNext && D.partnerNext <= D.end) {
-      const r = makeRng(hash32(`${E.seed}:${E.day}:p${D.partnerNext}`));
+  // partner (pairs) boats a bass only during active fishing minutes (never on boat runs, scans, or run-home)
+  const activeFish = ACTIVE_FISH_WHY.has(why);
+  if (activeFish) {
+    if (D.fishMin == null) D.fishMin = 0;
+    if (D.partnerNextFishMin == null) D.partnerNextFishMin = Math.floor(D.fishMin / 45) * 45 + 45;
+    const activeSpan = Math.max(0, Math.min(D.clock, D.end) - before);
+    D.fishMin += activeSpan;
+  }
+  if (E.partner && activeFish) {
+    while (D.fishMin >= D.partnerNextFishMin) {
+      const r = makeRng(hash32(`${E.seed}:${E.day}:p${D.partnerNextFishMin}`));
       if (r.chance(0.4)) {
         const sp = r.chance(0.75) ? 'largemouth' : 'spotted';
         const w = Math.round(Math.max(0.6, 1.5 * Math.exp(r.normal() * 0.38)) * 16) / 16;
-        const fish = { sp, w, by: 'partner', t: D.partnerNext };
+        const fish = { sp, w, by: 'partner', t: Math.min(D.clock, D.end) };
         const res = keepFish(fish, true);
         bus.emit('partner', { fish, res });
       }
-      D.partnerNext += 45;
+      D.partnerNextFishMin += 45;
     }
   }
   if (D.eagle && D.clock >= D.eagle.until) moveEagle(makeRng(hash32(`${E.seed}:e${D.clock}`)));
@@ -240,7 +249,12 @@ export function playerBag() {
   const fish = T.free ? D.livewell.slice() : D.livewell.filter((f) => T.derby || SPECIES[f.sp].bass).slice(0, T.limit);
   const raw = T.derby ? (fish[0] ? fish[0].w : 0) : bagTotal(fish);
   const penalty = Math.min(raw, D.late);
-  return { fish, raw, penalty, total: D.dq ? 0 : Math.round((raw - penalty) * 16) / 16, big: fish.length ? Math.max(...fish.map((f) => f.w)) : 0, dq: D.dq, late: D.late };
+  return {
+    fish, raw, penalty,
+    total: D.dq ? 0 : Math.round((raw - penalty) * 16) / 16,
+    big: D.dq ? 0 : (fish.length ? Math.max(...fish.map((f) => f.w)) : 0),
+    dq: D.dq, late: D.late,
+  };
 }
 
 export function weighIn() {
@@ -307,34 +321,63 @@ export function tournamentPace() {
   };
 }
 
-// Leaderboard through the current day. Ties break by big fish (fictional rule).
-export function standings() {
+// Leaderboard through the current day. Ties break by big fish; identical weight + big fish share co-rank.
+export function standings(dqPolicy = DQ_POLICY) {
   const S = G.S, E = S.event, T = TIERS[E.tier];
   const n = E.results.length;
-  const sumP = (k) => E.results.slice(0, n).reduce((s, r) => s + (r ? r.player[k] : 0), 0);
-  const rows = E.field.map((a) => ({ name: a.name, town: a.town, total: T.derby ? Math.max(...a.days.slice(0, n).map((d) => d.total)) : a.days.slice(0, n).reduce((s, d) => s + d.total, 0), big: Math.max(...a.days.slice(0, n).map((d) => d.big)), today: a.days[n - 1] ? a.days[n - 1].total : 0, you: false }));
-  const pTotal = T.derby ? Math.max(...E.results.map((r) => r.player.total)) : sumP('total');
-  const pBig = Math.max(...E.results.map((r) => r.player.big));
+  const rows = E.field.map((a) => ({
+    name: a.name, town: a.town,
+    total: T.derby ? Math.max(...a.days.slice(0, n).map((d) => d.total)) : a.days.slice(0, n).reduce((s, d) => s + d.total, 0),
+    big: Math.max(...a.days.slice(0, n).map((d) => d.big)),
+    today: a.days[n - 1] ? a.days[n - 1].total : 0, you: false, dq: false,
+  }));
+  const anyDq = E.results.some((r) => r.player.dq);
+  const allDq = E.results.length > 0 && E.results.every((r) => r.player.dq);
+  const eventDq = dqPolicy === 'event' ? anyDq : allDq;
+  const pTotal = eventDq ? 0 : (T.derby ? Math.max(...E.results.map((r) => (r.player.dq ? 0 : r.player.total))) : E.results.slice(0, n).reduce((s, r) => s + (r && !r.player.dq ? r.player.total : 0), 0));
+  const pBig = eventDq ? 0 : Math.max(...E.results.map((r) => (r.player.dq ? 0 : r.player.big)));
   const youName = E.partner ? `You & ${E.partner.name}` : 'You';
-  rows.push({ name: youName, town: 'Hot Springs', total: Math.round(pTotal * 16) / 16, big: pBig, today: E.results[n - 1].player.total, you: true, dq: E.results.some((r) => r.player.dq) });
-  rows.forEach((r) => { r.total = Math.round(r.total * 16) / 16; r.oz = Math.round(r.total * 16); });
-  rows.sort((a, b) => (b.oz - a.oz) || (b.big - a.big) || (a.you ? 1 : -1));
-  rows.forEach((r, i) => { r.rank = i + 1; });
+  rows.push({
+    name: youName, town: 'Hot Springs',
+    total: Math.round(pTotal * 16) / 16, big: pBig,
+    today: E.results[n - 1].player.total, you: true, dq: eventDq, dayDq: anyDq,
+  });
+  rows.forEach((r) => {
+    r.total = Math.round(r.total * 16) / 16;
+    r.oz = Math.round(r.total * 16);
+    r.bigOz = Math.round(r.big * 16);
+    r.tied = false;
+  });
+  rows.sort((a, b) => ((a.dq ? 1 : 0) - (b.dq ? 1 : 0)) || (b.oz - a.oz) || (b.bigOz - a.bigOz) || (a.you === b.you ? 0 : a.you ? -1 : 1));
+  rows.forEach((r, i) => {
+    if (i > 0) {
+      const p = rows[i - 1];
+      if (!!r.dq === !!p.dq && r.oz === p.oz && r.bigOz === p.bigOz) {
+        r.rank = p.rank;
+        r.tied = true;
+        p.tied = true;
+        return;
+      }
+    }
+    r.rank = i + 1;
+  });
   const me = rows.find((r) => r.you);
-  const tie = rows.some((r) => !r.you && r.oz === me.oz && me.oz > 0);
-  return { rows, me, tie };
+  const exactTie = !me.dq && me.oz > 0 && rows.some((r) => !r.you && !r.dq && r.oz === me.oz && r.bigOz === me.bigOz);
+  const tieBroken = !me.dq && me.oz > 0 && rows.some((r) => !r.you && !r.dq && r.oz === me.oz && r.bigOz !== me.bigOz);
+  const tie = exactTie || tieBroken;
+  return { rows, me, tie, exactTie, tieBroken };
 }
 
 export function finishEvent() {
   const S = G.S, E = S.event, T = TIERS[E.tier], P = S.profile;
   const st = T.free ? null : standings();
   let payout = 0, bigPot = 0;
-  if (st) {
+  if (st && !st.me.dq) {
     payout = T.purse[st.me.rank - 1] || 0;
     const bigAll = Math.max(...st.rows.map((r) => r.big));
     if (T.big && st.me.big >= bigAll && st.me.big > 0) bigPot = T.big;
   }
-  const out = { rank: st ? st.me.rank : null, of: st ? st.rows.length : 0, payout, bigPot, passed: false, chapter: E.chapter, next: null, champion: false };
+  const out = { rank: st ? st.me.rank : null, of: st ? st.rows.length : 0, payout, bigPot, dq: !!(st && st.me.dq), passed: false, chapter: E.chapter, next: null, champion: false };
   if (E.kind === 'campaign') {
     P.money += payout + bigPot;
     const ch = CHAPTERS.find((c) => c.id === E.chapter);

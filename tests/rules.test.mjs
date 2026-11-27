@@ -41,7 +41,7 @@ export const tests = [
       let partner = 0;
       for (const seed of [1, 2, 3, 4, 5, 6]) {
         await quick(t, { lake: 'catherine', month: 3, tier: 'club', seed });
-        await t.game('act', 'spend', 200);
+        await t.game('act', 'spend', 200, 'cast');
         s = await t.state(); partner += s.day.livewell.filter((f) => f.by === 'partner').length;
         if (partner) break;
       }
@@ -377,6 +377,108 @@ export const tests = [
         t.equal(await t.page.locator('[data-act="resume"]').count(), 0, `${label}: no Resume button on title`);
         if (label.startsWith('completed')) t.equal(s.profile.money, 777, 'profile preserved when completed resume is skipped');
       }
+    },
+  },
+  {
+    name: 'DQ big-fish/payout gating, exact co-rank ties, and active-fishing partner rolls',
+    async run(t) {
+      // 1. 1-day DQ (>15 min late) zeros BOTH total AND big fish (even with an 11 lb lunker) and blocks BOTH purse and bigPot payouts
+      await t.seed(81);
+      await t.game('newGame', { mode: 'campaign', chapter: 'ch2', seed: 81, start: true });
+      await t.game('setState', { profile: { money: 500, campaign: { unlocked: ['ch1', 'ch2'] } } });
+      await t.game('act', 'runTo', 'h-upper'); await t.game('act', 'finishAnim');
+      await t.game('act', 'keepFish', { sp: 'largemouth', w: 11.5 }); // would easily win big-fish pot if not DQ'd
+      let s = await t.state();
+      await t.game('setState', { day: { clock: s.day.end - s.derived.runHome + 20 } });
+      s = await weighAndFinishAnim(t);
+      const p1 = s.event.results[0].player;
+      t.equal([p1.dq, p1.total, p1.big], [true, 0, 0], '1-day DQ zeros both total and big fish');
+      let st = await t.game('act', 'standings');
+      t.equal([st.me.dq, st.me.total, st.me.big], [true, 0, 0], 'standings reflect DQ with 0 total and 0 big');
+      const boardTxt1 = await t.page.locator('#scene-weighin').innerText();
+      t.expect(/DQ/.test(boardTxt1), '1-day DQ shows DQ on standings board');
+      await t.page.locator('[data-act="finish"]').click();
+      s = await t.state();
+      t.equal([s.event.outcome.payout, s.event.outcome.bigPot, s.event.outcome.passed, s.profile.money], [0, 0, false, 500], '1-day DQ collects $0 purse, $0 bigPot, does not pass, and leaves bank untouched');
+
+      // 2. 2-day Day-level DQ (Owner Decision 98): Day 1 DQ forfeits only Day 1 weight & big fish; valid Day 2 bag stands without event-wide DQ stamp
+      await t.seed(83);
+      await t.game('newGame', { mode: 'campaign', chapter: 'ch3', seed: 83, start: true });
+      await t.game('setState', { profile: { money: 600, campaign: { unlocked: ['ch1', 'ch2', 'ch3'] } } });
+      await t.game('act', 'runTo', 'h-upper'); await t.game('act', 'finishAnim');
+      await t.game('act', 'keepFish', { sp: 'largemouth', w: 11.75 }); // Day 1 giant forfeited by Day 1 DQ
+      s = await t.state();
+      await t.game('setState', { day: { clock: s.day.end - s.derived.runHome + 22 } });
+      s = await weighAndFinishAnim(t);
+      t.equal([s.event.results[0].player.dq, s.event.results[0].player.total, s.event.results[0].player.big], [true, 0, 0], '2-day Day 1 DQ forfeits Day 1 total and big fish');
+      await t.page.locator('[data-act="nextDay"]').click();
+      await t.game('act', 'start');
+      // Day 2: valid monster bag on time -> counts toward ranking & payout, and Day 1's forfeited 11.75 lb fish must NOT leak into Day 2 big
+      for (const w of [6.5, 6.25, 6.0, 5.75, 5.5]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+      s = await weighAndFinishAnim(t);
+      st = await t.game('act', 'standings');
+      t.equal([st.me.dq, st.me.total, st.me.big], [false, 30, 6.5], 'Day 2 valid bag stands cleanly (not stamped DQ) with Day 2 weight & big only');
+      const d2RowTxt = await t.page.locator('#scene-weighin tr.you').innerText();
+      t.expect(!/\bDQ\b/.test(d2RowTxt) && /30-00/.test(d2RowTxt), `Day 2 leaderboard row shows valid 30-00 bag without DQ stamp (${d2RowTxt})`);
+      await t.page.locator('[data-act="finish"]').click();
+      s = await t.state();
+      t.expect(s.event.outcome.payout > 0 && s.event.outcome.passed === true && s.profile.money > 600, `Day 2 valid bag earns payout and advances cleanly (rank ${s.event.outcome.rank}, payout $${s.event.outcome.payout})`);
+
+      // 3. Exact ties (DeGray Derby 1-fish exact tie AND bass tournament identical total + big): shared co-rank, zero anti-human demotion, accurate caption
+      await quick(t, { lake: 'degray', month: 1, tier: 'derby', seed: 85 });
+      await t.game('act', 'keepFish', { sp: 'hybrid', w: 14.5 });
+      await weighAndFinishAnim(t);
+      // Force exact tie (delta = 0) with leader on DeGray Derby
+      st = await t.game('act', 'forceTie', 0);
+      const derbyOther = st.rows.find((r) => !r.you && r.oz === st.me.oz && r.bigOz === st.me.bigOz);
+      t.expect(!!derbyOther, 'exact Derby tie opponent present');
+      t.equal([st.exactTie, st.tieBroken, st.me.rank, derbyOther.rank], [true, false, derbyOther.rank, derbyOther.rank], 'exact Derby tie awards shared co-rank with no anti-human demotion');
+      const derbyCap = await t.page.locator('#scene-weighin table.board caption').innerText();
+      t.expect(/\btied\b/i.test(derbyCap) && !/tie broken by big fish/i.test(derbyCap), `exact Derby tie caption says "tied", not "tie broken by big fish" (${derbyCap})`);
+      const derbyYouRank = await t.page.locator('#scene-weighin tr.you td').first().innerText();
+      t.equal(derbyYouRank, 'T' + st.me.rank, 'exact tie displays shared T-rank on standings board');
+      await t.shot('27e-exact-tie');
+
+      // Bass tournament: exact tie (delta = 0) shares rank & says "tied", while different big fish (delta = 0.25) breaks tie & says "tie broken by big fish"
+      await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 87 });
+      for (const w of [4.5, 4.0, 3.5, 3.0, 3.0]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+      await weighAndFinishAnim(t);
+      st = await t.game('act', 'forceTie', 0);
+      const bassExact = st.rows.find((r) => !r.you && r.oz === st.me.oz && r.bigOz === st.me.bigOz);
+      t.equal([st.exactTie, st.tieBroken, st.me.rank], [true, false, bassExact.rank], 'identical bass total + big shares co-rank');
+      t.expect(/\btied\b/i.test(await t.page.locator('#scene-weighin table.board caption').innerText()), 'identical bass tie caption says "tied"');
+      st = await t.game('act', 'forceTie', 0.25);
+      const bassBroken = st.rows.find((r) => !r.you && r.oz === st.me.oz);
+      t.expect(st.tieBroken === true && st.exactTie === false && st.me.rank < bassBroken.rank, 'bigger big fish still breaks total-weight ties');
+      t.expect(/tie broken by big fish/i.test(await t.page.locator('#scene-weighin table.board caption').innerText()), 'big-fish tiebreak caption says "tie broken by big fish"');
+
+      // 4. Pairs partner catches driven strictly by active fishing minutes (never boat runs, scans, or run-home, and zero burst-fire on next cast)
+      for (const seed of [1, 2, 3, 4, 5, 6]) {
+        await quick(t, { lake: 'catherine', month: 3, tier: 'club', seed });
+        await t.game('act', 'spend', 60, 'run');
+        await t.game('act', 'spend', 60, 'scan');
+        await t.game('act', 'spend', 50, 'home');
+        s = await t.state();
+        t.equal([s.day.fishMin, s.day.livewell.filter((f) => f.by === 'partner').length], [0, 0], `seed ${seed}: 170 min of run/scan/home yields 0 fishMin and 0 partner catches`);
+        // Single short cast after 170 min of boating must NOT burst-fire skipped boat-run catches
+        await t.game('act', 'spend', 5, 'cast');
+        s = await t.state();
+        t.equal([s.day.fishMin, s.day.livewell.filter((f) => f.by === 'partner').length], [5, 0], `seed ${seed}: next 5-min cast does not burst-fire skipped boat-run partner catches`);
+      }
+      // Active fishing reasons ('cast', 'catch', 'lost', 'snag') accumulate fishMin and produce partner catches cleanly
+      let activePartner = 0;
+      for (const seed of [1, 2, 3, 4, 5, 6]) {
+        await quick(t, { lake: 'catherine', month: 3, tier: 'club', seed });
+        await t.game('act', 'spend', 50, 'cast');
+        await t.game('act', 'spend', 50, 'catch');
+        await t.game('act', 'spend', 50, 'lost');
+        await t.game('act', 'spend', 50, 'snag');
+        s = await t.state();
+        t.equal(s.day.fishMin, 200, `seed ${seed}: cast/catch/lost/snag accumulate 200 active fishMin`);
+        activePartner += s.day.livewell.filter((f) => f.by === 'partner').length;
+        if (activePartner) break;
+      }
+      t.expect(activePartner > 0, 'active fishing minutes produce pairs partner catches');
     },
   },
 ];

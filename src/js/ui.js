@@ -544,9 +544,10 @@ R.weighin = () => {
   let board = '';
   if (!T.free && wi.step > bag.fish.length + 1) {
     const st = standings(); const top = st.rows.slice(0, 10); if (!top.includes(st.me)) top.push(st.me);
-    board = `<table class="board"><caption>${E.days > 1 ? `Standings after day ${E.day}` : 'Final standings'}${st.tie ? ' · <b>tie broken by big fish</b>' : ''}</caption>
+    const tieNote = st.exactTie && st.tieBroken ? ' · <b>tied (other tie broken by big fish)</b>' : st.exactTie ? ' · <b>tied</b>' : st.tieBroken ? ' · <b>tie broken by big fish</b>' : '';
+    board = `<table class="board"><caption>${E.days > 1 ? `Standings after day ${E.day}` : 'Final standings'}${tieNote}</caption>
       <thead><tr><th>#</th><th>${T.pairs ? 'Team' : 'Angler'}</th><th>${T.derby ? 'Fish' : 'Total'}</th><th>Big</th></tr></thead><tbody>
-      ${top.map((r) => `<tr class="${r.you ? 'you' : ''}"><td>${r.rank}</td><td>${esc(r.name)}<small>${esc(r.town)}</small></td><td>${r.dq ? 'DQ' : fmtWShort(r.total)}</td><td>${fmtWShort(r.big)}</td></tr>`).join('')}</tbody></table>`;
+      ${top.map((r) => `<tr class="${r.you ? 'you' : ''}"><td>${r.tied && !r.dq && r.oz > 0 ? 'T' + r.rank : r.rank}</td><td>${esc(r.name)}<small>${esc(r.town)}</small></td><td>${r.dq ? 'DQ' : fmtWShort(r.total)}</td><td>${fmtWShort(r.big)}</td></tr>`).join('')}</tbody></table>`;
   }
   return `<div class="page wi">
     <div class="scoreboard" role="group" aria-label="Weigh-in scoreboard">
@@ -587,7 +588,7 @@ R.results = () => {
       else body += `<p class="banner">You needed top ${ch.need}. Try the event again with a new day on the water.</p>`;
     }
     if (o.champion) body += '<div class="trophy" aria-hidden="true">🏆</div><p class="banner win">You won the Ouachita Classic Championship. The whole river chain, from Remmel Dam to Blakely Mountain, is yours.</p>';
-    if (ch && ch.side && o.rank <= 3) body += '<p>Side-trip money in the bank. The eagles say hello.</p>';
+    if (ch && ch.side && o.rank <= 3 && !o.dq) body += '<p>Side-trip money in the bank. The eagles say hello.</p>';
   }
   const n = nextNote();
   return `<div class="page res"><h2>${head}</h2>${body}
@@ -640,7 +641,7 @@ R.help = () => `<div class="page help"><header class="page-h"><button class="btn
   <section class="card"><h3>The fight</h3><p>Keep the tension marker in the <b>GOOD</b> zone. Too long in <b>DANGER</b> snaps the line; too long in <b>SLACK</b> and the fish throws the hook. When a bass <b>jumps</b>, ease off but stay tight. Pull the rod <b>against</b> the way the fish swims (the arrow beside it) to tire it faster.</p></section>
   <section class="card"><h3>Reading the water</h3><p>Fish follow water temperature: crappie move shallow from about 56°F, bass and bream a few degrees warmer, catfish warmest. Outside their spawn, fish hold deep or on brush. Summer heat pushes fish deep at midday; dawn and dusk bring them up. Clear water favors natural colors; muddy water favors chartreuse, black/blue and lures that thump. Treble hooks snag brush and foul in grass; weedless baits don't. Keep the lure at the fish's depth: the sonar strip shows the bottom and your lure.</p>
     <p class="sm"><b>Game estimates:</b> water temperatures, fish weights, spawn windows beyond the sourced crappie values, bite odds and the generation schedule are game logic. Spots, ramps, events, payouts, tournament rules and anglers are fictional. Lake facts, climate normals, species lists and statewide limits come from the project's research files.</p></section>
-  <section class="card"><h3>Rules</h3><p>Tournaments: five black bass, culling allowed; late check-in costs 1 lb a minute and more than 15 minutes is a DQ; ties break by big fish. Free Fish uses Arkansas statewide limits. ${esc(LIMITS_TEXT)}</p></section>
+  <section class="card"><h3>Rules</h3><p>Tournaments: five black bass, culling allowed; late check-in costs 1 lb a minute and more than 15 minutes forfeits that day's weight and big fish (DQ); ties break by big fish, and identical bags share rank. Free Fish uses Arkansas statewide limits. ${esc(LIMITS_TEXT)}</p></section>
 </div>`;
 
 R.settings = () => {

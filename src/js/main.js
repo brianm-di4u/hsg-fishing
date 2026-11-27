@@ -871,7 +871,7 @@ window.__game = {
       case 'continue': if (S.scene === 'weighin') { if (S.event.day < S.event.days && !TIERS[S.event.tier].free) doAct('nextDay'); else doAct('finish'); } else if (S.scene === 'briefing') launch(); return S.scene;
       case 'buy': return game.buy(a[0]);
       case 'stock': doAct('stock', { v: a[0] ? 'yes' : 'no' }); return S.profile.stocking;
-      case 'spend': game.spend(a[0], 'test'); afterAction(); return S.day.clock;
+      case 'spend': game.spend(a[0], a[1] || 'test'); afterAction(); return S.day.clock;
       case 'odds': return S.fish ? fishing.oddsHere(a[0] || {}) : null;
       case 'table': return biteTable(a[0]);
       case 'phase': return phaseOf(a[0], a[2] != null ? a[2] : waterTempBase(a[1]), a[1]);
@@ -912,7 +912,7 @@ window.__game = {
       case 'standings': return game.standings();
       case 'pace': return game.tournamentPace();
       case 'livewell': doAct('livewell'); return S.ui.modal;
-      case 'forceTie': { const E = S.event; const res = E.results[E.day - 1]; const a0 = E.field[0]; a0.days[E.day - 1] = { total: res.player.total, big: Math.max(0, res.player.big - 0.25), n: 5 }; ui.renderScene(); return game.standings(); }
+      case 'forceTie': { const E = S.event; const res = E.results[E.day - 1]; const a0 = E.field[0]; const d = a[0] ?? 0.25; a0.days[E.day - 1] = { total: res.player.total, big: Math.max(0, res.player.big - d), n: 5 }; ui.renderScene(); return game.standings(); }
       case 'animAt': st.frozen = a[0]; if (a[0] == null) { st.frozen = null; kick(); } return true;
       case 'names': return { names: ANGLERS.slice(), field: S.event ? S.event.field.map((f) => f.name) : [] };
       case 'species': return Object.keys(SPECIES);
