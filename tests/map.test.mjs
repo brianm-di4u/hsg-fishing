@@ -210,4 +210,81 @@ export const tests = [
       t.expect(leaderCount >= minLeaders, `previously buried dams/landmarks displaced with 1 px leader ticks (${leaderCount} >= ${minLeaders})`);
     },
   },
+  {
+    name: '4-lake rewarding Scan (45-min intel + HD Chart +50%) and 16 rewarded landmarks (W2-S5-02)',
+    async run(t) {
+      // 1. Scan (10 min) is rewarding on all 4 lakes (never prints "nothing new here")
+      for (const [lake, month] of [['catherine', 3], ['hamilton', 5], ['degray', 1], ['ouachita', 10]]) {
+        await quick(t, { lake, month, hour: 10 * 60, weather: { sky: 'clear' } });
+        await t.page.locator('#mapbar [data-act="scan"]').click();
+        const toastTxt = await t.page.locator('#toast').innerText();
+        t.expect(!/nothing new here/i.test(toastTxt), `${lake}: Scan toast is never a dead-end (${toastTxt})`);
+        t.expect(/45-min/i.test(toastTxt) && /intel/i.test(toastTxt), `${lake}: Scan toast announces 45-min intel (${toastTxt})`);
+        let s = await t.state();
+        t.expect(s.day.lastScan && s.day.lastScan.scanned.length >= 2, `${lake}: Scan logs ambient intel on >= 2 nearby spots (${s.day.lastScan && s.day.lastScan.scanned.length})`);
+        const firstId = s.day.lastScan.scanned[0];
+        const scanObj = s.day.spots[firstId].scan;
+        t.expect(!!scanObj && scanObj.until === s.day.clock + 45 && scanObj.depthBand.length === 2 && scanObj.top.length >= 1, `${lake}: spot ${firstId} stores 45-min depth-band & species activity`);
+        const lay = await t.game('act', 'layout');
+        const pin = lay.mapOverlay.pins.find((p) => p.id === firstId);
+        t.equal(pin && pin.scanned, true, `${lake}: scanned spot pin shows live scan indicator`);
+        await t.game('act', 'select', firstId);
+        const cardTxt = await t.page.locator('#card').innerText();
+        t.expect(/Live sonar intel/i.test(cardTxt) && /ft/.test(cardTxt), `${lake}: spot card renders Live sonar intel (${cardTxt.replace(/\s+/g, ' ').slice(0, 120)})`);
+        if (lake === 'hamilton') {
+          await t.shot('06g-scan-intel-card');
+          // Tier-2 HD Structure Chart expands scan radius by +50%
+          const baseR = s.day.lastScan.intelR;
+          await t.game('setState', { profile: { upgrades: { hdChart: true } } });
+          await t.game('act', 'scan');
+          s = await t.state();
+          t.equal(s.day.lastScan.intelR, Math.round(baseR * 1.5), `HD Structure Chart expands scan radius +50% (${baseR} -> ${s.day.lastScan.intelR})`);
+          // After 46 minutes, scan intel expires cleanly
+          await t.game('act', 'spend', 46, 'test');
+          const layExp = await t.game('act', 'layout');
+          const pinExp = layExp.mapOverlay.pins.find((p) => p.id === firstId);
+          t.equal(pinExp && pinExp.scanned, false, 'scan intel expires cleanly after 45 min');
+        }
+      }
+
+      // 2. Ouachita Scan still reveals hidden cedar brush piles AND logs live intel
+      await quick(t, { lake: 'ouachita', month: 10, hour: 10 * 60, weather: { sky: 'clear' } });
+      await t.game('setState', { profile: { upgrades: { sonar: false, hdChart: false } }, day: { boat: { x: 520, y: 360, at: 'o-geo' } } });
+      await t.page.locator('#mapbar [data-act="scan"]').click();
+      let s = await t.state();
+      t.expect(s.day.lastScan.found.length >= 2 && s.day.lastScan.scanned.length >= 2, `Ouachita Scan reveals hidden brush (${s.day.lastScan.found.length}) + logs intel (${s.day.lastScan.scanned.length})`);
+
+      // 3. 16 rewarded landmarks: Catherine Carpenter Dam & Hamilton Carpenter Dam track separately, persist across reload, show tie-in button, and appear in Journal X/16 tracker
+      await quick(t, { lake: 'catherine', month: 3, tier: 'club', hour: 17 * 60, weather: { sky: 'clear' } });
+      await t.game('act', 'select', 'lm:carpenter');
+      let cardTxt = await t.page.locator('#card').innerText();
+      t.expect(/Visited/i.test(cardTxt) && /1\/16 Landmarks/.test(cardTxt), `landmark card shows Visited & 1/16 Landmarks (${cardTxt.replace(/\s+/g, ' ').slice(0, 120)})`);
+      t.expect(/Angler tie-in:/i.test(cardTxt), 'landmark card shows 1-line angler tie-in derived from data.js');
+      const tieBtn = t.page.locator('#card .btn.primary[data-act="selectPt"]');
+      t.equal(await tieBtn.count(), 1, 'landmark card offers actionable adjacent-spot tie-in button');
+      await t.shot('06h-landmark-nook');
+      await tieBtn.click();
+      s = await t.state();
+      t.equal(s.ui.card, 'c-tail', 'clicking Carpenter Dam tie-in button opens Carpenter Dam Tailrace card');
+      const layCat = await t.game('act', 'layout');
+      const lmCat = layCat.mapOverlay.landmarks.find((l) => l.id === 'carpenter');
+      t.equal(lmCat && lmCat.visited, true, 'visited landmark badge displays permanent visited check pip');
+
+      // Visit Hamilton Carpenter Dam -> tracked separately as 2/16
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await t.game('act', 'select', 'lm:carpenter');
+      s = await t.state();
+      t.equal(Object.keys(s.profile.journal.landmarks).sort(), ['catherine:carpenter', 'hamilton:carpenter'], 'all 16 landmarks keyed uniquely per lake (both Carpenter Dam entries tracked)');
+      // Persistence across reload
+      await t.reload();
+      s = await t.state();
+      t.equal(Object.keys(s.profile.journal.landmarks).sort(), ['catherine:carpenter', 'hamilton:carpenter'], 'visited landmarks persist in profile.journal.landmarks across reload');
+      // Journal Landmarks tab displays 2/16 tracker
+      await t.game('scene', 'journal');
+      await t.page.locator('[data-act="jtab"][data-v="landmarks"]').click();
+      const jTxt = await t.page.locator('#scene-journal').innerText();
+      t.expect(/2\/16 Landmarks/.test(jTxt) && /Lake Catherine/.test(jTxt) && /DeGray Lake/.test(jTxt), 'Journal Landmarks tab renders 2/16 tracker across all four lakes');
+      await t.shot('35c-journal-landmarks');
+    },
+  },
 ];

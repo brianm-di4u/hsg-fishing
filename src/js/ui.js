@@ -4,7 +4,7 @@ import { LAKES, LAKE_IDS, MONTHS, TIERS, CHAPTERS, SPECIES, ABUNDANCE, HABITAT, 
 import { getLake } from './lakes.js';
 import { fmtW, fmtWShort, fmtClock, fmtMoney, esc, clamp } from './util.js';
 import { airTemp, phaseOf, troutSeason, kickerActive, genAt } from './sim.js';
-import { runHome, runMinutes, limits, standings, playerBag, tournamentPace, generating, canFish, lureList } from './game.js';
+import { runHome, runMinutes, limits, standings, playerBag, tournamentPace, generating, canFish, lureList, TOTAL_LANDMARKS } from './game.js';
 import { drawFish, SCENES as ART_SCENES } from './art.js';
 import { stopAllContinuous } from './audio.js';
 
@@ -235,7 +235,28 @@ export function renderCard() {
   const L = getLake(D.lake);
   if (id.startsWith('lm:')) {
     const lm = L.def.landmarks.find((x) => 'lm:' + x.id === id); if (!lm) { el.hidden = true; return; }
-    el.innerHTML = `<h3 class="lm-head">${lmSvg(lm.kind, 18)}<span>${esc(lm.label)}</span></h3><p>${esc(lm.text)}</p><div class="row"><button class="btn" data-act="closeCard" autofocus>Close</button></div>`;
+    const visMap = S.profile.journal.landmarks || {};
+    const visCount = Object.keys(visMap).length;
+    const revealedSpots = L.spots.filter((sp2) => D.spots[sp2.id] && D.spots[sp2.id].revealed);
+    const adj = revealedSpots
+      .map((sp2) => {
+        const raw = L.def.spots.find((s) => s.id === sp2.id) || sp2;
+        return { sp: sp2, d: Math.hypot(raw.x - lm.x, raw.y - lm.y) };
+      })
+      .sort((a, b) => a.d - b.d)[0]?.sp || null;
+    let tieInHtml = '', adjBtn = '';
+    if (adj) {
+      const ty2 = SPOT_TYPES[adj.type];
+      const hereAdj = D.boat.at === adj.id;
+      const runMin = hereAdj ? 0 : runMinutes(D.boat, adj);
+      const covTxt = ty2.cover.length ? `, ${ty2.cover.join('/')}` : '';
+      tieInHtml = `<p class="lm-tiein"><b>Angler tie-in:</b> ${esc(adj.name)} (${esc(ty2.label.toLowerCase())}, ~${adj.depth} ft${esc(covTxt)}) is the nearest water${hereAdj ? ' — boat is here' : ` (${runMin} min run)`}.</p>`;
+      adjBtn = `<button type="button" class="btn primary" data-act="selectPt" data-id="${adj.id}" autofocus>View ${esc(adj.name)}</button>`;
+    }
+    el.innerHTML = `<h3 class="lm-head">${lmSvg(lm.kind, 18)}<span>${esc(lm.label)}</span></h3>
+      <p class="sm lm-progress"><span class="badge pace-ok">Visited</span> ${visCount}/${TOTAL_LANDMARKS} Landmarks logged in Journal</p>
+      <p>${esc(lm.text)}</p>${tieInHtml}
+      <div class="row">${adjBtn}<button class="btn ${adjBtn ? 'ghost' : ''}" data-act="closeCard" ${adjBtn ? '' : 'autofocus'}>Close</button></div>`;
     el.hidden = false; return;
   }
   const sp = L.spot(id); if (!sp) { el.hidden = true; return; }
@@ -260,6 +281,11 @@ export function renderCard() {
     if (sp.type === 'tailrace') extra.push(`Generation board (fictional): ${D.gen.map(([a, b]) => `${fmtClock(a)}–${fmtClock(b)}`).join(', ')}.${generating() ? ' <b>Generating now: closed.</b>' : ''}`);
     if (sp.type === 'grass') extra.push('Hydrilla and milfoil: treble-hook lures foul here; weedless baits come through.');
     if (D.eagle && D.eagle.spot === sp.id) extra.push('<b>A bald eagle is circling here.</b>');
+    if (st.scan && D.clock < st.scan.until) {
+      const rem = Math.max(1, st.scan.until - D.clock);
+      const topTxt = st.scan.top && st.scan.top.length ? st.scan.top.slice(0, 2).map((x) => x.name).join(', ') : 'mixed species';
+      extra.push(`<span class="scan-intel"><b>Live sonar intel (${rem}m left):</b> ${esc(st.scan.activity)} activity · ${st.scan.depthBand[0]}–${st.scan.depthBand[1]} ft · ${esc(topTxt)}.</span>`);
+    }
     if (st.pressure > 0.3) extra.push('Pressured: you have worked this spot hard.');
   }
   const lmLinksHtml = adjLms.length
@@ -668,7 +694,9 @@ function speciesHint(id, sp) {
 
 R.journal = () => {
   const J = G.S.profile.journal; const tab = UI.journalTab;
-  const tabs = [['species', 'Species'], ['records', 'Records & rules'], ['events', 'Sightings'], ['notes', 'Dock Notes'], ['history', 'History']];
+  const visMap = J.landmarks || {};
+  const visCount = Object.keys(visMap).length;
+  const tabs = [['species', 'Species'], ['records', 'Records & rules'], ['events', 'Sightings'], ['landmarks', `Landmarks (${visCount}/${TOTAL_LANDMARKS})`], ['notes', 'Dock Notes'], ['history', 'History']];
   let body = '';
   if (tab === 'species') body = `<ul class="species">${Object.entries(SPECIES).map(([id, sp]) => { const e = J.species[id]; return `<li class="${e ? 'got' : ''}"><canvas data-fish="${id}" width="96" height="44" aria-hidden="true"></canvas><div><b>${e ? esc(sp.name) : '???'}</b><small>${e ? `${e.n} caught · best ${W(e.best)} · ${e.lakes.map((l) => LAKES[l].short).join(', ')}` : esc(speciesHint(id, sp))}</small></div></li>`; }).join('')}</ul><p class="sm">Weights are game estimates; only species our sources list for each lake appear there.</p>`;
   if (tab === 'records') body = `<table class="board"><caption>Arkansas state records (AGFC)</caption><thead><tr><th>Species</th><th>Weight</th><th>Water</th><th>Date</th></tr></thead><tbody>${STATE_RECORDS.map((r) => `<tr><td>${esc(r.sp)}</td><td>${esc(r.w)}</td><td>${esc(r.water)}</td><td>${esc(r.date)}</td></tr>`).join('')}</tbody></table>
@@ -681,7 +709,18 @@ R.journal = () => {
       ['generation', 'Generation at Carpenter Dam', EVENT_TEXT.generation, 'Lake: Catherine · Carpenter Dam tailrace during scheduled generation.'],
       ['snow', 'Snow day', EVENT_TEXT.snow, 'Lakes: any · Season: Dec–Feb (rare winter snow day).'],
     ];
-    body = `<ul class="events">${evs.map(([id, n, t, hint]) => `<li class="${J.events[id] ? 'got' : ''}"><b>${J.events[id] ? esc(n) : '???'}</b><p>${J.events[id] ? esc(t) : esc(hint)}</p></li>`).join('')}</ul>`;
+    body = `<p class="notes-count"><b>${visCount}/${TOTAL_LANDMARKS} Landmarks</b> logged across the four Hot Springs reservoirs.</p><ul class="events">${evs.map(([id, n, t, hint]) => `<li class="${J.events[id] ? 'got' : ''}"><b>${J.events[id] ? esc(n) : '???'}</b><p>${J.events[id] ? esc(t) : esc(hint)}</p></li>`).join('')}</ul>`;
+  }
+  if (tab === 'landmarks') {
+    const groups = LAKE_IDS.map((lid) => {
+      const Lk = LAKES[lid];
+      const rows = Lk.landmarks.map((lm) => {
+        const got = !!visMap[`${lid}:${lm.id}`];
+        return `<li class="${got ? 'got' : ''}"><div class="lm-jhead">${lmSvg(lm.kind, 18)}<b>${esc(lm.label)}</b>${got ? '<span class="badge pace-ok">Visited</span>' : '<span class="sm">Unvisited</span>'}</div><p>${got ? esc(lm.text) : `Tap this landmark badge on the ${esc(Lk.name)} map to log it.`}</p></li>`;
+      }).join('');
+      return `<h3>${esc(Lk.name)}</h3><ul class="events">${rows}</ul>`;
+    }).join('');
+    body = `<p class="notes-count"><b>${visCount}/${TOTAL_LANDMARKS} Landmarks</b> visited across Lake Catherine, Lake Hamilton, Lake Ouachita, and DeGray Lake.</p>${groups}`;
   }
   if (tab === 'notes') {
     const read = NOTES.filter((n) => J.notes[n.id]);

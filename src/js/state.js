@@ -15,7 +15,7 @@ export function defaultProfile() {
     money: 300, upgrades: { whetstone: false, reel: false, sonar: false, motor: false },
     lures: START_LURES.slice(), stocking: null,
     campaign: { unlocked: ['ch1'], passed: {}, best: {}, champion: false },
-    journal: { species: {}, events: {}, notes: {} },
+    journal: { species: {}, events: {}, notes: {}, landmarks: {} },
     history: [],
   };
 }
@@ -79,6 +79,7 @@ export function load() {
           S.profile.upgrades = { ...defaultProfile().upgrades, ...(d.profile && d.profile.upgrades) };
           S.profile.campaign = { ...defaultProfile().campaign, ...(d.profile && d.profile.campaign) };
           S.profile.journal = { ...defaultProfile().journal, ...(d.profile && d.profile.journal) };
+          if (!S.profile.journal.landmarks) S.profile.journal.landmarks = {};
           if (validResume(d.resume)) S.resume = d.resume;
         }
       } catch (e) { /* damaged JSON: leave fresh state with G.storage = true so it repairs cleanly */ }

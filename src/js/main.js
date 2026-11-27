@@ -425,13 +425,14 @@ function drawMapScene(dt) {
     }
     placedLandmarks.push({ id: lm.id, x, y });
     pts.push({ id: 'lm:' + lm.id, x, y, r: isHero ? 22 : 20 });
-    drawLandmarkBadge(ctx, lm.kind, x, y, size, isHero, false);
+    const lmVisited = !!(S.profile.journal.landmarks && S.profile.journal.landmarks[`${D.lake}:${lm.id}`]);
+    drawLandmarkBadge(ctx, lm.kind, x, y, size, isHero, lmVisited);
     const pri = st.sel === 'lm:' + lm.id ? 9 : isHero ? 5 : 1;
     if (L.wide || isHero || st.sel === 'lm:' + lm.id) {
       labels.push({ text: lm.label, x, y, dy: isHero ? 20 : 18, fg: '#EDE3C8', bg: isHero ? 'rgba(46,38,28,0.92)' : 'rgba(62,53,40,0.85)', pri });
     }
     landmarkMeta.push({
-      id: lm.id, label: lm.label, kind: lm.kind, hero: isHero, size, pri,
+      id: lm.id, label: lm.label, kind: lm.kind, hero: isHero, size, pri, visited: lmVisited,
       x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10,
       ax: Math.round(ax * 10) / 10, ay: Math.round(ay * 10) / 10,
       displaced: Math.round(displaced * 10) / 10, leader: hasLeader,
@@ -450,10 +451,11 @@ function drawMapScene(dt) {
     const spSt = isRamp ? null : (D.spots[p.id] || {});
     const pressured = !!(spSt && spSt.pressure > 0.3);
     const fished = !!(spSt && (spSt.fished || spSt.pressure > 0));
+    const scanned = !!(spSt && spSt.scan && D.clock < spSt.scan.until);
     const partnerPick = !!(S.event && S.event.chapter === 'ch1' && p.id === 'c-bluff' && !fished);
     const pinR = sel ? 14 : 12;
     const fill = isRamp ? '#9C7A55' : closed ? '#9A2A1C' : p.hidden ? '#5C7A3A' : pressured ? '#BD8842' : '#D89A48';
-    pinStates.push({ id: p.id, x: Math.round(x), y: Math.round(y), fill, pressured, fished, partnerPick, closed, hidden: !!p.hidden, ramp: isRamp });
+    pinStates.push({ id: p.id, x: Math.round(x), y: Math.round(y), fill, pressured, fished, scanned, scanBand: scanned ? spSt.scan.depthBand : null, partnerPick, closed, hidden: !!p.hidden, ramp: isRamp });
     if (partnerPick) {
       ctx.save();
       ctx.strokeStyle = 'rgba(14,34,51,0.7)'; ctx.lineWidth = 4;
@@ -488,6 +490,17 @@ function drawMapScene(dt) {
       ctx.beginPath(); ctx.arc(cx, cy, 5.5, 0, 7); ctx.fill(); ctx.stroke();
       ctx.strokeStyle = '#F6F3EC'; ctx.lineWidth = 1.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       ctx.beginPath(); ctx.moveTo(cx - 2.6, cy + 0.2); ctx.lineTo(cx - 0.6, cy + 2.2); ctx.lineTo(cx + 2.8, cy - 2.0); ctx.stroke();
+      ctx.restore();
+    }
+    if (scanned && !closed) {
+      // non-color-only live sonar scan wave badge at lower-right rim of pin (W2-S5-02)
+      const sx3 = x + pinR * 0.82, sy3 = y + pinR * 0.82;
+      ctx.save();
+      ctx.fillStyle = '#14283A'; ctx.strokeStyle = '#8FC6DA'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(sx3, sy3, 5.5, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = '#F6F3EC'; ctx.lineWidth = 1.3; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(sx3 - 1.2, sy3 + 1.2, 2.4, -Math.PI * 0.55, 0.05); ctx.stroke();
+      ctx.beginPath(); ctx.arc(sx3 - 1.2, sy3 + 1.2, 4.3, -Math.PI * 0.55, 0.05); ctx.stroke();
       ctx.restore();
     }
     if (partnerPick) {
@@ -698,6 +711,7 @@ function compass(x, y, portrait) {
 function eagleIcon(x, y) { ctx.save(); ctx.translate(x, y); ctx.scale(1.6, 1.6); ctx.strokeStyle = 'rgba(246,243,236,0.85)'; ctx.lineWidth = 1.2; ctx.fillStyle = '#2B2A27'; ctx.beginPath(); ctx.moveTo(-14, 0); ctx.quadraticCurveTo(-7, -6, 0, 0); ctx.quadraticCurveTo(7, -6, 14, 0); ctx.quadraticCurveTo(0, 3, -14, 0); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#F6F3EC'; ctx.beginPath(); ctx.arc(0, -1.5, 2.2, 0, 7); ctx.fill(); ctx.restore(); }
 
 function selectPoint(id, open = true) {
+  if (open && id && id.startsWith('lm:') && G.S.day) game.visitLandmark(G.S.day.lake, id.slice(3));
   st.sel = id; ui.UI.cardFor = open ? id : null; ui.renderCard(); kick();
   if (open) setTimeout(() => { const b = document.querySelector('#card .btn.primary, #card .btn'); if (b && document.activeElement !== cv) try { b.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }, 0);
 }
@@ -934,7 +948,17 @@ function doAct(a, ds = {}) {
     case 'fishHere': { if (S.scene !== 'map' || !S.day || S.day.done) break; const sp = getLake(S.day.lake).spot(S.day.boat.at); const c = game.canFish(sp.id); if (!c.ok) { ui.toast(c.why); break; } fishing.enterSpot(sp); FX.line.init = false; ui.UI.cardFor = null; st.sel = null; goScene('fish'); break; }
     case 'closeCard': selectPoint(null, false); try { cv.focus({ preventScroll: true }); } catch (e) { /* ignore */ } break;
     case 'selectPt': if (ds.id) selectPoint(ds.id); break;
-    case 'scan': { const f = game.scan(); if (!f.length) ui.toast('Sonar scan: nothing new here.'); afterAction(); break; }
+    case 'scan': {
+      const f = game.scan();
+      const sc = S.day && S.day.lastScan ? S.day.lastScan.scanned : [];
+      if (f.length) {
+        ui.toast(`Sonar scan: marked ${f.length === 1 ? 'a brush pile' : f.length + ' brush piles'} and logged 45-min intel on ${sc.length} nearby ${sc.length === 1 ? 'spot' : 'spots'}.`, 3600);
+      } else if (sc.length) {
+        ui.toast(`Sonar scan: logged 45-min depth & activity intel on ${sc.length} nearby ${sc.length === 1 ? 'spot' : 'spots'}.`, 3200);
+      }
+      afterAction();
+      break;
+    }
     case 'endDay': ui.closeModal(false); doEndDay(); break;
     case 'leave': if (S.fish && ['aim', 'back'].includes(S.fish.phase)) { S.fish = null; goScene('map'); afterAction(); } break;
     case 'toggleUw': st.uwExpanded = !st.uwExpanded; kick(); break;
@@ -1129,7 +1153,9 @@ window.addEventListener('keydown', (e) => {
       e.preventDefault();
       const ids = L.pts.slice().sort((a, b) => a.x - b.x || a.y - b.y).map((p) => p.id);
       const i = ids.indexOf(st.sel); const n = (i + (k === 'ArrowLeft' || k === 'ArrowUp' ? -1 : 1) + ids.length) % ids.length;
-      st.sel = ids[n]; ui.UI.cardFor = ids[n]; ui.renderCard(); kick();
+      const nextId = ids[n];
+      if (nextId && nextId.startsWith('lm:') && S.day) game.visitLandmark(S.day.lake, nextId.slice(3));
+      st.sel = nextId; ui.UI.cardFor = nextId; ui.renderCard(); kick();
       return;
     }
     if (k === 'Enter' && document.activeElement === cv && st.sel) { selectPoint(st.sel); return; }

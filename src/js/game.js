@@ -1,9 +1,9 @@
 // Rules engine: events, days, time, running, livewell, check-in, weigh-in, campaign (MECHANICS §6–7).
 import { G, save } from './state.js';
-import { LAKES, TIERS, CHAPTERS, ANGLERS, HOMETOWNS, SPECIES, UPGRADES, LURE_PRICES, LURE_IDS } from './data.js';
+import { LAKES, TIERS, CHAPTERS, ANGLERS, HOMETOWNS, SPECIES, SPOT_TYPES, UPGRADES, LURE_PRICES, LURE_IDS } from './data.js';
 import { getLake, route } from './lakes.js';
 import { makeRng, hash32, clamp, dist } from './util.js';
-import { makeWeather, genSchedule, genAt, fieldBag, weatherFactor, MONTH_Q, sunTimes, DERBY_OK, kickerActive } from './sim.js';
+import { makeWeather, genSchedule, genAt, fieldBag, weatherFactor, MONTH_Q, sunTimes, DERBY_OK, kickerActive, ambientTable, airTemp } from './sim.js';
 
 export const bus = { fns: [], on(f) { this.fns.push(f); }, emit(type, data) { for (const f of this.fns) f(type, data); } };
 export const DQ_POLICY = 'day'; // Owner Decision 98 (OQ-WF6-02): late day forfeits only that day's weight and big fish; Day 2 counts
@@ -141,17 +141,56 @@ export const timeUp = () => G.S.day && G.S.day.clock >= G.S.day.end;
 export const generating = () => G.S.day && genAt(G.S.day.gen, G.S.day.clock);
 
 // ---------- map actions ----------
-export function revealNear(x, y, r) {
+export function revealNear(x, y, r, silent = false) {
   const S = G.S, L = getLake(S.day.lake);
   const R = r ?? (S.profile.upgrades.sonar ? 120 : 60);
   const found = [];
   for (const sp of L.spots) if (sp.hidden && !S.day.spots[sp.id].revealed && dist(sp.x, sp.y, x, y) <= R) { S.day.spots[sp.id].revealed = true; found.push(sp.id); }
-  if (found.length) bus.emit('reveal', found);
+  if (found.length && !silent) bus.emit('reveal', found);
   return found;
 }
+// 4-lake rewarding Scan (10 min): keeps Ouachita hidden brush reveals AND logs 45-min live ambient depth-band & species-activity intel on nearby spots (+50% with Tier-2 HD Structure Chart).
 export function scan() {
-  const S = G.S; spend(10, 'scan');
-  return revealNear(S.day.boat.x, S.day.boat.y, (S.profile.upgrades.sonar ? 120 : 60) * 2);
+  const S = G.S, D = S.day, L = getLake(D.lake);
+  spend(10, 'scan');
+  const hdMul = S.profile.upgrades.hdChart ? 1.5 : 1;
+  const revealR = (S.profile.upgrades.sonar ? 120 : 60) * 2 * hdMul;
+  const intelR = (S.profile.upgrades.sonar ? 280 : 210) * hdMul;
+  const found = revealNear(D.boat.x, D.boat.y, revealR, true);
+  const bx = D.boat.x, by = D.boat.y;
+  const visible = L.spots
+    .filter((sp) => D.spots[sp.id] && D.spots[sp.id].revealed)
+    .map((sp) => ({ sp, d: dist(sp.x, sp.y, bx, by) }))
+    .sort((a, b) => a.d - b.d);
+  const inRange = visible.filter((o) => o.d <= intelR);
+  const targets = inRange.length >= 2 ? inRange : visible.slice(0, Math.min(2, visible.length));
+  const scanned = [];
+  for (const { sp } of targets) {
+    const ty = SPOT_TYPES[sp.type];
+    const tab = ambientTable({
+      lake: D.lake, month: D.month,
+      Tw: D.weather.water + (sp.depth < 10 && D.clock > 13 * 60 ? 1 : 0),
+      min: D.clock, sky: D.weather.sky, air: airTemp(D.weather, D.clock),
+      spot: sp, bottom: sp.depth, nearCover: ty.cover.length > 0,
+      eagle: !!(D.eagle && D.eagle.spot === sp.id),
+      gen: genAt(D.gen, D.clock),
+      pressure: D.spots[sp.id] ? D.spots[sp.id].pressure : 0,
+      stocking: !!S.profile.stocking,
+    });
+    const top = tab.rows.slice(0, 3);
+    const dMin = top.length ? Math.min(...top.map((r) => r.depthBand[0])) : Math.max(1, Math.round(sp.depth * 0.4));
+    const dMax = top.length ? Math.max(...top.map((r) => r.depthBand[1])) : sp.depth;
+    const activity = tab.total >= 1.8 ? 'High' : tab.total >= 0.85 ? 'Moderate' : 'Light';
+    D.spots[sp.id].scan = {
+      at: D.clock, until: D.clock + 45, depthBand: [dMin, dMax], activity,
+      total: Math.round(tab.total * 100) / 100,
+      top: top.map((r) => ({ sp: r.sp, name: SPECIES[r.sp].name, depth: r.fishDepth, v: Math.round(r.v * 100) / 100 })),
+    };
+    scanned.push(sp.id);
+  }
+  D.lastScan = { at: D.clock, until: D.clock + 45, found, scanned, intelR: Math.round(intelR) };
+  bus.emit('scan', D.lastScan);
+  return found;
 }
 // begin a run (the animation is driven by main.js; finishRun applies it)
 export function beginRun(id) {
@@ -232,6 +271,15 @@ export function logCatch(fish) {
 }
 export function journalEvent(id) { const J = G.S.profile.journal; J.events[id] = (J.events[id] || 0) + 1; G.S.day && (G.S.day.eventsSeen[id] = true); }
 export function noteRead(id) { G.S.profile.journal.notes[id] = 1; }
+export const TOTAL_LANDMARKS = Object.values(LAKES).reduce((s, l) => s + l.landmarks.length, 0);
+export function visitLandmark(lakeId, lmId) {
+  const J = G.S.profile.journal;
+  if (!J.landmarks) J.landmarks = {};
+  const key = `${lakeId}:${lmId}`;
+  const first = !J.landmarks[key];
+  if (first) { J.landmarks[key] = 1; save(); }
+  return { key, first, count: Object.keys(J.landmarks).length, total: TOTAL_LANDMARKS };
+}
 
 // ---------- end of day ----------
 export function endDay() {
