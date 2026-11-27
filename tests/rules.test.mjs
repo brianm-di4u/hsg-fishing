@@ -174,6 +174,41 @@ export const tests = [
     },
   },
   {
+    name: 'weather-coupled AI field bags',
+    viewports: ['desktop'],
+    async run(t) {
+      // 1. Bounded [0.84, 1.08] weather multiplier compresses storm/mud/heat and lifts overcast prime days
+      const wfStorm = await t.game('act', 'weatherFactor', { sky: 'storm', clarity: 'muddy', hi: 78, wind: 13 }, 5, 'hamilton');
+      const wfPrime = await t.game('act', 'weatherFactor', { sky: 'overcast', clarity: 'stained', hi: 80, wind: 6 }, 5, 'hamilton');
+      const wfHeat = await t.game('act', 'weatherFactor', { sky: 'clear', clarity: 'stained', hi: 95, wind: 1 }, 7, 'hamilton');
+      const wfCoolJul = await t.game('act', 'weatherFactor', { sky: 'overcast', clarity: 'stained', hi: 88, wind: 6 }, 7, 'hamilton');
+      t.expect(wfStorm >= 0.84 && wfStorm <= 0.94, `May storm+mud compresses weatherFactor (${wfStorm.toFixed(3)})`);
+      t.expect(wfPrime >= 1.03 && wfPrime <= 1.08, `May overcast lifts weatherFactor within 1.08 cap (${wfPrime.toFixed(3)})`);
+      t.expect(wfHeat >= 0.84 && wfHeat < wfCoolJul, `July 95F clear heat (${wfHeat.toFixed(3)}) sits below overcast July (${wfCoolJul.toFixed(3)})`);
+      // 2. AI field bags respond symmetrically across 150 seeds for May storm+mud and July heat
+      const mayStorm = await t.game('act', 'simField', { tier: 'regional', lake: 'hamilton', month: 5, seeds: 150, weather: { exact: true, sky: 'storm', clarity: 'muddy', hi: 78, wind: 13 } });
+      const mayPrime = await t.game('act', 'simField', { tier: 'regional', lake: 'hamilton', month: 5, seeds: 150, weather: { exact: true, sky: 'overcast', clarity: 'stained', hi: 80, wind: 6 } });
+      t.log(`May Hamilton AI mean 1st: storm+mud ${mayStorm.mean.toFixed(2)} lb vs overcast ${mayPrime.mean.toFixed(2)} lb`);
+      t.expect(mayPrime.mean - mayStorm.mean >= 1.2, `May storm+mud compresses AI bags vs overcast (${mayStorm.mean.toFixed(2)} vs ${mayPrime.mean.toFixed(2)} lb)`);
+      const julHeat = await t.game('act', 'simField', { tier: 'regional', lake: 'hamilton', month: 7, seeds: 150, weather: { exact: true, sky: 'clear', clarity: 'stained', hi: 95, wind: 1 } });
+      const julOver = await t.game('act', 'simField', { tier: 'regional', lake: 'hamilton', month: 7, seeds: 150, weather: { exact: true, sky: 'overcast', clarity: 'stained', hi: 88, wind: 6 } });
+      t.log(`July Hamilton AI mean 1st: 95F clear ${julHeat.mean.toFixed(2)} lb vs overcast ${julOver.mean.toFixed(2)} lb`);
+      t.expect(julOver.mean - julHeat.mean >= 0.8, `July midday heat compresses AI bags vs overcast (${julHeat.mean.toFixed(2)} vs ${julOver.mean.toFixed(2)} lb)`);
+      // 3. In-game weighIn() passes D.weather into fieldBag() — identical event seed under storm+mud vs overcast yields lower AI field average
+      const weighMean = async (weather) => {
+        await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 77, weather });
+        await t.game('act', 'endDay'); await t.game('act', 'finishAnim');
+        const st = await t.game('act', 'standings');
+        const ai = st.rows.filter((r) => !r.you);
+        return ai.reduce((s, r) => s + r.total, 0) / ai.length;
+      };
+      const inGameStorm = await weighMean({ sky: 'storm', clarity: 'muddy', rainRecent: true });
+      const inGamePrime = await weighMean({ sky: 'overcast', clarity: 'stained', rainRecent: false });
+      t.log(`in-game weighIn AI avg (seed 77): storm+mud ${inGameStorm.toFixed(2)} lb vs overcast ${inGamePrime.toFixed(2)} lb`);
+      t.expect(inGameStorm < inGamePrime - 0.5, `weighIn() passes D.weather into fieldBag (${inGameStorm.toFixed(2)} vs ${inGamePrime.toFixed(2)} lb)`);
+    },
+  },
+  {
     name: 'no real angler names',
     viewports: ['desktop'],
     async run(t) {

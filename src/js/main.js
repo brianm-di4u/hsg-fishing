@@ -8,7 +8,7 @@ import * as fishing from './fishing.js';
 import { drawSpot, FX, addRipple, fxBusy } from './fishview.js';
 import { drawBoat, drawTitle, drawWeighIn } from './art.js';
 import { sfx, setAudio, setDrag, stopDrag, startMotor, stopMotor, stopAllContinuous, suspendAudio, resumeAudio, audioDebug } from './audio.js';
-import { phaseOf, biteTable, fieldBag, isNight, waterTempBase, genAt, sunTimes, sampleWeight, makeWeather } from './sim.js';
+import { phaseOf, biteTable, fieldBag, weatherFactor, isNight, waterTempBase, genAt, sunTimes, sampleWeight, makeWeather } from './sim.js';
 import * as ui from './ui.js';
 import { GFX, initGL, glActive, resizeGL, frameTiming, glMemory } from './gfx/gl.js';
 import { renderMap3D, projectMap, mapHeight, mapScalePx, mapReady, mapDebug, dropMap } from './gfx/map3d.js';
@@ -730,16 +730,21 @@ window.__game = {
       case 'phase': return phaseOf(a[0], a[2] != null ? a[2] : waterTempBase(a[1]), a[1]);
       case 'waterTemp': return Math.round(waterTempBase(a[0]) * 10) / 10;
       case 'sun': return sunTimes(a[0]);
+      case 'weatherFactor': return weatherFactor(a[0], a[1], a[2]);
       case 'simField': {
         const o = a[0] || {}; const T = TIERS[o.tier]; const seeds = o.seeds || 100; let sum = 0, sum3 = 0, over16 = 0; const bySpecies = {};
         for (let s = 1; s <= seeds; s++) {
           const r = makeRng(s * 7919); const sk = Array.from({ length: T.field }, () => r.normal());
           const rows = sk.map(() => ({ total: 0, sp: null }));
-          for (let d = 0; d < (T.days || 1); d++) sk.forEach((k, i) => {
-            const b = fieldBag(r, o.lake, o.month, o.tier, k);
-            if (T.derby) { if (b.total >= rows[i].total) { rows[i].total = b.total; rows[i].sp = b.fish[0] ? b.fish[0].sp : null; } }
-            else { rows[i].total += b.total; if (b.fish[0] && !rows[i].sp) rows[i].sp = b.fish[0].sp; }
-          });
+          for (let d = 0; d < (T.days || 1); d++) {
+            let wx = o.weather && o.weather.exact ? o.weather : makeWeather(r, o.month, LAKES[o.lake], o.weather || {});
+            while (!o.weather?.sky && wx.sky === 'snow') wx = makeWeather(r, o.month, LAKES[o.lake], o.weather || {});
+            sk.forEach((k, i) => {
+              const b = fieldBag(r, o.lake, o.month, o.tier, k, wx);
+              if (T.derby) { if (b.total >= rows[i].total) { rows[i].total = b.total; rows[i].sp = b.fish[0] ? b.fish[0].sp : null; } }
+              else { rows[i].total += b.total; if (b.fish[0] && !rows[i].sp) rows[i].sp = b.fish[0].sp; }
+            });
+          }
           rows.sort((x, y) => y.total - x.total);
           sum += rows[0].total; sum3 += (rows[2] ? rows[2].total : rows[0].total);
           if (rows[0].total > 16) over16++;

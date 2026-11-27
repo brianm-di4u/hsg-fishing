@@ -1,5 +1,5 @@
 // Fish and weather model (MECHANICS §4, §6, §7). Pure functions over plain data; also imported by tools/calibrate.mjs.
-import { CLIMATE, SPECIES, ABUNDANCE, HABITAT, SPEED_PREF, LURES, COLOR_CLASS, CLARITY_COLOR, SPOT_TYPES, TIERS } from './data.js';
+import { CLIMATE, LAKES, SPECIES, ABUNDANCE, HABITAT, SPEED_PREF, LURES, COLOR_CLASS, CLARITY_COLOR, SPOT_TYPES, TIERS } from './data.js';
 import { clamp } from './util.js';
 
 export const BASE_TICK = 1 / 1150;
@@ -166,12 +166,57 @@ export function sampleWeight(rng, spId, opts = {}) {
 // Monthly bite quality for the AI field (game logic).
 export const MONTH_Q = [0.75, 0.8, 1.0, 1.15, 1.1, 0.95, 0.85, 0.8, 0.85, 0.95, 0.9, 0.8];
 // Per-tier weight scale, calibrated by tools/calibrate.mjs so campaign events hit their targets.
-export const TIER_SCALE = { club: 0.81, regional: 0.75, finale: 0.725, championship: 0.755, derby: 1 };
+export const TIER_SCALE = { club: 0.81, regional: 0.75, finale: 0.73, championship: 0.755, derby: 1 };
+
+// Daily weather multiplier for AI field bags (0.84–1.08x), zero-mean normalized against each month's climate normals.
+function skyDelta(sky) {
+  return sky === 'overcast' ? 0.065 : sky === 'partly' ? 0.015 : sky === 'clear' ? -0.015 : sky === 'rain' ? -0.045 : sky === 'storm' ? -0.095 : -0.10;
+}
+function clarityDelta(clarity, base) {
+  if (clarity === 'muddy') return -0.06;
+  if (clarity === 'stained' && base === 'clear') return -0.02;
+  return 0;
+}
+function heatDelta(hi, sky) {
+  if (hi < 89) return 0;
+  const sun = (sky === 'clear' || sky === 'partly') ? 1 : 0.35;
+  return -Math.min(0.08, (hi - 88) * 0.012) * sun;
+}
+function windDelta(wind) {
+  if (wind >= 12) return -0.02;
+  if (wind >= 4 && wind <= 9) return 0.015;
+  if (wind <= 1) return -0.01;
+  return 0;
+}
+function normalWeatherRaw(month, lakeId) {
+  const c = CLIMATE[month - 1];
+  const base = (LAKES[lakeId] && LAKES[lakeId].clarity) || 'stained';
+  const pRain = clamp(c.p * 0.07, 0, 1);
+  const pRainRecent = pRain + (1 - pRain) * clamp(c.p * 0.05, 0, 1);
+  const eSky = (1 - pRain) * (0.5 * -0.015 + 0.25 * 0.015 + 0.25 * 0.065) + pRain * (0.7 * -0.045 + 0.3 * -0.095);
+  const rainClar = (lakeId === 'catherine' || lakeId === 'hamilton') && (month === 4 || month === 5) ? 'muddy' : base === 'clear' ? 'stained' : 'muddy';
+  const eClar = pRainRecent * clarityDelta(rainClar, base);
+  const pSun = (1 - pRain) * 0.75;
+  let eHeat = 0;
+  for (let i = -4; i <= 4; i++) {
+    const hi = Math.round(c.hi + i);
+    eHeat += (pSun * heatDelta(hi, 'clear') + (1 - pSun) * heatDelta(hi, 'overcast')) / 9;
+  }
+  const eWind = (1.5 / 14) * -0.01 + (6 / 14) * 0.015 + (2.5 / 14) * -0.02;
+  return eSky + eClar + eHeat + eWind;
+}
+export function weatherFactor(weather, month, lakeId) {
+  if (!weather) return 1;
+  const base = (LAKES[lakeId] && LAKES[lakeId].clarity) || 'stained';
+  const raw = skyDelta(weather.sky) + clarityDelta(weather.clarity, base) + heatDelta(weather.hi ?? 70, weather.sky) + windDelta(weather.wind ?? 6);
+  return clamp(1 + (raw - normalWeatherRaw(month, lakeId)), 0.84, 1.08);
+}
 
 const BASS = ['largemouth', 'spotted', 'smallmouth'];
-export function fieldBag(rng, lake, month, tier, skill) {
+export function fieldBag(rng, lake, month, tier, skill, weather = null) {
   const T = TIERS[tier];
   const ab = ABUNDANCE[lake];
+  const wf = weather ? weatherFactor(weather, month, lake) : 1;
   if (T.derby) {
     const ids = Object.keys(ab).filter((k) => DERBY_OK(k));
     const q = MONTH_Q[month - 1];
@@ -185,7 +230,7 @@ export function fieldBag(rng, lake, month, tier, skill) {
       else if (g === 'bass') w *= winter ? 0.8 : 1.0;
       return [k, w];
     });
-    const n = 1 + rng.poisson(7.0 * q * (1 + 0.15 * skill));
+    const n = 1 + rng.poisson(7.0 * q * wf * (1 + 0.15 * skill));
     let best = null;
     for (let i = 0; i < n; i++) {
       const id = pickW(rng, pairs);
@@ -196,11 +241,11 @@ export function fieldBag(rng, lake, month, tier, skill) {
   }
   const mix = BASS.filter((k) => ab[k]).map((k) => [k, ab[k]]);
   const q = MONTH_Q[month - 1];
-  const n = rng.poisson(6.5 * q * (1 + 0.15 * skill));
+  const n = rng.poisson(6.5 * q * wf * (1 + 0.15 * skill));
   const fish = [];
   for (let i = 0; i < n; i++) {
     const id = pickW(rng, mix);
-    let w = sampleWeight(rng, id, { lake, month }) * (TIER_SCALE[tier] || 1) * (1 + 0.04 * skill) * (0.85 + 0.15 * q);
+    let w = sampleWeight(rng, id, { lake, month }) * (TIER_SCALE[tier] || 1) * (1 + 0.04 * skill) * (0.85 + 0.15 * q) * (0.65 + 0.35 * wf);
     fish.push({ sp: id, w: Math.round(w * 16) / 16 });
   }
   fish.sort((a, b) => b.w - a.w);

@@ -11,9 +11,9 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fishing-calib-'));
 for (const f of fs.readdirSync(src).filter((f) => f.endsWith('.js'))) {
   fs.writeFileSync(path.join(tmp, f.replace(/\.js$/, '.mjs')), fs.readFileSync(path.join(src, f), 'utf8').replace(/from '\.\/(\w+)\.js'/g, "from './$1.mjs'"));
 }
-const { fieldBag } = await import(pathToFileURL(path.join(tmp, 'sim.mjs')));
+const { fieldBag, makeWeather } = await import(pathToFileURL(path.join(tmp, 'sim.mjs')));
 const { makeRng } = await import(pathToFileURL(path.join(tmp, 'util.mjs')));
-const { CHAPTERS, TIERS } = await import(pathToFileURL(path.join(tmp, 'data.mjs')));
+const { CHAPTERS, TIERS, LAKES } = await import(pathToFileURL(path.join(tmp, 'data.mjs')));
 
 const seeds = +process.argv[2] || 400;
 const out = [];
@@ -25,7 +25,11 @@ for (const ch of CHAPTERS) {
     const skills = Array.from({ length: T.field }, () => rng.normal());
     let best = 0;
     const totals = skills.map(() => 0);
-    for (let d = 0; d < days; d++) skills.forEach((k, i) => { const b = fieldBag(rng, ch.lake, ch.month, ch.tier, k); totals[i] = T.derby ? Math.max(totals[i], b.total) : totals[i] + b.total; });
+    for (let d = 0; d < days; d++) {
+      let wx = makeWeather(rng, ch.month, LAKES[ch.lake]);
+      while (wx.sky === 'snow') wx = makeWeather(rng, ch.month, LAKES[ch.lake]);
+      skills.forEach((k, i) => { const b = fieldBag(rng, ch.lake, ch.month, ch.tier, k, wx); totals[i] = T.derby ? Math.max(totals[i], b.total) : totals[i] + b.total; });
+    }
     best = Math.max(...totals);
     sum += best;
   }

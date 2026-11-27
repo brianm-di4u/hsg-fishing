@@ -230,7 +230,7 @@ export function weighIn() {
   const res = { day: E.day, player: bag, field: [] };
   if (!T.free) {
     const fr = makeRng(hash32(`${E.seed}:field:${E.day}`));
-    E.field.forEach((a) => { const b = fieldBag(fr, E.lake, E.month, E.tier, a.skill); a.days[E.day - 1] = { total: b.total, big: b.big, n: b.fish.length, sp: b.fish[0] && b.fish[0].sp }; });
+    E.field.forEach((a) => { const b = fieldBag(fr, E.lake, E.month, E.tier, a.skill, D.weather); a.days[E.day - 1] = { total: b.total, big: b.big, n: b.fish.length, sp: b.fish[0] && b.fish[0].sp }; });
   }
   E.results[E.day - 1] = res;
   S.scene = 'weighin';
