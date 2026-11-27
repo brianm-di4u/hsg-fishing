@@ -241,7 +241,9 @@ export function toast(text, ms = 2600) {
 }
 
 // ---------- modals ----------
+const isCatchLocked = () => G.S.ui.modal === 'catch' || !!(G.S.fish && G.S.fish.phase === 'landed');
 export function showModal(html, cls = '') {
+  if (cls !== 'catch' && isCatchLocked()) return;
   stopAllContinuous();
   const m = $('#modal'); m.innerHTML = `<div class="sheet ${cls}" role="dialog" aria-modal="true">${html}</div>`; m.hidden = false;
   clearToast(); status('');
@@ -276,6 +278,7 @@ export function catchCard(fish) {
 }
 
 export function lureMenu() {
+  if (isCatchLocked()) return;
   const F = G.S.fish; const ids = lureList();
   showModal(`<h2>Tackle box</h2><div class="lures">${ids.map((id) => {
     const L = LURES[id];
@@ -284,6 +287,7 @@ export function lureMenu() {
 }
 
 export function pauseMenu() {
+  if (isCatchLocked()) return;
   stopAllContinuous();
   const S = G.S, T = S.event ? TIERS[S.event.tier] : null;
   showModal(`<h2>Paused</h2><div class="menu">

@@ -1,5 +1,5 @@
 // Keyboard-only day, contrast, reduced motion, large text, touch targets, storage (AC38–AC43).
-import { quick, fishAt, castTo, catchFish, waitFor } from './helpers.mjs';
+import { quick, fishAt, castTo, hookFish, catchFish, waitFor, assetsReady } from './helpers.mjs';
 
 // Solitaire's contrastReport (games/solitaire/tests/screens.test.mjs), adapted.
 async function contrastReport(t, selectors) {
@@ -467,6 +467,161 @@ export const tests = [
       await t.page.locator('#modal [data-act="quit"]').click();
       s = await waitFor(t, (q) => q.scene === 'title', 2000, 'quit to title');
       t.equal(s.audio.motorActive, false, 'doAct(quit) leaves outboard motor stopped on title');
+    },
+  },
+  {
+    name: 'screen-flow soft-lock guards: weigh-in resume and catch card',
+    async run(t) {
+      // Flow 1: Reloading at weigh-in and clicking Resume routes directly to weigh-in (never a dead map)
+      await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 19, hour: 10 * 60, weather: { sky: 'clear' } });
+      await t.game('act', 'keepFish', { sp: 'largemouth', w: 3.5 });
+      await t.game('act', 'keepFish', { sp: 'largemouth', w: 2.5 });
+      await t.game('act', 'endDay');
+      let s = await t.state();
+      t.equal([s.scene, s.day.done], ['weighin', true], 'weigh-in reached with day.done');
+      await t.reload();
+      await assetsReady(t);
+      s = await t.state();
+      t.equal(s.resume, true, 'title offers resume after weigh-in reload');
+      await t.page.locator('[data-act="resume"]').click();
+      s = await t.state();
+      t.equal([s.scene, s.day.done, !!(s.ui.wi && s.ui.wi.done)], ['weighin', true, true], 'resume after weigh-in opens weigh-in instead of dead map');
+      await t.page.locator('[data-act="finish"]').click();
+      s = await t.state();
+      t.equal([s.scene, s.event.over], ['results', true], 'resumed weigh-in finishes cleanly to results');
+
+      // Flow 2A: While catchCard is open (phase === 'landed'), #btn-menu, #btn-help, '?', Escape, and 'l' cannot dismiss or overwrite it
+      await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 23, hour: 10 * 60, weather: { sky: 'clear' }, settings: { motion: 'full' } });
+      await fishAt(t, 'h-docks');
+      await hookFish(t, 'largemouth', 3.25);
+      await t.game('act', 'land');
+      await waitFor(t, (q) => q.ui.modal === 'catch', 3000, 'catch card open');
+      await t.page.locator('#btn-menu').focus();
+      await t.page.keyboard.press('Enter');
+      s = await t.state();
+      t.equal([s.scene, s.ui.modal, s.fish.phase], ['fish', 'catch', 'landed'], '#btn-menu Enter does not overwrite catchCard with pause');
+      await t.page.evaluate(() => document.getElementById('btn-menu').click());
+      s = await t.state();
+      t.equal([s.scene, s.ui.modal, s.fish.phase], ['fish', 'catch', 'landed'], '#btn-menu click does not overwrite catchCard with pause');
+      if (t.viewport === 'desktop') {
+        await t.page.locator('#btn-help').focus();
+        await t.page.keyboard.press('Enter');
+        s = await t.state();
+        t.equal([s.scene, s.ui.modal, s.fish.phase], ['fish', 'catch', 'landed'], '#btn-help Enter does not dismiss catchCard');
+      }
+      await t.page.evaluate(() => document.getElementById('btn-help').click());
+      s = await t.state();
+      t.equal([s.scene, s.ui.modal, s.fish.phase], ['fish', 'catch', 'landed'], '#btn-help click does not dismiss catchCard');
+      await t.page.keyboard.press('?');
+      await t.page.keyboard.press('Escape');
+      await t.page.keyboard.press('l');
+      s = await t.state();
+      t.equal([s.scene, s.ui.modal, s.fish.phase], ['fish', 'catch', 'landed'], '?, Escape, and l are blocked while catchCard is open');
+      await t.shot('38b-catch-guard');
+      await t.page.locator('#modal [data-act="keep"]').click();
+      s = await t.state();
+      t.equal([s.scene, s.ui.modal, s.fish.phase, s.day.livewell.length], ['fish', null, 'aim', 1], 'Keep resolves catchCard and returns to aim');
+      t.equal(await t.page.locator('#fishbar [data-act="leave"]').isDisabled(), false, 'Map button re-enabled after resolving catch');
+
+      // Flow 2B: During pre-modal landed window (st.catchT pending), #btn-menu, #btn-help, '?', Escape, and 'l' are all blocked
+      await hookFish(t, 'largemouth', 2.75);
+      const preModal = await t.page.evaluate(() => {
+        window.__game.act('land');
+        const before = window.__game.getState();
+        document.getElementById('btn-menu').click();
+        document.getElementById('btn-help').click();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }));
+        const after = window.__game.getState();
+        return {
+          pendingBefore: before.ui.catchPending,
+          scene: after.scene,
+          modal: after.ui.modal,
+          phase: after.fish && after.fish.phase,
+          pendingAfter: after.ui.catchPending,
+        };
+      });
+      t.equal([preModal.pendingBefore, preModal.scene, preModal.modal, preModal.phase, preModal.pendingAfter], [true, 'fish', null, 'landed', true], 'pre-modal landed phase blocks pause/help/?/Escape/l and preserves pending catchCard');
+      await waitFor(t, (q) => q.ui.modal === 'catch', 3000, 'catch card opens after pre-modal guards');
+      await t.page.locator('#modal [data-act="release"]').click();
+
+      // Flow 2C: Forced goScene() exit from open catchCard safely calls resolveCatch(false) so returning to fish is never stuck in landed
+      await hookFish(t, 'largemouth', 3.0);
+      await t.game('act', 'land');
+      await waitFor(t, (q) => q.ui.modal === 'catch', 3000, 'catch card open before forced goScene');
+      const lwBefore = (await t.state()).day.livewell.length;
+      await t.game('scene', 'help');
+      s = await t.state();
+      t.equal([s.scene, s.ui.modal, s.fish.phase, s.day.livewell.length], ['help', null, 'aim', lwBefore], 'forced goScene resolves landed catch cleanly as released');
+      await t.page.locator('#scene-help [data-act="back"]').click();
+      s = await t.state();
+      t.equal([s.scene, s.fish.phase, s.ui.modal], ['fish', 'aim', null], 'returning from help lands in aim phase, not stuck in landed');
+      t.equal(await t.page.locator('#fishbar [data-act="leave"]').isDisabled(), false, 'Map button enabled after forced exit return');
+      await t.page.keyboard.press('Escape');
+      s = await t.state();
+      t.equal(s.scene, 'map', 'Escape leaves spot cleanly after forced catch resolution');
+
+      // Flow 2D: Forced Carpenter Dam generation siren while landed resolves catch and exits to map cleanly
+      await quick(t, { lake: 'catherine', month: 3, tier: 'club', seed: 29, weather: { sky: 'clear' } });
+      s = await t.state();
+      const [g0] = s.day.gen[0];
+      await t.game('setState', { day: { clock: Math.max(s.day.start, g0 - 25) } });
+      await fishAt(t, 'c-tail');
+      await hookFish(t, 'trout', 1.5);
+      await t.game('act', 'land');
+      await waitFor(t, (q) => q.ui.modal === 'catch', 3000, 'tailrace catch card open');
+      s = await t.state();
+      await t.game('act', 'spend', Math.max(1, g0 - s.day.clock + 1));
+      s = await t.state();
+      t.equal([s.scene, s.fish, s.ui.modal, s.ui.catchPending], ['map', null, null, false], 'generation siren resolves landed catch and clears modal/timer');
+
+      // Flow 2E: Pending st.catchT timer is cancelled immediately on goScene, doEndDay, newGame, and quit
+      const setupForPending = async () => {
+        await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 31, start: false, hour: 10 * 60, weather: { sky: 'clear' }, settings: { motion: 'full' } });
+        await t.game('act', 'start');
+        await fishAt(t, 'h-docks');
+        await hookFish(t, 'largemouth', 2.5);
+      };
+      await setupForPending();
+      const rGo = await t.page.evaluate(() => {
+        window.__game.act('land');
+        const p0 = window.__game.getState().ui.catchPending;
+        window.__game.scene('map');
+        const q = window.__game.getState();
+        return [p0, q.ui.catchPending, q.scene, q.fish && q.fish.phase, q.ui.modal];
+      });
+      t.equal(rGo, [true, false, 'map', 'aim', null], 'goScene cancels pending st.catchT and resolves landed phase');
+
+      await setupForPending();
+      const rEnd = await t.page.evaluate(() => {
+        window.__game.act('land');
+        const p0 = window.__game.getState().ui.catchPending;
+        window.__game.act('endDay');
+        const q = window.__game.getState();
+        return [p0, q.ui.catchPending, q.scene, q.fish, q.ui.modal];
+      });
+      t.equal(rEnd, [true, false, 'weighin', null, null], 'doEndDay cancels pending st.catchT');
+
+      await setupForPending();
+      const rNew = await t.page.evaluate(() => {
+        window.__game.act('land');
+        const p0 = window.__game.getState().ui.catchPending;
+        window.__game.newGame({ mode: 'quick', lake: 'hamilton', month: 5, tier: 'regional', seed: 32, start: true });
+        const q = window.__game.getState();
+        return [p0, q.ui.catchPending, q.scene, q.fish, q.ui.modal];
+      });
+      t.equal(rNew, [true, false, 'map', null, null], 'newGame cancels pending st.catchT');
+
+      await setupForPending();
+      const rQuit = await t.page.evaluate(() => {
+        window.__game.act('land');
+        const p0 = window.__game.getState().ui.catchPending;
+        document.querySelector('#scene-briefing [data-act="quit"]').click();
+        const q = window.__game.getState();
+        return [p0, q.ui.catchPending, q.scene, q.fish, q.ui.modal];
+      });
+      t.equal(rQuit, [true, false, 'title', null, null], 'quit cancels pending st.catchT');
     },
   },
 ];

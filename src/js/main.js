@@ -19,7 +19,7 @@ const TICK = 1 / 60;
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 const L = { W: 0, H: 0, dpr: 1, portrait: false, wide: true, hud: 56, view: null, map: null, mapKey: '', R: null, SR: null, pts: [] };
-const st = { raf: 0, last: 0, acc: 0, paused: false, t: 0, sel: null, keys: {}, ptr: null, catchT: 0, frozen: null, lastHUD: '' };
+const st = { raf: 0, last: 0, acc: 0, paused: false, t: 0, sel: null, keys: {}, ptr: null, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '' };
 G.paused = false;
 
 // ---------- boot ----------
@@ -334,8 +334,25 @@ function mapPick(sx, sy) {
 }
 
 // ---------- scene changes ----------
+const catchLocked = () => {
+  const S = G.S;
+  return S.ui.modal === 'catch' || !!(S.fish && S.fish.phase === 'landed');
+};
+function clearCatchTimer() {
+  clearTimeout(st.catchT);
+  st.catchT = 0;
+}
+function forceResolveLanded() {
+  clearCatchTimer();
+  if (G.S.fish && G.S.fish.phase === 'landed') {
+    const prev = st.suppressTimeup;
+    st.suppressTimeup = true;
+    try { fishing.resolveCatch(false); } finally { st.suppressTimeup = prev; }
+  }
+}
 function goScene(name) {
   const S = G.S;
+  forceResolveLanded();
   ui.closeModal();
   if ((name === 'map' || name === 'fish' || name === 'briefing' || name === 'weighin' || name === 'results') && !S.event) name = 'title';
   if (name === 'fish' && !S.fish) name = 'map';
@@ -354,6 +371,7 @@ function back() { goScene(st.back && st.back !== G.S.scene ? st.back : 'title');
 function newGame(o = {}) {
   const S = G.S;
   if (o.seed != null) G.rng.state = o.seed;
+  clearCatchTimer();
   ui.closeModal(); S.fish = null; st.sel = null; ui.UI.cardFor = null; ui.UI.wi = null; S.resume = null;
   game.startEvent({ mode: o.mode, chapter: o.mode === 'campaign' ? (o.chapter || 'ch1') : o.chapter, lake: o.lake, month: o.month, tier: o.tier, seed: o.seed, weather: o.weather, hour: o.hour });
   if (o.start && !S.day.snow) launch(); else goScene('briefing');
@@ -370,6 +388,7 @@ function afterAction() {
 
 function doEndDay() {
   const S = G.S; if (!S.day || S.day.done) return;
+  forceResolveLanded();
   ui.closeModal(); S.fish = null; S.day.run = null; stopAllContinuous();
   game.endDay();
   ui.UI.wi = { step: 0, t: 0, done: false };
@@ -396,16 +415,21 @@ game.bus.on((type, d) => {
     case 'hooked': sfx.hook(); ui.announce(`Fish on! Keep the tension in the good zone.`); break;
     case 'jump': sfx.splash(); { const F = S.fish; if (F && F.fight) { addRipple(F.fight.x, F.fight.y, true); const [x, y] = [L.R.x + F.fight.x * L.R.w, L.R.y + F.fight.y * L.R.h]; if (!S.ui.reduced) for (let i = 0; i < 14; i++) FX.drops.push({ x, y, vx: (Math.random() - 0.5) * 220, vy: -Math.random() * 260, t: 0 }); } ui.announce('It jumped! Ease off but stay tight.'); } break;
     case 'lost': sfx[d === 'snap' ? 'snap' : 'lost'](); break;
-    case 'landed': sfx.catch(); st.catchT = setTimeout(() => { if (G.S.fish && G.S.fish.phase === 'landed') ui.catchCard(d); }, S.ui.reduced ? 0 : 450); ui.announce(`Landed a ${SPECIES[d.sp].name}, ${fmtW(d.w)}.`); break;
+    case 'landed':
+      if (S.scene !== 'fish' || !S.fish || S.fish.phase !== 'landed') break;
+      sfx.catch(); clearCatchTimer();
+      st.catchT = setTimeout(() => { st.catchT = 0; if (G.S.scene === 'fish' && G.S.fish && G.S.fish.phase === 'landed') ui.catchCard(d); }, S.ui.reduced ? 0 : 450);
+      ui.announce(`Landed a ${SPECIES[d.sp].name}, ${fmtW(d.w)}.`);
+      break;
     case 'snag': sfx.lost(); break;
     case 'say': ui.status(d); break;
     case 'partner': ui.toast(`${S.event.partner.name} boated a ${fmtW(d.fish.w, S.settings.units)} ${SPECIES[d.fish.sp].name.toLowerCase()}${d.res.ok ? '' : ' (released: yours are bigger)'}.`); break;
     case 'reveal': ui.toast(`Sonar: ${d.length === 1 ? 'a brush pile' : d.length + ' brush piles'} marked on your map.`); break;
     case 'warn': sfx.warn(); ui.toast(`Check-in soon: ${Math.max(0, d)} minutes to spare after the run home.`, 3500); break;
-    case 'generation': sfx.siren(); game.journalEvent('generation'); if (S.scene === 'fish') { S.fish = null; goScene('map'); } ui.toast('Siren! Carpenter Dam is generating: leave the tailrace.', 4000); ui.announce(EVENT_TEXT.generation); break;
+    case 'generation': sfx.siren(); game.journalEvent('generation'); if (S.scene === 'fish') { forceResolveLanded(); S.fish = null; goScene('map'); } ui.toast('Siren! Carpenter Dam is generating: leave the tailrace.', 4000); ui.announce(EVENT_TEXT.generation); break;
     case 'jelly': ui.toast('A harmless freshwater jellyfish drifts past (journal).', 3500); break;
     case 'lights': ui.toast('Garvan Holiday Lights glow across the water (journal).', 3500); break;
-    case 'timeup': if (S.scene === 'fish' && S.fish && ['aim', 'back', 'lost', 'snag'].includes(S.fish.phase) && !S.ui.modal) afterAction(); break;
+    case 'timeup': if (!st.suppressTimeup && S.scene === 'fish' && S.fish && ['aim', 'back', 'lost', 'snag'].includes(S.fish.phase) && !S.ui.modal) afterAction(); break;
     case 'arrived': if (S.day.eagle && S.day.eagle.spot === d.id) { game.journalEvent('eagle'); ui.toast('A bald eagle circles here: baitfish below.'); } break;
     default: break;
   }
@@ -432,7 +456,7 @@ document.addEventListener('input', (e) => {
 function doAct(a, ds = {}) {
   const S = G.S;
   switch (a) {
-    case 'go': goScene(ds.to); break;
+    case 'go': if (catchLocked()) break; goScene(ds.to); break;
     case 'back': back(); break;
     case 'setup': ui.UI.setup = { mode: ds.mode, lake: 'hamilton', month: 5, tier: 'regional', ...(ui.UI.setup && ui.UI.setup.mode === ds.mode ? ui.UI.setup : {}) }; ui.UI.setup.mode = ds.mode; goScene('setup'); break;
     case 'pick': ui.UI.setup[ds.k] = ds.k === 'month' ? +ds.v : ds.v; ui.renderScene(); break;
@@ -450,7 +474,7 @@ function doAct(a, ds = {}) {
     }
     case 'launch': launch(); break;
     case 'snowDelay': game.journalEvent('snow'); game.snowDelay(); goScene('briefing'); break;
-    case 'quit': S.event = null; S.day = null; S.fish = null; stopAllContinuous(); save(); goScene('title'); break;
+    case 'quit': clearCatchTimer(); S.event = null; S.day = null; S.fish = null; stopAllContinuous(); save(); goScene('title'); break;
     case 'runTo': if (game.beginRun(ds.id)) { startMotor(); ui.UI.cardFor = null; ui.renderCard(); kick(); } break;
     case 'fishHere': { if (S.scene !== 'map' || !S.day || S.day.done) break; const sp = getLake(S.day.lake).spot(S.day.boat.at); const c = game.canFish(sp.id); if (!c.ok) { ui.toast(c.why); break; } fishing.enterSpot(sp); FX.line.init = false; ui.UI.cardFor = null; st.sel = null; goScene('fish'); break; }
     case 'closeCard': selectPoint(null, false); try { cv.focus({ preventScroll: true }); } catch (e) { /* ignore */ } break;
@@ -458,10 +482,10 @@ function doAct(a, ds = {}) {
     case 'endDay': ui.closeModal(); doEndDay(); break;
     case 'leave': if (S.fish && ['aim', 'back'].includes(S.fish.phase)) { S.fish = null; goScene('map'); afterAction(); } break;
     case 'speed': if (S.fish) { S.fish.speed = ds.v; ui.renderFishbar(); } break;
-    case 'lureMenu': ui.lureMenu(); break;
+    case 'lureMenu': if (catchLocked()) break; ui.lureMenu(); break;
     case 'pickLure': fishing.setLure(ds.id, ds.c); ui.lureMenu(); ui.renderFishbar(); break;
-    case 'closeModal': ui.closeModal(); kick(); break;
-    case 'keep': case 'release': { clearTimeout(st.catchT); const r = fishing.resolveCatch(a === 'keep'); ui.closeModal(); ui.renderFishbar(); statusHint(); if (r && r.cull) ui.toast(`Culled a ${fmtW(r.cull.w, S.settings.units)} fish.`); kick(); afterAction(); break; }
+    case 'closeModal': if (S.ui.modal === 'catch') break; ui.closeModal(); kick(); break;
+    case 'keep': case 'release': { clearCatchTimer(); const r = fishing.resolveCatch(a === 'keep'); ui.closeModal(); ui.renderFishbar(); statusHint(); if (r && r.cull) ui.toast(`Culled a ${fmtW(r.cull.w, S.settings.units)} fish.`); kick(); afterAction(); break; }
     case 'skipWeigh': finishWeigh(); break;
     case 'nextDay': game.nextDay(); ui.UI.wi = null; goScene('briefing'); break;
     case 'finish': { const o = game.finishEvent(); goScene('results'); if (o.champion || o.rank === 1) sfx.cheer(); if (o.stockChoice) stockModal(); break; }
@@ -474,7 +498,7 @@ function doAct(a, ds = {}) {
       if (ds.v == null) s[k] = !s[k]; else s[k] = k === 'textScale' ? +ds.v : ds.v;
       applySettings(); save(); ui.renderScene(); L.mapKey = ''; kick(); break;
     }
-    case 'pause': ui.pauseMenu(); break;
+    case 'pause': if (catchLocked()) break; ui.pauseMenu(); break;
     case 'mute': S.settings.sound = !S.settings.sound; applySettings(); save(); ui.toast(S.settings.sound ? 'Sound on' : 'Sound off'); updateSoundBtn(); break;
     default: break;
   }
@@ -485,8 +509,8 @@ function stockModal() {
 }
 function updateSoundBtn() { const b = document.getElementById('btn-sound'); if (b) { b.setAttribute('aria-label', G.S.settings.sound ? 'Mute sound (M)' : 'Unmute sound (M)'); b.classList.toggle('off', !G.S.settings.sound); } }
 updateSoundBtn();
-document.getElementById('btn-menu').addEventListener('click', () => doAct('pause'));
-document.getElementById('btn-help').addEventListener('click', () => doAct('go', { to: 'help' }));
+document.getElementById('btn-menu').addEventListener('click', () => { if (catchLocked()) return; doAct('pause'); });
+document.getElementById('btn-help').addEventListener('click', () => { if (catchLocked()) return; doAct('go', { to: 'help' }); });
 document.getElementById('btn-sound').addEventListener('click', () => doAct('mute'));
 
 // ---------- pointer input ----------
@@ -533,6 +557,7 @@ window.addEventListener('keydown', (e) => {
   const S = G.S; const k = e.key;
   if (k === 'Escape') {
     if (S.ui.modal) { if (S.ui.modal !== 'catch') { ui.closeModal(); kick(); } return; }
+    if (catchLocked()) return;
     if (S.scene === 'map' && ui.UI.cardFor) { selectPoint(null, false); return; }
     if (S.scene === 'fish' && S.fish && ['aim', 'back'].includes(S.fish.phase)) { doAct('leave'); return; }
     if (S.scene === 'map' || S.scene === 'fish') { ui.pauseMenu(); return; }
@@ -541,7 +566,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (S.ui.modal) return;
   if ((k === 'm' || k === 'M') && !e.ctrlKey) { doAct('mute'); return; }
-  if (k === '?' ) { doAct('go', { to: 'help' }); return; }
+  if (k === '?') { if (!catchLocked()) doAct('go', { to: 'help' }); return; }
   if (S.scene === 'map') {
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(k) && (document.activeElement === cv || document.activeElement === document.body)) {
       e.preventDefault();
@@ -556,7 +581,7 @@ window.addEventListener('keydown', (e) => {
     const F = S.fish; const tag = document.activeElement && document.activeElement.tagName;
     if (k === ' ' || k === 'Spacebar') { if (tag === 'BUTTON' && document.activeElement.id !== 'action') return; e.preventDefault(); if (!e.repeat) pDown(0, 0, true, e.timeStamp); return; }
     if (k === 'Enter' && (F.phase === 'bite' || F.phase === 'retrieve')) { e.preventDefault(); fishing.setHook(); return; }
-    if (k === 'l' || k === 'L') { ui.lureMenu(); return; }
+    if (k === 'l' || k === 'L') { if (!catchLocked()) ui.lureMenu(); return; }
     if (k === '1' || k === '2' || k === '3') { F.speed = ['slow', 'med', 'fast'][+k - 1]; ui.renderFishbar(); return; }
     if (k.startsWith('Arrow')) {
       e.preventDefault();
@@ -578,7 +603,7 @@ function snapshot() {
   s.storage = G.storage; s.paused = G.paused; s.rng = G.rng.state; s.looping = !!st.raf;
   s.gfx = { mode: GFX.mode, ready: GFX.ready, loading: GFX.loading, plates: PLATE_STATE.ready, tier: GFX.tier, gpu: GFX.gpu, error: GFX.error, map3d: !!(S.day && gl3d()), dbg: mapDebug(), spot: spotDebug(), fish3d: fishDebug() };
   s.audio = audioDebug();
-  s.ui.card = ui.UI.cardFor; s.ui.sel = st.sel; s.ui.wi = ui.UI.wi;
+  s.ui.card = ui.UI.cardFor; s.ui.sel = st.sel; s.ui.wi = ui.UI.wi; s.ui.catchPending = !!st.catchT;
   if (S.day && S.event) {
     const bag = game.playerBag();
     s.derived = { bag: bag.total, raw: bag.raw, big: bag.big, limits: game.limits(), runHome: game.runHome(), generating: game.generating(), timeUp: game.timeUp(), status: document.getElementById('status').textContent };
@@ -686,7 +711,7 @@ window.__game = {
       case 'weather': { const r = makeRng(a[2] || 1); return makeWeather(r, a[0], LAKES[a[1] || 'hamilton']); }
       case 'spotScene': { const sc = fishing.sceneFor(getLake(S.day.lake).spot(a[0] || S.fish.spot)); return { cover: sc.cover, shore: sc.shore, ledgeY: sc.ledgeY ?? null, shoreMid: sc.shoreY(0.5), bottom: [0.2, 0.4, 0.6, 0.8].map((y) => Math.round(sc.bottom(0.5, y) * 10) / 10) }; }
       case 'revealAll': for (const id in S.day.spots) S.day.spots[id].revealed = true; return true;
-      case 'clear': try { localStorage.clear(); } catch (e) { /* ignore */ } G.S = freshState(); applySettings(); goScene('title'); return true;
+      case 'clear': clearCatchTimer(); try { localStorage.clear(); } catch (e) { /* ignore */ } G.S = freshState(); applySettings(); goScene('title'); return true;
       default: throw new Error('unknown act ' + name);
     }
   },
