@@ -200,7 +200,7 @@ function tick(dt) {
       if (F.reel && (F.phase === 'retrieve' || F.phase === 'fight') && Math.random() < 0.25) sfx.reel();
       const isStill = F.phase === 'retrieve' && !F.reel && (F.stillT || 0) > 3.5;
       if (before !== F.phase) { ui.renderFishbar(); statusHint(); }
-      else if (wasStill !== isStill) statusHint();
+      else if (wasStill !== isStill || F.phase === 'fight') statusHint();
     }
   } else if (S.scene === 'fish' && S.ui.modal) {
     stopDrag();
@@ -967,6 +967,7 @@ game.bus.on((type, d) => {
     default: break;
   }
   if (['bite', 'hooked', 'ready', 'cast', 'splash', 'back', 'resolved', 'twitch', 'snag', 'snagPop', 'snagMiss'].includes(type)) { statusHint(); ui.renderFishbar(); }
+  else if (['surgeWindup', 'surge', 'lastRun', 'jumpWindup', 'jump', 'softMouth', 'spoolWarn'].includes(type)) statusHint();
 });
 
 function retrieveHint(F) {
@@ -1436,7 +1437,7 @@ window.__game = {
   },
   isIdle,
   // the paused loop keeps drawing, so step() skips the (costly) 3D render and just advances the sim
-  step(n = 1) { for (let i = 0; i < n; i++) tick(TICK); if (!glActive()) render(0); else kick(); return G.S.fish ? G.S.fish.phase : G.S.scene; },
+  step(n = 1) { for (let i = 0; i < n; i++) tick(TICK); if (!glActive()) render(0); else { if (G.S.scene === 'fish') statusHint(); kick(); } return G.S.fish ? G.S.fish.phase : G.S.scene; },
   pause() { G.paused = true; st.pausedAt = performance.now(); return true; },
   resume() { if (G.paused && fishing.CHARGE.start != null && st.pausedAt) fishing.CHARGE.start += performance.now() - st.pausedAt; G.paused = false; kick(); return true; },
   scene(name) { goScene(name); return G.S.scene; },
