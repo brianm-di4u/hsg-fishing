@@ -2,13 +2,16 @@
 const MASTER_TRIM = 0.6;
 const MUTE_GAIN = 0.0001;
 const GAIN_TC = 0.015;
+const FADE_CONT = 0.04;
+const BG_RAMP = 0.025;
 let ac = null, master = null, drag = null, motor = null;
 let lastGainTarget = null, gainWrites = 0;
+let suspended = false, suspendTimer = 0;
 const ambientNodes = new Set();
 export const AUDIO = { on: true, vol: 0.5 };
 
 function targetGain() {
-  return AUDIO.on ? AUDIO.vol * MASTER_TRIM : MUTE_GAIN;
+  return (!suspended && AUDIO.on) ? AUDIO.vol * MASTER_TRIM : MUTE_GAIN;
 }
 
 function applyMasterGain(force = false, tc = GAIN_TC) {
@@ -29,28 +32,36 @@ function applyMasterGain(force = false, tc = GAIN_TC) {
   } catch (e) { /* ignore */ }
 }
 
+function fadeAndStop(node, fadeSec = FADE_CONT) {
+  if (!node) return;
+  if (!ac) {
+    try { if (node.stop) node.stop(); else if (node.o) node.o.stop(); } catch (e) { /* already stopped */ }
+    return;
+  }
+  const now = ac.currentTime;
+  try {
+    if (node.g) {
+      const g = node.g.gain;
+      const cur = Math.max(MUTE_GAIN, g.value || MUTE_GAIN);
+      if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(now);
+      else g.cancelScheduledValues(now);
+      g.setValueAtTime(cur, now);
+      g.exponentialRampToValueAtTime(MUTE_GAIN, now + fadeSec);
+    }
+    const stopAt = now + fadeSec + 0.005;
+    if (node.stop) node.stop(stopAt);
+    else if (node.o) node.o.stop(stopAt);
+  } catch (e) { /* already stopped */ }
+}
+
 function stopAmbient() {
   if (!ambientNodes.size) return;
-  const now = ac ? ac.currentTime : 0;
-  for (const node of ambientNodes) {
-    try {
-      if (node.g && ac) {
-        const g = node.g.gain;
-        const cur = Math.max(MUTE_GAIN, g.value || MUTE_GAIN);
-        if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(now);
-        else g.cancelScheduledValues(now);
-        g.setValueAtTime(cur, now);
-        g.exponentialRampToValueAtTime(MUTE_GAIN, now + 0.04);
-      }
-      if (node.stop) node.stop(ac ? now + 0.045 : undefined);
-      else if (node.o) node.o.stop(ac ? now + 0.045 : undefined);
-    } catch (e) { /* already stopped */ }
-  }
+  for (const node of ambientNodes) fadeAndStop(node, FADE_CONT);
   ambientNodes.clear();
 }
 
 function ctx() {
-  if (!AUDIO.on) return null;
+  if (!AUDIO.on || suspended) return null;
   try {
     if (!ac) {
       const C = window.AudioContext || window.webkitAudioContext;
@@ -73,7 +84,47 @@ export function setAudio(on, vol) {
   AUDIO.on = nextOn;
   AUDIO.vol = nextVol;
   if (changed) applyMasterGain();
-  if (!nextOn) { stopDrag(); stopMotor(); stopAmbient(); }
+  if (!nextOn) stopAllContinuous();
+}
+export function stopAllContinuous(immediate = false) {
+  stopDrag(true);
+  stopMotor(true);
+  stopAmbient();
+  void immediate;
+}
+export function suspendAudio(immediate = false) {
+  suspended = true;
+  if (suspendTimer) { clearTimeout(suspendTimer); suspendTimer = 0; }
+  stopAllContinuous(true);
+  if (master && ac) {
+    const now = ac.currentTime;
+    lastGainTarget = 0;
+    gainWrites++;
+    try {
+      if (master.gain.cancelAndHoldAtTime) master.gain.cancelAndHoldAtTime(now);
+      else {
+        const cur = master.gain.value;
+        master.gain.cancelScheduledValues(now);
+        master.gain.setValueAtTime(cur, now);
+      }
+      master.gain.linearRampToValueAtTime(0, now + BG_RAMP);
+    } catch (e) { /* ignore */ }
+  }
+  if (ac && ac.state === 'running') {
+    const doSuspend = () => {
+      suspendTimer = 0;
+      if (suspended && ac && ac.state === 'running') ac.suspend().catch(() => {});
+    };
+    if (immediate) doSuspend();
+    else suspendTimer = setTimeout(doSuspend, 45);
+  }
+}
+export function resumeAudio() {
+  if (!suspended) return;
+  suspended = false;
+  if (suspendTimer) { clearTimeout(suspendTimer); suspendTimer = 0; }
+  if (ac && AUDIO.on && ac.state === 'suspended') ac.resume().catch(() => {});
+  applyMasterGain(true);
 }
 export function audioDebug() {
   return {
@@ -81,6 +132,7 @@ export function audioDebug() {
     vol: AUDIO.vol,
     created: !!ac,
     state: ac ? ac.state : 'none',
+    suspended,
     masterGain: master ? master.gain.value : null,
     targetGain: lastGainTarget,
     gainWrites,
@@ -135,19 +187,28 @@ export function setDrag(tension, active) {
   if (!active) { stopDrag(); return; }
   if (!drag) {
     const o = a.createOscillator(), g = a.createGain(), f = a.createBiquadFilter();
-    o.type = 'sawtooth'; f.type = 'lowpass'; f.frequency.value = 900; g.gain.value = 0;
+    o.type = 'sawtooth'; f.type = 'lowpass'; f.frequency.value = 900; g.gain.setValueAtTime(MUTE_GAIN, a.currentTime);
     o.connect(f); f.connect(g); g.connect(master); o.start();
     drag = { o, g, f };
   }
   drag.o.frequency.setTargetAtTime(60 + tension * 160, a.currentTime, 0.05);
   drag.g.gain.setTargetAtTime(tension > 0.6 ? 0.02 + (tension - 0.6) * 0.12 : 0.008, a.currentTime, 0.05);
 }
-export function stopDrag() { if (drag) { try { drag.o.stop(); } catch (e) { /* already stopped */ } drag = null; } }
+export function stopDrag(immediate = false) {
+  if (!drag) return;
+  const d = drag; drag = null;
+  fadeAndStop(d, FADE_CONT);
+  void immediate;
+}
 export function startMotor() {
   const a = ctx(); if (!a || motor) return;
   const o = a.createOscillator(), g = a.createGain(), f = a.createBiquadFilter();
-  o.type = 'sawtooth'; o.frequency.value = 48; f.type = 'lowpass'; f.frequency.value = 400; g.gain.value = 0.0001;
+  o.type = 'sawtooth'; o.frequency.value = 48; f.type = 'lowpass'; f.frequency.value = 400; g.gain.setValueAtTime(MUTE_GAIN, a.currentTime);
   g.gain.exponentialRampToValueAtTime(0.05, a.currentTime + 0.3);
   o.connect(f); f.connect(g); g.connect(master); o.start(); motor = { o, g };
 }
-export function stopMotor() { if (motor) { const m = motor; motor = null; try { m.g.gain.setTargetAtTime(0.0001, ac.currentTime, 0.1); m.o.stop(ac.currentTime + 0.4); } catch (e) { /* noop */ } } }
+export function stopMotor(immediate = false) {
+  if (!motor) return;
+  const m = motor; motor = null;
+  fadeAndStop(m, immediate ? FADE_CONT : 0.12);
+}

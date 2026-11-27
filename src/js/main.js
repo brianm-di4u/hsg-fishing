@@ -7,7 +7,7 @@ import * as game from './game.js';
 import * as fishing from './fishing.js';
 import { drawSpot, FX, addRipple, fxBusy } from './fishview.js';
 import { drawBoat, drawTitle, drawWeighIn } from './art.js';
-import { sfx, setAudio, setDrag, stopDrag, startMotor, stopMotor, audioDebug } from './audio.js';
+import { sfx, setAudio, setDrag, stopDrag, startMotor, stopMotor, stopAllContinuous, suspendAudio, resumeAudio, audioDebug } from './audio.js';
 import { phaseOf, biteTable, fieldBag, isNight, waterTempBase, genAt, sunTimes, sampleWeight, makeWeather } from './sim.js';
 import * as ui from './ui.js';
 import { GFX, initGL, glActive, resizeGL, frameTiming } from './gfx/gl.js';
@@ -30,12 +30,43 @@ ui.setNotes((typeof DOCK_NOTES !== 'undefined' ? DOCK_NOTES.notes : [])); // esl
 applySettings();
 resize();
 window.addEventListener('resize', () => { resize(); resizeGL(); ui.renderScene(); kick(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) onBackground(false); else onForeground(); });
+window.addEventListener('pagehide', () => onBackground(true));
+window.addEventListener('blur', () => onBackground(false));
+window.addEventListener('focus', () => onForeground());
+document.addEventListener('pointerdown', () => { if (!document.hidden) resumeAudio(); }, true);
+window.addEventListener('keydown', () => { if (!document.hidden) resumeAudio(); }, true);
 mq && mq.addEventListener && mq.addEventListener('change', () => { applySettings(); ui.renderScene(); kick(); });
 mqDark && mqDark.addEventListener && mqDark.addEventListener('change', () => { applySettings(); ui.renderScene(); });
 ui.renderScene();
 kick();
 // three.js and the 3D scenes load after first paint; the 2D renderer covers until (or unless) they're ready
 setTimeout(() => { initGL().then(() => { resize(); kick(); }); loadPlates().then(() => { if (['journal', 'weighin', 'results', 'campaign'].includes(G.S.scene)) { ui.renderScene(); if (G.S.scene === 'journal') ui.paintJournal(); } kick(); }); }, 0);
+
+function releaseHeldInputs() {
+  st.ptr = null;
+  st.btnPtr = null;
+  st.downAt = 0;
+  st.keys = {};
+  fishing.CHARGE.start = null;
+  const F = G.S && G.S.fish;
+  if (F) {
+    const had = F.reel || F.rod !== 0 || F.charge != null;
+    F.reel = false;
+    F.charge = null;
+    fishing.setRod(0);
+    if (had && G.S.scene === 'fish') { ui.renderFishbar(); statusHint(); }
+  }
+}
+function onBackground(immediate = false) {
+  releaseHeldInputs();
+  suspendAudio(immediate);
+}
+function onForeground() {
+  if (document.hidden) return;
+  resumeAudio();
+  kick();
+}
 
 function applySettings() {
   const s = G.S.settings;
@@ -101,6 +132,8 @@ function tick(dt) {
       if (F.reel && (F.phase === 'retrieve' || F.phase === 'fight') && Math.random() < 0.25) sfx.reel();
       if (before !== F.phase) { ui.renderFishbar(); statusHint(); }
     }
+  } else if (S.scene === 'fish' && S.ui.modal) {
+    stopDrag();
   }
   if (S.scene === 'weighin' && ui.UI.wi && !ui.UI.wi.done) {
     const wi = ui.UI.wi; wi.t += dt;
@@ -307,9 +340,12 @@ function goScene(name) {
   if ((name === 'map' || name === 'fish' || name === 'briefing' || name === 'weighin' || name === 'results') && !S.event) name = 'title';
   if (name === 'fish' && !S.fish) name = 'map';
   if (['help', 'settings', 'journal'].includes(name) && !['help', 'settings', 'journal'].includes(S.scene)) st.back = S.scene;
-  if (S.scene !== name && !['help', 'settings', 'journal'].includes(name)) ui.clearToast();
+  const leaving = S.scene !== name;
+  if (leaving && !['help', 'settings', 'journal'].includes(name)) ui.clearToast();
+  if (leaving) stopAllContinuous();
   S.scene = name;
   if (name !== 'fish') stopDrag();
+  if (name !== 'map') stopMotor();
   ui.renderScene(); if (name === 'journal') ui.paintJournal();
   statusHint(); kick();
 }
@@ -334,7 +370,7 @@ function afterAction() {
 
 function doEndDay() {
   const S = G.S; if (!S.day || S.day.done) return;
-  ui.closeModal(); S.fish = null; stopDrag();
+  ui.closeModal(); S.fish = null; S.day.run = null; stopAllContinuous();
   game.endDay();
   ui.UI.wi = { step: 0, t: 0, done: false };
   if (S.ui.reduced) finishWeigh();
@@ -414,7 +450,7 @@ function doAct(a, ds = {}) {
     }
     case 'launch': launch(); break;
     case 'snowDelay': game.journalEvent('snow'); game.snowDelay(); goScene('briefing'); break;
-    case 'quit': S.event = null; S.day = null; S.fish = null; save(); goScene('title'); break;
+    case 'quit': S.event = null; S.day = null; S.fish = null; stopAllContinuous(); save(); goScene('title'); break;
     case 'runTo': if (game.beginRun(ds.id)) { startMotor(); ui.UI.cardFor = null; ui.renderCard(); kick(); } break;
     case 'fishHere': { if (S.scene !== 'map' || !S.day || S.day.done) break; const sp = getLake(S.day.lake).spot(S.day.boat.at); const c = game.canFish(sp.id); if (!c.ok) { ui.toast(c.why); break; } fishing.enterSpot(sp); FX.line.init = false; ui.UI.cardFor = null; st.sel = null; goScene('fish'); break; }
     case 'closeCard': selectPoint(null, false); try { cv.focus({ preventScroll: true }); } catch (e) { /* ignore */ } break;

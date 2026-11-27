@@ -324,4 +324,149 @@ export const tests = [
       t.equal(spy.directMasterWrites, 0, 'volume drag uses setTargetAtTime with zero direct master.gain.value writes');
     },
   },
+  {
+    name: 'audio lifecycle on visibility, blur, pause, quit and endDay',
+    initScript: () => {
+      const log = { masterLinearRamps: [], expFades: [], oscStops: [], suspends: 0, resumes: 0 };
+      window.__lifeSpy = log;
+      const Base = window.AudioContext || window.webkitAudioContext;
+      if (!Base) return;
+      class SpyAudioContext extends Base {
+        createGain() {
+          const g = super.createGain();
+          if (!this.__masterWrapped) {
+            this.__masterWrapped = true;
+            const origLin = g.gain.linearRampToValueAtTime.bind(g.gain);
+            g.gain.linearRampToValueAtTime = (val, end) => {
+              log.masterLinearRamps.push({ val, dt: +(end - this.currentTime).toFixed(4) });
+              return origLin(val, end);
+            };
+          } else {
+            const origExp = g.gain.exponentialRampToValueAtTime.bind(g.gain);
+            g.gain.exponentialRampToValueAtTime = (val, end) => {
+              log.expFades.push({ val, dt: +(end - this.currentTime).toFixed(4) });
+              return origExp(val, end);
+            };
+          }
+          return g;
+        }
+        createOscillator() {
+          const o = super.createOscillator();
+          const origStop = o.stop.bind(o);
+          o.stop = (when) => {
+            log.oscStops.push({ type: o.type, hasWhen: when !== undefined, dt: when !== undefined ? +(when - this.currentTime).toFixed(4) : 0 });
+            return origStop(when);
+          };
+          return o;
+        }
+        suspend() { log.suspends++; return super.suspend(); }
+        resume() { log.resumes++; return super.resume(); }
+      }
+      window.AudioContext = SpyAudioContext;
+      if (window.webkitAudioContext) window.webkitAudioContext = SpyAudioContext;
+    },
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      // Unlock AudioContext with real click
+      await t.page.locator('#mapbar [data-act="scan"]').click();
+      await waitFor(t, (q) => q.audio && q.audio.created && q.audio.state === 'running', 3000, 'AudioContext running');
+      // 1. Mid-fight Pause and Tackle Box stop drag with 40 ms exponential fade (zero abrupt DC-click stop)
+      await fishAt(t, 'h-docks');
+      await castTo(t, 0.5, 0.25);
+      await t.game('act', 'forceBite', 'largemouth', 4);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { dist: 75, stamina: 1, surgeT: 99, jumpT: 99 } } });
+      await waitFor(t, (q) => q.audio.dragActive === true, 2000, 'drag active in fight');
+      await t.page.evaluate(() => { window.__lifeSpy.oscStops.length = 0; window.__lifeSpy.expFades.length = 0; });
+      await t.page.locator('#btn-menu').click();
+      let s = await waitFor(t, (q) => q.ui.modal === 'pause', 2000, 'pause modal open');
+      t.equal(s.audio.dragActive, false, 'pauseMenu() stops fight drag oscillator');
+      let spy = await t.page.evaluate(() => window.__lifeSpy);
+      const dragStop = spy.oscStops.find((x) => x.type === 'sawtooth');
+      t.expect(dragStop && dragStop.hasWhen && dragStop.dt >= 0.035, `stopDrag() fades before osc.stop (got ${JSON.stringify(dragStop)})`);
+      const dragFade = spy.expFades.find((x) => x.val <= 0.0002 && x.dt >= 0.035 && x.dt <= 0.05);
+      t.expect(!!dragFade, `stopDrag() applies ~40 ms exponential fade (got ${JSON.stringify(spy.expFades)})`);
+      // Resume fight -> drag restarts; opening Tackle Box (showModal) stops it again
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+      await waitFor(t, (q) => q.audio.dragActive === true, 2000, 'drag resumes after closing pause');
+      await t.page.locator('#fishbar [data-act="lureMenu"]').click();
+      s = await waitFor(t, (q) => q.ui.modal === 'tackle', 2000, 'tackle modal open');
+      t.equal(s.audio.dragActive, false, 'showModal() stops fight drag oscillator');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+      await waitFor(t, (q) => q.audio.dragActive === true, 2000, 'drag resumes after closing tackle');
+      // 2. document visibilitychange (hidden): 25 ms master ramp to 0, stopAllContinuous, ac.suspend(), release held Space/Arrow
+      await t.page.focus('#cv');
+      await t.page.keyboard.down(' ');
+      await t.page.keyboard.down('ArrowLeft');
+      s = await waitFor(t, (q) => q.fish.reel === true && q.fish.rod < 0, 2000, 'Space and ArrowLeft held');
+      await t.page.evaluate(() => {
+        window.__lifeSpy.masterLinearRamps.length = 0;
+        window.__lifeSpy.suspends = 0;
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      s = await waitFor(t, (q) => q.audio.state === 'suspended', 2000, 'AudioContext suspended on visibilitychange');
+      t.equal([s.fish.reel, s.fish.rod, s.audio.dragActive, s.audio.suspended], [false, 0, false, true], 'visibilitychange releases held Space/Arrow and stops drag');
+      spy = await t.page.evaluate(() => window.__lifeSpy);
+      const visRamp = spy.masterLinearRamps.find((r) => r.val === 0 && r.dt >= 0.02 && r.dt <= 0.035);
+      t.expect(!!visRamp && spy.suspends >= 1, `visibilitychange ramps masterGain to 0 in ~25 ms and calls ac.suspend() (${JSON.stringify(spy.masterLinearRamps)}, suspends=${spy.suspends})`);
+      await t.page.keyboard.up('ArrowLeft');
+      await t.page.keyboard.up(' ');
+      await t.page.evaluate(() => {
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      s = await waitFor(t, (q) => q.audio.state === 'running' && q.audio.masterGain >= 0.25, 2000, 'audio resumes when tab visible');
+      // 3. window blur releases held input + suspends audio; focus resumes
+      await t.page.focus('#cv');
+      await t.page.keyboard.down(' ');
+      await waitFor(t, (q) => q.fish.reel === true, 2000, 'Space held before blur');
+      await t.page.evaluate(() => { window.__lifeSpy.suspends = 0; window.dispatchEvent(new Event('blur')); });
+      s = await waitFor(t, (q) => q.audio.state === 'suspended', 2000, 'AudioContext suspended on blur');
+      t.equal([s.fish.reel, s.audio.dragActive, s.audio.suspended], [false, false, true], 'blur releases held input and stops drag');
+      await t.page.keyboard.up(' ');
+      await t.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await waitFor(t, (q) => q.audio.state === 'running', 2000, 'audio resumes on focus');
+      // Return to map and verify boat-run motor cleanup across pagehide, goScene exit, doEndDay, and quit
+      await t.game('act', 'land');
+      await t.game('act', 'release');
+      await t.game('act', 'leave');
+      await waitFor(t, (q) => q.scene === 'map', 2000, 'returned to map');
+      const startRunTo = async (spotId) => {
+        await t.game('act', 'select', spotId);
+        await t.page.locator(`#card [data-act="runTo"][data-id="${spotId}"]`).click();
+        return waitFor(t, (q) => q.day.run && q.audio.motorActive === true, 2000, 'motor active during boat run');
+      };
+      // 4. pagehide stops motor and suspends immediately
+      await startRunTo('h-channel');
+      await t.page.evaluate(() => { window.__lifeSpy.suspends = 0; window.dispatchEvent(new Event('pagehide')); });
+      s = await waitFor(t, (q) => q.audio.state === 'suspended', 2000, 'AudioContext suspended on pagehide');
+      t.equal([s.audio.motorActive, s.audio.suspended], [false, true], 'pagehide stops motor and suspends audio');
+      await t.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await waitFor(t, (q) => q.audio.state === 'running', 2000, 'audio resumes after pagehide');
+      await t.game('act', 'finishAnim');
+      // 5. goScene exit ('?' -> help) mid-run stops motor
+      await startRunTo('h-docks');
+      await t.page.keyboard.press('?');
+      s = await waitFor(t, (q) => q.scene === 'help', 2000, 'help scene opened mid-run');
+      t.equal(s.audio.motorActive, false, 'goScene() exit stops outboard motor');
+      await t.page.locator('#scene-help [data-act="back"]').click();
+      await waitFor(t, (q) => q.scene === 'map', 2000, 'back to map');
+      await t.game('act', 'finishAnim');
+      // 6. doEndDay mid-run stops motor
+      await startRunTo('h-garvan');
+      await t.page.locator('#mapbar [data-act="endDay"]').click();
+      s = await waitFor(t, (q) => q.scene === 'weighin', 2000, 'weigh-in opened mid-run');
+      t.equal([s.audio.motorActive, !!s.day.run], [false, false], 'doEndDay() stops outboard motor and clears active run');
+      // 7. doAct('quit') mid-run stops motor
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await startRunTo('h-garvan');
+      await t.page.locator('#btn-menu').click();
+      s = await waitFor(t, (q) => q.ui.modal === 'pause', 2000, 'pause opened mid-run');
+      t.equal(s.audio.motorActive, false, 'pauseMenu() stops outboard motor mid-run');
+      await t.page.locator('#modal [data-act="quit"]').click();
+      s = await waitFor(t, (q) => q.scene === 'title', 2000, 'quit to title');
+      t.equal(s.audio.motorActive, false, 'doAct(quit) leaves outboard motor stopped on title');
+    },
+  },
 ];

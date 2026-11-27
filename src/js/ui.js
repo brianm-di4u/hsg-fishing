@@ -6,6 +6,7 @@ import { fmtW, fmtWShort, fmtClock, fmtMoney, esc, clamp } from './util.js';
 import { airTemp, troutSeason, kickerActive, genAt } from './sim.js';
 import { runHome, runMinutes, limits, standings, playerBag, generating, canFish, lureList } from './game.js';
 import { drawFish, SCENES as ART_SCENES } from './art.js';
+import { stopAllContinuous } from './audio.js';
 
 const $ = (s) => document.querySelector(s);
 export const UI = { wi: null, cardFor: null, noteIdx: 0, journalTab: 'species', lastScene: null };
@@ -241,6 +242,7 @@ export function toast(text, ms = 2600) {
 
 // ---------- modals ----------
 export function showModal(html, cls = '') {
+  stopAllContinuous();
   const m = $('#modal'); m.innerHTML = `<div class="sheet ${cls}" role="dialog" aria-modal="true">${html}</div>`; m.hidden = false;
   clearToast(); status('');
   G.S.ui.modal = cls || 'modal';
@@ -282,6 +284,7 @@ export function lureMenu() {
 }
 
 export function pauseMenu() {
+  stopAllContinuous();
   const S = G.S, T = S.event ? TIERS[S.event.tier] : null;
   showModal(`<h2>Paused</h2><div class="menu">
     <button class="btn primary" data-act="closeModal" autofocus>Resume</button>
