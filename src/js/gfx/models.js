@@ -3,15 +3,45 @@
 /* global THREE */
 import { MODELS } from './modelpack.js';
 
+// Canonical unified tournament bass boat livery (Navy #1F3F8A + Cream/Silver #F6F3EC / #E8E6DF; W3-S1-03 / W2-S2-08)
+export const BOAT_LIVERY = { hullHex: 0x1f3f8a, trimHex: 0xe8e6df, hullCss: '#1F3F8A', creamCss: '#F6F3EC', trimCss: '#E8E6DF' };
+
 // The bass boat: the Blender model when the models pack is loaded, else the procedural stand-in.
 export function makeBoat(colors = {}) {
-  if (MODELS.boat) { const b = MODELS.boat.clone(true); b.userData.length = 6.2; b.userData.motor = b.getObjectByName('motor'); return b; }
+  if (MODELS.boat) {
+    const b = MODELS.boat.clone(true);
+    b.userData.length = 6.2;
+    b.userData.motor = b.getObjectByName('motor');
+    b.userData.liveryHullHex = BOAT_LIVERY.hullHex;
+    // Clone ONLY the bow/dash sonar 'screen' material instance to add diegetic blue-amber backlight without mutating shared MODELS.boat (CD-WF6-04)
+    let screenLit = false;
+    b.traverse((o) => {
+      if (!o.isMesh || !o.material) return;
+      const patch = (m) => {
+        if (!m || !/screen/i.test(m.name || '')) return m;
+        const c = m.clone();
+        c.userData = {};
+        c.emissive = new THREE.Color(0x1d5878);
+        c.emissiveIntensity = 0.55;
+        screenLit = true;
+        return c;
+      };
+      if (Array.isArray(o.material)) o.material = o.material.map(patch);
+      else o.material = patch(o.material);
+    });
+    b.userData.screenBacklit = screenLit;
+    return b;
+  }
   return proceduralBoat(colors);
 }
 // A procedural bass boat: lofted hull, deck, console, outboard, trolling motor.
 function proceduralBoat(colors = {}) {
   const g = new THREE.Group();
-  const paint = new THREE.Color(colors.paint || 0x9c1f1a), trim = new THREE.Color(colors.trim || 0xe9e6de), dark = new THREE.Color(0x1d2024);
+  const hullHex = colors.paint ?? BOAT_LIVERY.hullHex;
+  const trimHex = colors.trim ?? BOAT_LIVERY.trimHex;
+  const paint = new THREE.Color(hullHex), trim = new THREE.Color(trimHex), dark = new THREE.Color(0x1d2024);
+  g.userData.liveryHullHex = hullHex;
+  g.userData.liveryTrimHex = trimHex;
   const Lb = 6.2, B = 2.35;
   const halfW = (t) => (t < 0.72 ? B / 2 * (0.92 + 0.08 * Math.sin(t / 0.72 * Math.PI / 2)) : B / 2 * Math.cos((t - 0.72) / 0.28 * Math.PI / 2) ** 0.8);
   const keel = (t) => -0.42 + 0.3 * Math.max(0, (t - 0.75) / 0.25) ** 2;

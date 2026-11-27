@@ -1053,4 +1053,90 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: '3D wildlife <=600-tri budget, unified Navy/Cream 2D/3D boat livery, bow sonar backlight, and portrait UNDERWATER clearance (W3-S1-03)',
+    async run(t) {
+      // 1. 3D Map: 3D m.boat hidden, 2D map boat icon uses unified Navy #1F3F8A + Cream #F6F3EC (zero red #C8452B)
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await ready3d(t);
+      await t.waitFrames(3);
+      let s = await t.state();
+      const lay = await t.game('act', 'layout');
+      t.equal(s.gfx.dbg && s.gfx.dbg.boat3dVisible, false, '3D m.boat hidden whenever crisp 2D map boat icon renders (W2-P-N03 / W3-S1-03)');
+      t.expect(lay.mapOverlay.boat && lay.mapOverlay.boat.offsetPx >= 18 && lay.mapOverlay.boat.offsetPx <= 22, `parked map boat offset 18-22 px toward open water (${lay.mapOverlay.boat && lay.mapOverlay.boat.offsetPx} px)`);
+      // Sample pixels directly over the drawn 2D map boat icon on #cv: must contain Navy (#1F3F8A: B > R + 40) and ZERO bright red (#C8452B: R > 170 && B < 70)
+      const mapBoatPx = await t.page.evaluate((b) => {
+        const cv = document.getElementById('cv');
+        const cx = cv.getContext('2d');
+        const dpr = cv.width / window.innerWidth;
+        const r = Math.round(14 * dpr);
+        const x0 = Math.max(0, Math.round(b.drawX * dpr) - r);
+        const y0 = Math.max(0, Math.round(b.drawY * dpr) - r);
+        const d = cx.getImageData(x0, y0, r * 2, r * 2).data;
+        let navy = 0, red = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 3] < 200) continue;
+          const R = d[i], G = d[i + 1], B = d[i + 2];
+          if (B > R + 40 && B > 95 && R < 85) navy++;
+          if (R > 170 && G < 105 && B < 75) red++;
+        }
+        return { navy, red };
+      }, lay.mapOverlay.boat);
+      t.expect(mapBoatPx.navy >= 12 && mapBoatPx.red === 0, `2D map boat icon uses Navy #1F3F8A with zero red #C8452B (navy=${mapBoatPx.navy}, red=${mapBoatPx.red})`);
+
+      // 2. 3D Spot: unified Navy boat livery, bow sonar screen emissive backlight (leaving MODELS.boat shared), portrait bow clear of UNDERWATER
+      await fishAt(t, 'h-docks');
+      await castTo(t, 0.48, 0.38);
+      await t.waitFrames(3);
+      s = await t.state();
+      const boat3 = s.gfx.spot && s.gfx.spot.boat;
+      t.equal([boat3.defaultHullHex, boat3.defaultTrimHex], [0x1f3f8a, 0xe8e6df], 'models.js default boat livery unified to Navy 0x1f3f8a + Cream/Silver 0xe8e6df');
+      t.equal(boat3.screenBacklit, true, '3D bow sonar screen receives subtle emissive backlight on cloned material');
+      t.equal(s.gfx.gpuStats.sharedDisposed, 0, 'bow sonar screen backlight leaves shared MODELS.boat untouched');
+      const uwR = s.gfx.spot && (await t.game('act', 'layout')).underwater;
+      const bowB = s.gfx.spot && s.gfx.spot.bowBox;
+      if (t.viewport === 'mobile' && uwR && bowB) {
+        t.expect(bowB.minX >= uwR.x + uwR.w - 2, `CD-WF2-06 portrait bow (${bowB.minX}) clears bottom-left UNDERWATER inset right edge (${uwR.x + uwR.w})`);
+      }
+      varied(t, await t.shot('51i-navy-boat-backlight', { wait: false }), 'unified navy boat + bow sonar backlight');
+
+      // 3. Combined 3D wildlife trio triangle budget <= 600 tris (eagle + shad school + 4 freshwater jellyfish)
+      await quick(t, { lake: 'degray', month: 1, tier: 'derby', hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' } });
+      await ready3d(t);
+      await t.game('setState', { day: { eagle: { spot: 'd-flats', until: 13 * 60 }, jellyRem: 18 } });
+      await fishAt(t, 'd-flats');
+      await t.waitFrames(3);
+      s = await t.state();
+      const cues = s.gfx.spot && s.gfx.spot.cues;
+      t.equal([cues.eagleVis, cues.schoolPresent, cues.jellyVis], [true, true, true], 'all 3 wildlife actors active together');
+      t.expect(cues.eagleTris > 0 && cues.eagleTris <= 80, `eagle <= 80 tris (${cues.eagleTris})`);
+      t.expect(cues.schoolTris > 0 && cues.schoolTris <= 120, `breaking shad <= 120 tris (${cues.schoolTris})`);
+      t.expect(cues.jellyTris > 0 && cues.jellyTris <= 480, `4 jellyfish <= 480 tris (${cues.jellyTris})`);
+      t.expect(cues.wildlifeTrisTotal > 0 && cues.wildlifeTrisTotal <= 600, `combined 3D wildlife trio strictly <= 600 tris (total=${cues.wildlifeTrisTotal})`);
+
+      // 4. 2D Fallback Spot Bow: verify Navy #1F3F8A bow stripe and zero red #C8452B in 2D mode
+      await t.game('setState', { settings: { graphics: '2d' } });
+      await t.waitFrames(3);
+      const bow2dPx = await t.page.evaluate(() => {
+        const cv = document.getElementById('cv');
+        const cx = cv.getContext('2d');
+        const dpr = cv.width / window.innerWidth;
+        const lay2 = window.__game.act('layout');
+        const R = lay2.water;
+        const x0 = Math.round((R.x + R.w * 0.35) * dpr), y0 = Math.round((R.y + R.h * 0.85) * dpr);
+        const w = Math.max(4, Math.round(R.w * 0.30 * dpr)), h = Math.max(4, Math.round(R.h * 0.14 * dpr));
+        const d = cx.getImageData(x0, y0, w, h).data;
+        let navy = 0, red = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          const R0 = d[i], G0 = d[i + 1], B0 = d[i + 2];
+          if (B0 > R0 + 45 && B0 > 100 && R0 < 70) navy++;
+          if (R0 > 170 && G0 < 95 && B0 < 65) red++;
+        }
+        return { navy, red };
+      });
+      t.expect(bow2dPx.navy >= 40 && bow2dPx.red === 0, `2D fallback spot bow uses Navy #1F3F8A stripe with zero red #C8452B (navy=${bow2dPx.navy}, red=${bow2dPx.red})`);
+      varied(t, await t.shot('54c-fallback-navy-bow', { wait: false }), '2D fallback unified navy bow + jellyfish');
+      await t.game('setState', { settings: { graphics: 'auto' } });
+    },
+  },
 ];

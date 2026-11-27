@@ -115,15 +115,17 @@ function renderFish(spId, len, dpr) {
   return cv;
 }
 
-// Top-down bass boat for the map. (x, y) center, ang heading (radians), size px length.
+// Top-down bass boat for the map (unified Navy #1F3F8A + Cream/Silver #F6F3EC/#E8E6DF livery per W3-S1-03 / W2-S2-08).
+export const BOAT_2D_COLORS = { hull: '#F6F3EC', stripe: '#1F3F8A', trim: '#E8E6DF', motor: '#14283A' };
 export function drawBoat(ctx, x, y, ang, size) {
   ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
   const l = size, w = size * 0.38;
   ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(1.5, 2, l * 0.52, w * 0.55, 0, 0, 7); ctx.fill();
   ctx.beginPath(); ctx.moveTo(l * 0.55, 0); ctx.quadraticCurveTo(l * 0.2, -w * 0.62, -l * 0.42, -w * 0.5); ctx.lineTo(-l * 0.42, w * 0.5); ctx.quadraticCurveTo(l * 0.2, w * 0.62, l * 0.55, 0); ctx.closePath();
-  ctx.fillStyle = '#F6F3EC'; ctx.fill(); ctx.strokeStyle = '#14283A'; ctx.lineWidth = 1.2; ctx.stroke();
-  ctx.fillStyle = '#C8452B'; ctx.fillRect(-l * 0.3, -w * 0.32, l * 0.42, w * 0.64);
-  ctx.fillStyle = '#14283A'; ctx.fillRect(-l * 0.52, -w * 0.18, l * 0.12, w * 0.36);
+  ctx.fillStyle = BOAT_2D_COLORS.hull; ctx.fill(); ctx.strokeStyle = '#14283A'; ctx.lineWidth = 1.2; ctx.stroke();
+  ctx.fillStyle = BOAT_2D_COLORS.stripe; ctx.fillRect(-l * 0.3, -w * 0.32, l * 0.42, w * 0.64);
+  ctx.fillStyle = BOAT_2D_COLORS.trim; ctx.fillRect(-l * 0.22, -w * 0.14, l * 0.26, w * 0.28);
+  ctx.fillStyle = BOAT_2D_COLORS.motor; ctx.fillRect(-l * 0.52, -w * 0.18, l * 0.12, w * 0.36);
   ctx.restore();
 }
 

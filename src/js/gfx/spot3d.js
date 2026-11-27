@@ -6,7 +6,7 @@
 import { GFX, ensureSkyIBL } from './gl.js';
 import { lakeRes, terrainMaterial, seasonColors, applyLight } from './lake3d.js';
 import { lightFor, makeSky, setC, LOOK } from './sky.js';
-import { makeBoat } from './models.js';
+import { makeBoat, BOAT_LIVERY } from './models.js';
 import { foliageMaterial, pineGeo, hardwoodGeo, cedarGeo, rockGeo, bushGeo, houseGeo, makePrecip, scatter, boathouse, laydown, makeRod, makeLine, makeLure, makeSpray, fishGeo, fishMaterial, fishArchetype, shoreTextures, boxUV } from './props.js';
 import { fishTexture } from './fishtex.js';
 import { disposeTree, geoFromScene, GPU_STATS } from './util3d.js';
@@ -453,9 +453,10 @@ function makeEagle3D() {
   g.scale.setScalar(1.35);
   g.userData.wingL = wingL;
   g.userData.wingR = wingR;
+  g.userData.tris = 60;
   return g;
 }
-// Breaking shad school flecks (1 InstancedMesh draw call) on sc.school open-water humps.
+// Breaking shad school flecks (1 InstancedMesh draw call, 96 tris total) on sc.school open-water humps.
 function makeSchool3D() {
   const count = 8;
   const geo = new THREE.BoxGeometry(0.28, 0.07, 0.08);
@@ -465,18 +466,19 @@ function makeSchool3D() {
   im.renderOrder = 4;
   im.visible = false;
   im.userData.dummy = new THREE.Object3D();
+  im.userData.tris = count * 12;
   im.userData.offsets = [
     [-2.1, -0.7, 0.0], [-1.3, 0.6, 0.15], [-0.4, -0.3, 0.3], [0.5, 0.8, 0.45],
     [1.4, -0.5, 0.6], [2.2, 0.4, 0.72], [-0.8, 1.1, 0.22], [1.0, -1.0, 0.52],
   ];
   return im;
 }
-// 4 translucent pulsing freshwater jellyfish (Lake Ouachita Craspedacusta sowerbii sighting).
+// 4 translucent pulsing freshwater jellyfish (Lake Ouachita Craspedacusta sowerbii; <= 480 tris so combined wildlife trio stays <= 600 tris per W3-S1-03).
 function makeJellyfish3D() {
   const grp = new THREE.Group();
-  const bellGeo = new THREE.SphereGeometry(0.11, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58);
-  const coreGeo = new THREE.SphereGeometry(0.055, 8, 6);
-  const tentGeo = new THREE.CylinderGeometry(0.004, 0.001, 0.17, 4);
+  const bellGeo = new THREE.SphereGeometry(0.11, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.58);
+  const coreGeo = new THREE.OctahedronGeometry(0.052, 0);
+  const tentGeo = new THREE.CylinderGeometry(0.004, 0.001, 0.17, 3, 1, true);
   const bellMat = new THREE.MeshLambertMaterial({ color: 0xe2f4fa, emissive: 0x3b6e80, emissiveIntensity: 0.45, transparent: true, opacity: 0.58, side: THREE.DoubleSide, depthWrite: false });
   const coreMat = new THREE.MeshBasicMaterial({ color: 0xf6f3ec, transparent: true, opacity: 0.52, depthWrite: false });
   const basePos = [
@@ -504,7 +506,9 @@ function makeJellyfish3D() {
     grp.add(j);
     bells.push({ node: j, base: basePos[i], phase: i * 1.55 });
   }
+  const triOf = (g) => Math.round((g.index ? g.index.count : g.attributes.position.count) / 3);
   grp.userData.bells = bells;
+  grp.userData.tris = basePos.length * (triOf(bellGeo) + triOf(coreGeo) + 4 * triOf(tentGeo));
   grp.visible = false;
   return grp;
 }
@@ -1443,8 +1447,16 @@ export function spotDebug() {
       };
     })() : null,
     uw: S3.uwInfo || null,
+    boat: {
+      liveryHullHex: S3.boat ? (S3.boat.userData.liveryHullHex ?? BOAT_LIVERY.hullHex) : BOAT_LIVERY.hullHex,
+      defaultHullHex: BOAT_LIVERY.hullHex,
+      defaultTrimHex: BOAT_LIVERY.trimHex,
+      screenBacklit: !!(S3.boat && S3.boat.userData.screenBacklit),
+      pos: S3.boat ? S3.boat.position.toArray().map((v) => Math.round(v * 100) / 100) : null,
+    },
     cues: {
       eagleVis: !!(S3.eagle && S3.eagle.visible),
+      eagleTris: S3.eagle ? (S3.eagle.userData.tris || 0) : 0,
       eaglePos: S3.eagle && S3.eagle.visible ? S3.eagle.position.toArray().map((v) => Math.round(v * 100) / 100) : null,
       eagleScreen: S3.eagle && S3.eagle.visible && S3.lastW > 0 && S3.lastH > 0 ? (() => {
         V.a.copy(S3.eagle.position).project(S3.camera);
@@ -1452,12 +1464,15 @@ export function spotDebug() {
       })() : null,
       schoolPresent: !!S3.school,
       schoolVis: !!(S3.school && S3.school.visible),
+      schoolTris: S3.school ? (S3.school.userData.tris || 0) : 0,
       schoolCycle: S3.schoolCycle,
       hasLedge: S3.water.uniforms.hasLedge.value > 0.5,
       ledgeZ: S3.water.uniforms.hasLedge.value > 0.5 ? Math.round(S3.water.uniforms.ledgeZ.value * 100) / 100 : null,
       jellyVis: !!(S3.jelly && S3.jelly.visible),
       jellyCount: S3.jelly ? S3.jelly.userData.bells.length : 0,
+      jellyTris: S3.jelly ? (S3.jelly.userData.tris || 0) : 0,
       jellyInUw: !!S3.jellyInUw,
+      wildlifeTrisTotal: (S3.eagle ? (S3.eagle.userData.tris || 0) : 0) + (S3.school ? (S3.school.userData.tris || 0) : 0) + (S3.jelly ? (S3.jelly.userData.tris || 0) : 0),
     },
     aimRing: {
       vis: S3.ring.visible,

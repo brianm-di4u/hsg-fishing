@@ -156,12 +156,13 @@ export function drawSpot(ctx, R, SR, dt, opts) {
       ctx.restore();
     }
   }
-  // boat bow and rod
+  // boat bow and rod (unified Navy #1F3F8A + Cream/Silver #F6F3EC/#E8E6DF livery per W3-S1-03 / W2-S2-08)
   const bw = Math.min(R.w * 0.32, 180), bh = Math.min(R.h * 0.18, 110);
   ctx.fillStyle = '#F6F3EC'; ctx.strokeStyle = '#14283A'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(X(0.5), Y(1.0) - bh); ctx.quadraticCurveTo(X(0.5) + bw * 0.5, Y(1.0) - bh * 0.5, X(0.5) + bw * 0.52, Y(1.0) + 4); ctx.lineTo(X(0.5) - bw * 0.52, Y(1.0) + 4); ctx.quadraticCurveTo(X(0.5) - bw * 0.5, Y(1.0) - bh * 0.5, X(0.5), Y(1.0) - bh); ctx.closePath(); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = '#C8452B'; ctx.fillRect(X(0.5) - bw * 0.3, Y(1.0) - bh * 0.35, bw * 0.6, 6);
-  ctx.fillStyle = '#5B4632'; ctx.fillRect(X(0.5) - bw * 0.22, Y(1.0) - bh * 0.25, bw * 0.44, bh * 0.25);
+  ctx.fillStyle = '#1F3F8A'; ctx.fillRect(X(0.5) - bw * 0.32, Y(1.0) - bh * 0.36, bw * 0.64, 7);
+  ctx.fillStyle = '#E8E6DF'; ctx.fillRect(X(0.5) - bw * 0.28, Y(1.0) - bh * 0.28, bw * 0.56, 3);
+  ctx.fillStyle = '#55585C'; ctx.fillRect(X(0.5) - bw * 0.22, Y(1.0) - bh * 0.24, bw * 0.44, bh * 0.24);
   const shakeX = F.fight && F.fight.surgeWindup > 0 && !opts.reduced ? Math.sin(FX.time * 42) * 5 : 0;
   const tip = { x: X(ROD.x) + (F.fight ? (F.fight.rodNow || 0) * 40 : 0) + shakeX, y: Y(ROD.y) - 8 };
   ctx.strokeStyle = '#14283A'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(X(0.5), Y(1.0)); ctx.lineTo(tip.x, tip.y); ctx.stroke();
