@@ -172,11 +172,12 @@ function build(o) {
     for (let i = 0; i < n; i++) {
       const X = rnd(r, X0 + 5, X1 - 5), Z = rnd(r, Z0 + 5, 0); const back = shoreZ(X) - Z; if (back < 6 + r() * 6) continue;
       if ((sc.type === 'riprap' || sc.type === 'tailrace') && back < 130) continue; // the dam face, not forest
-      const y = H(X, Z); const it = { x: X, y: y - 1.0, z: Z, s: 0.8 + r() * 0.6, ry: r() * 6.28 };
+      const y = H(X, Z);
+      const it = { x: X, y: y - 1.0, z: Z, s: 0.8 + r() * 0.6, sx: 0.85 + r() * 0.30, sy: 0.88 + r() * 0.26, sz: 0.85 + r() * 0.30, rx: (r() - 0.5) * 0.11, ry: r() * 6.28, rz: (r() - 0.5) * 0.11 };
       const pick = r() * (winter ? 0.75 : 1); if (pick < 0.5) pines.push({ ...it, c: pineCol() }); else if (pick < 0.9) hards.push({ ...it, c: hardCol() }); else cedars.push({ ...it, y: y - 0.5, s: it.s * 0.8, c: pineCol() });
     }
-    // understory along the bank: dogwood, sumac and young pines
-    for (let i = 0; i < (sc.type === 'riprap' || sc.type === 'tailrace' ? 0 : high ? 260 : 120); i++) { const X = rnd(r, -120, 120); const back = 1.2 + Math.pow(r(), 1.5) * 14; const Z = shoreZ(X) - back; bushes.push({ x: X, y: H(X, Z) - 0.1, z: Z, s: 0.5 + r() * 0.7, sy: 0.7 + r() * 0.5, ry: r() * 6.28, c: o.month <= 4 && o.month >= 3 && back > 6 && r() < 0.2 ? new THREE.Color().setRGB(0.80, 0.72, 0.76, THREE.SRGBColorSpace) : hardCol() }); }
+    // understory along the bank: dogwood, sumac and young pines (3 asymmetric organic shrub variants with anisotropic scale & lean)
+    for (let i = 0; i < (sc.type === 'riprap' || sc.type === 'tailrace' ? 0 : high ? 260 : 120); i++) { const X = rnd(r, -120, 120); const back = 1.2 + Math.pow(r(), 1.5) * 14; const Z = shoreZ(X) - back; bushes.push({ x: X, y: H(X, Z) - 0.1, z: Z, s: 0.5 + r() * 0.7, sx: 0.82 + r() * 0.36, sy: 0.7 + r() * 0.5, sz: 0.82 + r() * 0.36, rx: (r() - 0.5) * 0.11, ry: r() * 6.28, rz: (r() - 0.5) * 0.11, c: o.month <= 4 && o.month >= 3 && back > 6 && r() < 0.2 ? new THREE.Color().setRGB(0.80, 0.72, 0.76, THREE.SRGBColorSpace) : hardCol() }); }
     // rocks along the waterline: dense riprap on dams, scattered elsewhere
     // CD-WF3-05 + W2-S1-04: rock.glb bakes ~0.556 sRGB vertex colors, so 0.68-0.84 sRGB instance tints land final boulders
     // squarely in WF-2's 0.38-0.54 sRGB mid-value band (<= 18% value delta vs bankMat rock 0.40-0.54 sRGB).
@@ -186,7 +187,7 @@ function build(o) {
       const X = rnd(r, -80, 80); const back = rnd(r, -1.5, sc.type === 'riprap' || sc.type === 'tailrace' ? 9 : 3); const Z = shoreZ(X) - back; const y = H(X, Z);
       const g = hasGlbRocks ? (0.68 + r() * 0.16) : (0.40 + r() * 0.12);
       const w = r() * 0.032;
-      rocks.push({ x: X, y: y + 0.05, z: Z, s: 0.35 + r() * 0.6, ry: r() * 6, rx: r(), c: new THREE.Color().setRGB(clamp(g + w, 0, 1), clamp(g, 0, 1), clamp(g - w * 0.5, 0, 1), THREE.SRGBColorSpace), _g: g });
+      rocks.push({ x: X, y: y + 0.05, z: Z, s: 0.35 + r() * 0.6, sx: 0.82 + r() * 0.36, sy: 0.76 + r() * 0.34, sz: 0.82 + r() * 0.36, ry: r() * 6, rx: r(), rz: (r() - 0.5) * 0.4, c: new THREE.Color().setRGB(clamp(g + w, 0, 1), clamp(g, 0, 1), clamp(g - w * 0.5, 0, 1), THREE.SRGBColorSpace), _g: g });
     }
   }
   const hasGlbRocks = !!(MODELS.rocks && MODELS.rocks.length);
@@ -230,7 +231,7 @@ function build(o) {
         if (r() < 0.6) continue;
       }
       const ty = meshY - 1.8; // embed DEM tree trunks -1.8 m into actual rendered terrain surface
-      const it = { x: X, y: ty, z: Z, s: 1.1 + r() * 0.8, ry: r() * 6.28 };
+      const it = { x: X, y: ty, z: Z, s: 1.1 + r() * 0.8, sx: 0.86 + r() * 0.28, sy: 0.88 + r() * 0.26, sz: 0.86 + r() * 0.28, rx: (r() - 0.5) * 0.11, ry: r() * 6.28, rz: (r() - 0.5) * 0.11 };
       groundingInfo.demTrees++;
       if (ty - meshY > groundingInfo.maxTreeFloat) groundingInfo.maxTreeFloat = ty - meshY;
       if (r() < 0.55) pines.push({ ...it, c: pineCol() }); else hards.push({ ...it, c: hardCol() });
@@ -254,30 +255,52 @@ function build(o) {
   if (cedars.length) trees.add(scatter(cg, fol, cedars));
   let bushInfo = null;
   if (bushes.length) {
-    const bg2 = bushGeo();
-    const bp = bg2.attributes.position;
-    let sumR = 0, sumR2 = 0;
-    for (let i = 0; i < bp.count; i++) {
-      const rr = Math.hypot(bp.getX(i), bp.getY(i) - 0.45, bp.getZ(i));
-      sumR += rr; sumR2 += rr * rr;
-    }
-    const meanR = sumR / Math.max(1, bp.count);
-    const stdR = Math.sqrt(Math.max(0, sumR2 / Math.max(1, bp.count) - meanR * meanR));
-    bushInfo = { tris: Math.round((bg2.index ? bg2.index.count : bp.count) / 3), radialCv: Math.round((stdR / Math.max(1e-4, meanR)) * 1000) / 1000, count: bushes.length };
-    trees.add(scatter(bg2, fol, bushes));
+    const bGeos = [bushGeo(0), bushGeo(1), bushGeo(2)];
+    let maxTris = 0, minCv = 99;
+    bGeos.forEach((bg2, vi) => {
+      const bp = bg2.attributes.position;
+      let sumR = 0, sumR2 = 0;
+      for (let i = 0; i < bp.count; i++) {
+        const rr = Math.hypot(bp.getX(i), bp.getY(i) - 0.45, bp.getZ(i));
+        sumR += rr; sumR2 += rr * rr;
+      }
+      const meanR = sumR / Math.max(1, bp.count);
+      const stdR = Math.sqrt(Math.max(0, sumR2 / Math.max(1, bp.count) - meanR * meanR));
+      const cv = stdR / Math.max(1e-4, meanR);
+      const tris = Math.round((bg2.index ? bg2.index.count : bp.count) / 3);
+      if (tris > maxTris) maxTris = tris;
+      if (cv < minCv) minCv = cv;
+      const slice = bushes.filter((_, k) => k % 3 === vi);
+      if (slice.length) trees.add(scatter(bg2, fol, slice));
+      else bg2.dispose();
+    });
+    bushInfo = { variants: 3, tris: maxTris, radialCv: Math.round(minCv * 1000) / 1000, count: bushes.length };
   }
-  const houseG = houseGeo(); houseG.computeBoundingBox();
-  groundingInfo.houseSkirtMinY = houseG.boundingBox ? Math.round(houseG.boundingBox.min.y * 100) / 100 : 0;
-  if (houses.length) trees.add(scatter(houseG, new THREE.MeshLambertMaterial({ vertexColors: true }), houses));
-  else houseG.dispose();
+  const hGeos = [houseGeo(0), houseGeo(1), houseGeo(2)];
+  let houseWorstMinY = -99, houseMaxTris = 0;
+  const houseMat = houses.length ? new THREE.MeshLambertMaterial({ vertexColors: true }) : null;
+  hGeos.forEach((hg2, vi) => {
+    hg2.computeBoundingBox();
+    const minY = hg2.boundingBox ? hg2.boundingBox.min.y : 0;
+    if (minY > houseWorstMinY) houseWorstMinY = minY;
+    const tris = Math.round((hg2.index ? hg2.index.count : hg2.attributes.position.count) / 3);
+    if (tris > houseMaxTris) houseMaxTris = tris;
+    const slice = houses.filter((_, k) => k % 3 === vi);
+    if (slice.length) trees.add(scatter(hg2, houseMat, slice));
+    else hg2.dispose();
+  });
+  groundingInfo.houseSkirtMinY = Math.round(houseWorstMinY * 100) / 100;
+  groundingInfo.houseVariants = 3;
+  groundingInfo.houseMaxTris = houseMaxTris;
   if (rocks.length) { const rg = MODELS.rocks && MODELS.rocks.length ? MODELS.rocks : [rockGeo(3)]; const rm = new THREE.MeshLambertMaterial({ vertexColors: true }); rg.forEach((g, i) => trees.add(scatter(g, rm, rocks.filter((_, k) => k % rg.length === i)))); }
   scene.add(trees);
   // ---- cover from the sim's scene (partitioned into live coverAbove & coverSubmerged groups per W3-P-N02) ----
   const rawAbove = new THREE.Group();
   const rawSubmerged = new THREE.Group();
   const bark = new THREE.MeshLambertMaterial({ color: 0x5b4632 });
+  let brushCedarG = null, brushMat = null, brushTipMat = null, brushTwigG = null, brushCedarGeosBuilt = 0;
   const lampAnchors = [], poolAnchors = [], pointAnchors = [], duskMats = [], dockEaves = [];
-  const coverInfo = { docks: [], flankingWidths: [], laydowns: [], brushes: [] };
+  const coverInfo = { docks: [], flankingWidths: [], laydowns: [], brushes: [], brushCedarGeosBuilt: 0 };
   for (const k of sc.cover) {
     if (k.k === 'dock') {
       const [X] = toW(k.x, 0);
@@ -312,10 +335,14 @@ function build(o) {
     else if (k.k === 'stump') { const [X, Z] = toW(k.x, k.y); const d = bedDepth(X, Z); const s = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, d + 0.35, 7), bark); s.position.set(X, -d + (d + 0.35) / 2, Z); rawSubmerged.add(s); }
     else if (k.k === 'brush') {
       const [X, Z] = toW(k.x, k.y); const d = bedDepth(X, Z); const pile = new THREE.Group(); const ks = clamp((d - 1) / 3.2, 0.15, 1);
-      const bMat = new THREE.MeshLambertMaterial({ color: 0x7a6e58 });
-      for (let i = 0; i < 9; i++) { const c = new THREE.Mesh(cedarGeo(), bMat); c.scale.setScalar((0.4 + r() * 0.35) * ks); c.rotation.set(rnd(r, 1.2, 1.9), r() * 6.28, rnd(r, -0.4, 0.4)); c.position.set(rnd(r, -2, 2), 0.4, rnd(r, -2, 2)); pile.add(c); }
+      if (!brushCedarG) {
+        brushCedarG = cedarGeo(); brushCedarGeosBuilt++;
+        brushMat = new THREE.MeshLambertMaterial({ color: 0x7a6e58 });
+        brushTipMat = new THREE.MeshLambertMaterial({ color: 0x7d7364 });
+        brushTwigG = new THREE.CylinderGeometry(0.014, 0.03, 0.52, 4);
+      }
+      for (let i = 0; i < 9; i++) { const c = new THREE.Mesh(brushCedarG, brushMat); c.scale.setScalar((0.4 + r() * 0.35) * ks); c.rotation.set(rnd(r, 1.2, 1.9), r() * 6.28, rnd(r, -0.4, 0.4)); c.position.set(rnd(r, -2, 2), 0.4, rnd(r, -2, 2)); pile.add(c); }
       // 3 emergent weathered cedar tips (0.15..0.35 m grazing/above y=0) telegraphing submerged brush snags
-      const tipMat = new THREE.MeshLambertMaterial({ color: 0x7d7364 });
       const nTips = 3; let maxTipY = -99;
       for (let i = 0; i < nTips; i++) {
         const topY = 0.17 + r() * 0.16;
@@ -326,11 +353,11 @@ function build(o) {
         const tx = Math.cos(ang) * rad, tz = Math.sin(ang) * rad;
         const lean = 0.12 + r() * 0.14;
         const cy = d + topY - (h * 0.5) * Math.cos(lean);
-        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.072, h, 5), tipMat);
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.072, h, 5), brushTipMat);
         stem.position.set(tx, cy, tz);
         stem.rotation.set(Math.sin(ang) * lean, ang, -Math.cos(ang) * lean);
         pile.add(stem);
-        const twig = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.03, 0.52, 4), tipMat);
+        const twig = new THREE.Mesh(brushTwigG, brushTipMat);
         twig.position.set(tx + Math.cos(ang + 1.1) * 0.16, d + topY - 0.14, tz + Math.sin(ang + 1.1) * 0.16);
         twig.rotation.set(0.55, ang + 1.1, 0.65);
         pile.add(twig);
@@ -364,17 +391,20 @@ function build(o) {
     for (const d of nearDocks.slice(0, 4)) poolAnchors.push([d.x, d.y, d.z, 14]);
     for (const d of nearDocks.slice(0, 2)) pointAnchors.push({ x: d.x, y: 2.85, z: d.z + 0.7, dist: 24, decay: 1.5, peak: 16 });
   }
-  // merge static cover by material bucket (1 vertex-colored + up to 3 shared RepeatWrapping textured buckets => <= 4 static cover draw calls per CD-WF3-02).
-  const coverBatches = { drawCalls: 0, buckets: [], sharedTextures: 0 };
+  coverInfo.brushCedarGeosBuilt = brushCedarGeosBuilt;
+  // merge static cover by material bucket (1 vertex-colored + up to 4 shared RepeatWrapping textured buckets => <= 4 static cover draw calls per CD-WF3-02).
+  const coverBatches = { drawCalls: 0, buckets: [], sharedTextures: 0, unmergedTextured: 0, macroVariation: false };
   const cover = new THREE.Group(); cover.name = 'cover';
   const coverAbove = new THREE.Group(); coverAbove.name = 'coverAbove';
   const coverSubmerged = new THREE.Group(); coverSubmerged.name = 'coverSubmerged';
   {
     const stex = shoreTextures();
+    const isDamSpot = sc.type === 'tailrace' || sc.type === 'riprap';
     const mergePart = (raw, dst, isAbove) => {
       const keep = [];
       raw.traverse((obj) => { if (obj.isMesh && obj.material && obj.material.map) keep.push(obj); if (obj.isInstancedMesh) keep.push(obj); });
       keep.forEach((obj) => { obj.updateMatrixWorld(true); const m = obj.matrixWorld.clone(); obj.parent.remove(obj); m.decompose(obj.position, obj.quaternion, obj.scale); });
+      coverBatches.unmergedTextured += keep.filter((obj) => !obj.isInstancedMesh).length;
       const merged = geoFromScene(raw, (obj) => !obj.isInstancedMesh && !obj.userData.texBucket);
       if (merged) {
         const mMat = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -383,16 +413,27 @@ function build(o) {
         coverBatches.buckets.push('vertex');
         if (isAbove && sc.type === 'docks') duskMats.push({ mat: mMat, high: 0.03, low: 0.09 });
       }
-      for (const bName of ['cedar', 'roof', 'concrete']) {
+      for (const bName of ['cedar', 'roof', 'concrete', 'riprap']) {
         const gB = geoFromScene(raw, (obj) => !obj.isInstancedMesh && obj.userData.texBucket === bName);
         if (!gB) continue;
         const tex = stex[bName];
         const bMat = new THREE.MeshLambertMaterial({ map: tex, vertexColors: true });
+        if (bName === 'riprap') {
+          bMat.userData.macroVariation = true;
+          coverBatches.macroVariation = true;
+          bMat.onBeforeCompile = (sh) => {
+            sh.vertexShader = 'varying vec3 vRipW;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvRipW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+            sh.fragmentShader = 'varying vec3 vRipW;\nfloat rh2(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }\nfloat rn2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(rh2(i),rh2(i+vec2(1,0)),f.x), mix(rh2(i+vec2(0,1)),rh2(i+vec2(1,1)),f.x), f.y); }\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+              float ripMac = rn2(vRipW.xz * 0.045) * 0.65 + rn2(vRipW.xz * 0.13 + 7.1) * 0.35;
+              diffuseColor.rgb *= mix(0.84, 1.14, ripMac);`);
+          };
+        }
         dst.add(new THREE.Mesh(gB, bMat));
         coverBatches.drawCalls++;
         coverBatches.buckets.push(bName);
         if (tex && tex.userData && tex.userData.shared === true && !tex.userData.own) coverBatches.sharedTextures++;
         if (isAbove && sc.type === 'docks') duskMats.push({ mat: bMat, high: 0.03, low: 0.09 });
+        if (isAbove && isDamSpot && bName === 'concrete') duskMats.push({ mat: bMat, high: 0.05, low: 0.10 });
       }
       keep.forEach((obj) => dst.add(obj));
       disposeTree(raw);
@@ -586,18 +627,15 @@ function damFace(lakeId, sc, shoreZ, lightsOut) {
   const z = shoreZ(0);
   const kind = sc.type === 'tailrace' ? 'gravity' : { catherine: 'buttress', hamilton: 'gravity', ouachita: 'earth', degray: 'earth' }[lakeId];
   if (kind === 'earth') {
-    // Scenic earth embankment: toe at z - 44 m, soft warm-grey shale/novaculite riprap face sloping back to grassy crest road at z - 100 m (h = 12.6 m)
-    const riprapStrokeAlpha = 0.16;
-    const cv = document.createElement('canvas'); cv.width = cv.height = 256; const x = cv.getContext('2d'); x.fillStyle = '#7e7970'; x.fillRect(0, 0, 256, 256);
-    let sd = 7; const rr = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
-    for (let i = 0; i < 360; i++) { const g0 = Math.round(108 + rr() * 44); x.fillStyle = `rgb(${g0 + 5},${g0},${g0 - 6})`; x.beginPath(); x.ellipse(rr() * 256, rr() * 256, 7 + rr() * 9, 4.5 + rr() * 6, rr() * 3, 0, 7); x.fill(); x.strokeStyle = `rgba(46,42,36,${riprapStrokeAlpha})`; x.lineWidth = 0.9; x.stroke(); }
-    const tex = new THREE.CanvasTexture(cv); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(36, 4); tex.colorSpace = THREE.SRGBColorSpace; tex.userData.own = true;
+    // Scenic earth embankment: toe at z - 44 m, shared soft_novaculite_riprap texture (reduced tiling + world-space macro-variation shader)
+    const stex = shoreTextures();
+    const riprapStrokeAlpha = stex.riprap.userData.strokeAlpha ?? 0.16;
     if (lightsOut) lightsOut.riprapStrokeAlpha = riprapStrokeAlpha;
     const zToe = z - 44, zCrest = z - 100, hCrest = 12.6;
     const slopeLen = Math.hypot(zToe - zCrest, hCrest + 2);
     const slopeAng = Math.atan2(hCrest + 2, zToe - zCrest); // +angle tilts front (+Z) down into water & faces sun
-    const slope = new THREE.Mesh(new THREE.BoxGeometry(620, 0.8, slopeLen), new THREE.MeshLambertMaterial({ map: tex, emissive: 0x1e1c19 }));
-    slope.rotation.x = slopeAng; slope.position.set(0, (hCrest - 2) * 0.5, (zToe + zCrest) * 0.5); g.add(slope);
+    const slope = new THREE.Mesh(boxUV(new THREE.BoxGeometry(620, 0.8, slopeLen), 620, 0.8, slopeLen, 22, 12), new THREE.MeshLambertMaterial({ color: 0xe6e1d8 }));
+    slope.rotation.x = slopeAng; slope.position.set(0, (hCrest - 2) * 0.5, (zToe + zCrest) * 0.5); slope.userData.texBucket = 'riprap'; g.add(slope);
     const fill = new THREE.Mesh(new THREE.BoxGeometry(620, hCrest + 2, 16), new THREE.MeshLambertMaterial({ color: 0x7b756b }));
     fill.position.set(0, (hCrest - 2) * 0.5, zCrest - 6); g.add(fill);
     const top = new THREE.Mesh(new THREE.BoxGeometry(620, 1.4, 12), new THREE.MeshLambertMaterial({ color: 0x7d8c52, emissive: 0x1a1f10 })); top.position.set(0, hCrest - 0.5, zCrest); g.add(top);
@@ -605,10 +643,10 @@ function damFace(lakeId, sc, shoreZ, lightsOut) {
     const rail = new THREE.Mesh(new THREE.BoxGeometry(620, 0.22, 0.2), new THREE.MeshLambertMaterial({ color: 0xd8d4cc, emissive: 0x303030 })); rail.position.set(0, hCrest + 0.95, zCrest + 2.8); g.add(rail);
     for (let i = -40; i <= 40; i++) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.9, 0.16), rail.material); post.position.set(i * 7, hCrest + 0.6, zCrest + 2.8); g.add(post); }
     // Gated spillway + intake tower centered inside X in [-28, +28] so both frame cleanly on desktop & 390x844 mobile
-    const spill = new THREE.Group(); const conc = new THREE.MeshLambertMaterial({ color: 0xd9d4c8, emissive: 0x222220 });
-    const sw = new THREE.Mesh(new THREE.BoxGeometry(28, hCrest + 2.4, 14), conc); sw.position.set(-4, (hCrest - 2.4) * 0.5, 0); spill.add(sw);
+    const spill = new THREE.Group(); const conc = new THREE.MeshLambertMaterial({ color: 0xd9d4c8 });
+    const sw = new THREE.Mesh(boxUV(new THREE.BoxGeometry(28, hCrest + 2.4, 14), 28, hCrest + 2.4, 14, 12, 8), conc); sw.position.set(-4, (hCrest - 2.4) * 0.5, 0); sw.userData.texBucket = 'concrete'; spill.add(sw);
     for (let k = -2; k <= 2; k++) { const gate = new THREE.Mesh(new THREE.BoxGeometry(4.2, 4.6, 0.8), new THREE.MeshLambertMaterial({ color: 0x5c5a55 })); gate.position.set(-4 + k * 5.2, hCrest - 2.6, 7.2); spill.add(gate); }
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(6.8, hCrest + 2.8, 6.8), conc); tower.position.set(19, (hCrest - 1.2) * 0.5, -2); spill.add(tower);
+    const tower = new THREE.Mesh(boxUV(new THREE.BoxGeometry(6.8, hCrest + 2.8, 6.8), 6.8, hCrest + 2.8, 6.8, 6, 8), conc); tower.position.set(19, (hCrest - 1.2) * 0.5, -2); tower.userData.texBucket = 'concrete'; spill.add(tower);
     const cap = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.7, 7.6), dark); cap.position.set(19, hCrest + 1.1, -2); spill.add(cap);
     spill.position.set(0, 0, zCrest + 22); g.add(spill);
     if (lightsOut) {
@@ -619,22 +657,15 @@ function damFace(lakeId, sc, shoreZ, lightsOut) {
       lightsOut.pointAnchors.push({ x: -14, y: 6, z: z - 10, dist: 46, decay: 1.5, peak: 14 }, { x: 14, y: 6, z: z - 10, dist: 46, decay: 1.5, peak: 14 });
     }
   } else {
-    // Concrete gravity (Carpenter) or Ambursen buttress (Remmel) pulled back to scenic standoffs for >= 25% sky clearance
+    // Concrete gravity (Carpenter) or Ambursen buttress (Remmel) merged into shared form-board concrete bucket (<= 2 static draw calls)
     const tail = sc.type === 'tailrace';
-    // weathered concrete: form-board pour lines, vertical streaks, a dark wet band at the bottom
-    const cc = document.createElement('canvas'); cc.width = 256; cc.height = 256; const cx = cc.getContext('2d');
-    cx.fillStyle = '#a49e92'; cx.fillRect(0, 0, 256, 256); let sd2 = 11; const rr2 = () => ((sd2 = (sd2 * 16807) % 2147483647) / 2147483647);
-    for (let i = 0; i < 60; i++) { cx.fillStyle = `rgba(${rr2() < 0.5 ? '60,55,48' : '200,196,186'},${0.05 + rr2() * 0.12})`; cx.fillRect(rr2() * 256, 0, 2 + rr2() * 10, 256); }
-    cx.fillStyle = 'rgba(46,42,36,0.20)'; for (let y = 0; y < 256; y += 32) cx.fillRect(0, y, 256, 2);
-    const ctex = new THREE.CanvasTexture(cc); ctex.wrapS = ctex.wrapT = THREE.RepeatWrapping; ctex.repeat.set(16, 2); ctex.colorSpace = THREE.SRGBColorSpace; ctex.userData.own = true;
-    const concM = new THREE.MeshLambertMaterial({ map: ctex, color: 0xd8d2c6 });
-    if (lightsOut) lightsOut.duskMats.push({ mat: concM, high: 0.05, low: 0.10 });
+    const concM = new THREE.MeshLambertMaterial({ color: 0xd8d2c6 });
     if (kind === 'buttress' && !tail) { // Ambursen flat-slab deck: sunlit concrete slab sloping up and away from water
       const h = 9.4, zw = z - 36, zCrest = zw - 28;
       const deckLen = Math.hypot(zw - zCrest, h + 2);
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(280, 0.9, deckLen), concM);
-      deck.rotation.x = Math.atan2(h + 2, zw - zCrest); deck.position.set(0, (h - 2) * 0.5, (zw + zCrest) * 0.5); g.add(deck);
-      const walk = new THREE.Mesh(new THREE.BoxGeometry(280, 1.2, 3.2), concM); walk.position.set(0, h - 0.4, zCrest); g.add(walk);
+      const deck = new THREE.Mesh(boxUV(new THREE.BoxGeometry(280, 0.9, deckLen), 280, 0.9, deckLen, 16, 10), concM);
+      deck.rotation.x = Math.atan2(h + 2, zw - zCrest); deck.position.set(0, (h - 2) * 0.5, (zw + zCrest) * 0.5); deck.userData.texBucket = 'concrete'; g.add(deck);
+      const walk = new THREE.Mesh(boxUV(new THREE.BoxGeometry(280, 1.2, 3.2), 280, 1.2, 3.2, 16, 4), concM); walk.position.set(0, h - 0.4, zCrest); walk.userData.texBucket = 'concrete'; g.add(walk);
       for (let i = -13; i <= 13; i++) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.9, 0.25), dark); post.position.set(i * 10, h + 0.55, zCrest + 1.2); g.add(post); }
       if (lightsOut) {
         lightsOut.info = { kind: 'buttress', crestY: h, maxTopY: h + 1.0, crestZ: zCrest + 1.2, spillwayXRange: null };
@@ -645,13 +676,16 @@ function damFace(lakeId, sc, shoreZ, lightsOut) {
       }
     } else {
       const h = 9.0, zw = z - 60;
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(280, h + 4, 6), concM); wall.position.set(0, (h - 4) * 0.5, zw); g.add(wall);
+      const wall = new THREE.Mesh(boxUV(new THREE.BoxGeometry(280, h + 4, 6), 280, h + 4, 6, 17.5, 6.5, true), concM); wall.position.set(0, (h - 4) * 0.5, zw); wall.userData.texBucket = 'concrete'; g.add(wall);
+      const pierGeo = boxUV(new THREE.BoxGeometry(1.5, 2.8, 6.2), 1.5, 2.8, 6.2, 4, 4);
+      const gateGeo = new THREE.BoxGeometry(7.3, 3.0, 0.6);
       for (let i = -6; i <= 6; i++) {
-        const pier = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.8, 6.2), concM); pier.position.set(i * 9, h + 0.0, zw); g.add(pier);
-        const gate = new THREE.Mesh(new THREE.BoxGeometry(7.3, 3.0, 0.6), dark); gate.position.set(i * 9 + 4.5, h - 1.2, zw + 3.1); g.add(gate);
+        const pier = new THREE.Mesh(pierGeo, concM); pier.position.set(i * 9, h + 0.0, zw); pier.userData.texBucket = 'concrete'; g.add(pier);
+        const gate = new THREE.Mesh(gateGeo, dark); gate.position.set(i * 9 + 4.5, h - 1.2, zw + 3.1); g.add(gate);
       }
       if (tail) {
-        for (let i = 0; i < 5; i++) { const ot = new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.4, 1.2), dark); ot.position.set(-24 + i * 12, 1.4, zw + 3.3); g.add(ot); }
+        const otGeo = new THREE.BoxGeometry(5.2, 3.4, 1.2);
+        for (let i = 0; i < 5; i++) { const ot = new THREE.Mesh(otGeo, dark); ot.position.set(-24 + i * 12, 1.4, zw + 3.3); g.add(ot); }
       }
       if (lightsOut) {
         lightsOut.info = { kind: tail ? 'tailrace' : 'gravity', crestY: h, maxTopY: h + 1.4, crestZ: zw + 3.0, spillwayXRange: [-54, 54] };
@@ -1418,6 +1452,33 @@ export function spotDebug() {
       undersideLift: (S3.fol && S3.fol.userData.undersideLift) || 0,
       bush: S3.bushInfo || null,
     },
+    modularKit: (() => {
+      let instCount = 0, negDet = 0, anisoCount = 0, leanCount = 0;
+      const m4 = new THREE.Matrix4(), p0 = new THREE.Vector3(), q0 = new THREE.Quaternion(), s0 = new THREE.Vector3(), e0 = new THREE.Euler();
+      S3.trees.traverse((o) => {
+        if (!o.isInstancedMesh || !o.count) return;
+        const n = Math.min(o.count, 40);
+        for (let i = 0; i < n; i++) {
+          o.getMatrixAt(i, m4);
+          instCount++;
+          if (m4.determinant() <= 0) negDet++;
+          m4.decompose(p0, q0, s0);
+          if (Math.abs(s0.x - s0.z) > 0.015 || Math.abs(s0.x - s0.y) > 0.015) anisoCount++;
+          e0.setFromQuaternion(q0, 'YXZ');
+          if (Math.abs(e0.x) > 0.005 || Math.abs(e0.z) > 0.005) leanCount++;
+        }
+      });
+      return {
+        bushVariants: S3.bushInfo ? S3.bushInfo.variants : 0,
+        houseVariants: S3.groundingInfo ? (S3.groundingInfo.houseVariants || 0) : 0,
+        houseMaxTris: S3.groundingInfo ? (S3.groundingInfo.houseMaxTris || 0) : 0,
+        brushCedarGeosBuilt: S3.coverInfo ? (S3.coverInfo.brushCedarGeosBuilt || 0) : 0,
+        instChecked: instCount,
+        negDetCount: negDet,
+        anisoCount,
+        leanCount,
+      };
+    })(),
     rod: {
       blankHex: S3.rod.userData.blankMat ? S3.rod.userData.blankMat.color.getHex(THREE.SRGBColorSpace) : null,
       gripHex: S3.rod.userData.gripMat ? S3.rod.userData.gripMat.color.getHex(THREE.SRGBColorSpace) : null,

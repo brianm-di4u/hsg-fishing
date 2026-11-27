@@ -235,14 +235,15 @@ export const tests = [
       t.expect(s.gfx.gpuStats.rtDisposed >= statsBeforeExit.rtDisposed + 1, 'scene exit disposed reflection RT');
       t.expect(s.gfx.gpuStats.ownTexDisposed >= statsBeforeExit.ownTexDisposed + 2, 'scene exit disposed per-spot shTex and bedTex');
       const stN = s.gfx.shared.shoreTex ? s.gfx.shared.shoreTex.count : 0;
-      t.expect(s.gfx.shared.shoreTex && s.gfx.shared.shoreTex.allShared && stN === 3, `CD-WF3-02/04: 3 shared procedural shore textures cached (${JSON.stringify(s.gfx.shared.shoreTex)})`);
+      t.expect(s.gfx.shared.shoreTex && s.gfx.shared.shoreTex.allShared && stN === 4, `CD-WF3-02/04: 4 shared procedural shore textures cached (${JSON.stringify(s.gfx.shared.shoreTex)})`);
       t.expect(s.gfx.mem.textures <= memMap0.textures + 1 + stN, `after exiting spot 1, GPU textures (${s.gfx.mem.textures}) returned to map baseline + cached fishTex + shared shoreTex (${memMap0.textures + 1 + stN})`);
 
-      // Spot 2 (concrete damFace ctex) & Spot 3 on Lake Hamilton
+      // Spot 2 (concrete damFace now merged into shared concrete bucket) & Spot 3 on Lake Hamilton
       const statsBeforeDamC = { ...s.gfx.gpuStats };
       await fishAt(t, 'h-riprap'); await t.waitFrames(3); await t.game('act', 'leave'); await t.waitFrames(2);
       s = await t.state();
-      t.expect(s.gfx.gpuStats.ownTexDisposed >= statsBeforeDamC.ownTexDisposed + 3, `concrete dam spot disposed shTex, bedTex, and damFace ctex (${s.gfx.gpuStats.ownTexDisposed - statsBeforeDamC.ownTexDisposed})`);
+      t.expect(s.gfx.gpuStats.ownTexDisposed >= statsBeforeDamC.ownTexDisposed + 2, `concrete dam spot disposed per-spot shTex & bedTex while keeping shared concrete texture (${s.gfx.gpuStats.ownTexDisposed - statsBeforeDamC.ownTexDisposed})`);
+      t.equal(s.gfx.gpuStats.sharedDisposed, 0, 'concrete dam spot exit disposed zero shared textures');
       await fishAt(t, 'h-garvan'); await t.waitFrames(3); await t.game('act', 'leave'); await t.waitFrames(2);
 
       // Lake switch 1: Hamilton -> Ouachita (exercises map3d dropMap() -> disposeTree())
@@ -251,11 +252,12 @@ export const tests = [
       s = await t.state();
       t.equal(s.gfx.gpuStats.sharedDisposed, 0, 'lake switch 1 (map3d dropMap) disposed zero shared resources');
 
-      // Spot 4 (earth damFace tex) & Spot 5 on Lake Ouachita
+      // Spot 4 (earth damFace now merged into shared riprap & concrete buckets) & Spot 5 on Lake Ouachita
       const statsBeforeDamE = { ...s.gfx.gpuStats };
       await fishAt(t, 'o-dam'); await t.waitFrames(3); await t.game('act', 'leave'); await t.waitFrames(2);
       s = await t.state();
-      t.expect(s.gfx.gpuStats.ownTexDisposed >= statsBeforeDamE.ownTexDisposed + 3, `earth dam spot disposed shTex, bedTex, and damFace riprap tex (${s.gfx.gpuStats.ownTexDisposed - statsBeforeDamE.ownTexDisposed})`);
+      t.expect(s.gfx.gpuStats.ownTexDisposed >= statsBeforeDamE.ownTexDisposed + 2, `earth dam spot disposed per-spot shTex & bedTex while keeping shared riprap/concrete textures (${s.gfx.gpuStats.ownTexDisposed - statsBeforeDamE.ownTexDisposed})`);
+      t.equal(s.gfx.gpuStats.sharedDisposed, 0, 'earth dam spot exit disposed zero shared textures');
       await fishAt(t, 'o-upper'); await t.waitFrames(3); await t.game('act', 'leave'); await t.waitFrames(2);
 
       // Lake switch 2: Ouachita -> Hamilton
@@ -275,7 +277,7 @@ export const tests = [
 
       t.equal(s.gfx.gpuStats.sharedDisposed, 0, 'zero shared MODELS/lakeRes/fishTexture resources disposed across 6 spots + 2 lake switches');
       t.expect(s.gfx.gpuStats.rtDisposed >= 6, `all reflection RTs disposed across switches (${s.gfx.gpuStats.rtDisposed})`);
-      t.expect(s.gfx.gpuStats.ownTexDisposed >= 14, `all per-spot owned textures disposed (${s.gfx.gpuStats.ownTexDisposed})`);
+      t.expect(s.gfx.gpuStats.ownTexDisposed >= 12, `all per-spot owned textures disposed (${s.gfx.gpuStats.ownTexDisposed})`);
       t.expect(s.gfx.shared.lakeRes.allShared, 'all cached lakeRes textures remain shared');
       const ftEnd = s.gfx.shared.fishTex.entries.largemouth;
       t.expect(!!ftEnd && ftEnd.shared === true && ftEnd.own === false, 'cached fishTexture(largemouth) survived all switches intact');
@@ -284,9 +286,9 @@ export const tests = [
       for (const k of ['pine', 'oak', 'oak_bare', 'cedar', 'rock0', 'rock1', 'rock2']) {
         t.expect(mEnd.geoms[k] === true, `MODELS.${k} survived all switches intact`);
       }
-      // GPU memory invariance: +4 max textures for the second cached lakeRes(ouachita), zero monotonic leak
+      // GPU memory invariance: +4 for second cached lakeRes(ouachita) + 1 for lazily GPU-uploaded 4th shared shoreTex (riprap on o-dam), zero monotonic leak
       t.log(`GPU mem: map0=${JSON.stringify(memMap0)}, spot1=${JSON.stringify(memSpot1)}, spot6=${JSON.stringify(s.gfx.mem)}, stats=${JSON.stringify(s.gfx.gpuStats)}`);
-      t.expect(s.gfx.mem.textures <= memSpot1.textures + 4, `GPU texture count bounded across 6 spots + 2 lakes (${s.gfx.mem.textures} <= ${memSpot1.textures + 4})`);
+      t.expect(s.gfx.mem.textures <= memSpot1.textures + 5, `GPU texture count bounded across 6 spots + 2 lakes (${s.gfx.mem.textures} <= ${memSpot1.textures + 5})`);
       t.expect(s.gfx.mem.geometries <= memSpot1.geometries + 2, `GPU geometry count bounded across 6 spots + 2 lakes (${s.gfx.mem.geometries} <= ${memSpot1.geometries + 2})`);
 
       varied(t, await t.shot('56-gpu-survival', { wait: false }), 'spot 6 fight after 6-spot + 2-lake switches');
@@ -1191,6 +1193,58 @@ export const tests = [
       t.equal(s.gfx.gpuStats.sharedDisposed, sharedBefore, 'tier rescale disposed zero shared textures');
       await t.game('setState', { settings: { graphics: 'auto' } });
       await t.game('resume');
+    },
+  },
+  {
+    name: 'Modular kit economy: 4 shared shore textures, merged dam/dock buckets, 3 bush/house variants, anisotropic scatter, and shared brush cedar (W3-S4-02)',
+    async run(t) {
+      // 1. Hamilton Docks: 4 shared procedural textures cached, <= 4 static cover draw calls, 0 unmerged textured meshes, 3 bush & 3 house variants, positive anisotropic scatter with lean
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'stained' } });
+      await ready3d(t);
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(3);
+      let s = await t.state();
+      const st = s.gfx.shared.shoreTex;
+      t.expect(!!st && st.count === 4 && st.allShared && ['cedar', 'roof', 'concrete', 'riprap'].every((k) => st.keys.includes(k)), `4 shared procedural shore textures cached (${JSON.stringify(st)})`);
+      const cbDock = s.gfx.spot.coverBatches;
+      t.expect(cbDock.drawCalls >= 3 && cbDock.drawCalls <= 4 && cbDock.unmergedTextured === 0, `h-docks merges all textured boathouses/seawalls into <= 4 draw calls with 0 unmerged textured meshes (${JSON.stringify(cbDock)})`);
+      const mk = s.gfx.spot.modularKit;
+      t.equal(mk.bushVariants, 3, '3 asymmetric organic bush variants');
+      t.equal(mk.houseVariants, 3, '3 skirted lake-house configs');
+      t.expect(mk.houseMaxTris > 0 && mk.houseMaxTris <= 80, `each skirted lake-house variant stays <= 80 tris (${mk.houseMaxTris})`);
+      t.expect(s.gfx.spot.grounding.houseSkirtMinY <= -3.95, `all 3 house variants include 4.0 m foundation skirt (${s.gfx.spot.grounding.houseSkirtMinY})`);
+      t.expect(mk.instChecked >= 20 && mk.negDetCount === 0, `CD-WF3-04: zero negative-scale mirrored InstancedMesh matrices (${mk.negDetCount}/${mk.instChecked})`);
+      t.expect(mk.anisoCount >= 10 && mk.leanCount >= 10, `scatter() applies anisotropic (sx,sy,sz) and +-4 deg (rx,rz) lean (aniso=${mk.anisoCount}, lean=${mk.leanCount})`);
+
+      // 2. Submerged brush spot (h-hatch): reuses ONE shared cedarGeo() across all brush piles (not 9 per pile)
+      await t.game('act', 'leave');
+      await fishAt(t, 'h-hatch');
+      await t.waitFrames(3);
+      s = await t.state();
+      t.expect(s.gfx.spot.coverInfo.brushes.length >= 2, 'h-hatch has >= 2 brush piles');
+      t.equal(s.gfx.spot.modularKit.brushCedarGeosBuilt, 1, 'brush piles reuse ONE cedarGeo() instead of 9 throwaway geometries per pile');
+
+      // 3. Earth dam (Blakely Mountain Dam o-dam): shared soft_novaculite_riprap + concrete buckets merged <= 4 draw calls, stroke alpha <= 0.18, world-space shader macro-variation
+      await quick(t, { lake: 'ouachita', month: 1, hour: 11 * 60, weather: { sky: 'rain' } });
+      await ready3d(t);
+      await fishAt(t, 'o-dam');
+      await t.waitFrames(3);
+      s = await t.state();
+      const cbEarth = s.gfx.spot.coverBatches;
+      t.expect(cbEarth.drawCalls >= 2 && cbEarth.drawCalls <= 4 && cbEarth.unmergedTextured === 0, `earth dam merges into <= 4 static draw calls (${JSON.stringify(cbEarth)})`);
+      t.expect(cbEarth.buckets.includes('riprap') && cbEarth.buckets.includes('concrete'), `earth dam uses shared riprap & concrete buckets (${JSON.stringify(cbEarth.buckets)})`);
+      t.equal(cbEarth.macroVariation, true, 'earth dam riprap bucket applies world-space shader macro-variation');
+      t.expect(s.gfx.spot.riprap.damRiprapStrokeAlpha <= 0.18, `riprap stroke alpha softened <= 0.18 (${s.gfx.spot.riprap.damRiprapStrokeAlpha})`);
+      varied(t, await t.shot('53g-modular-earth-dam'), 'modular kit earth dam with macro-variation riprap');
+
+      // 4. Concrete gravity dam (Carpenter Dam tailrace c-tail): merges wall + 13 piers into <= 2 static draw calls (0 unmerged textured meshes)
+      await quick(t, { lake: 'catherine', month: 3, tier: 'club', hour: 19 * 60 + 37, weather: { sky: 'clear' } });
+      await ready3d(t);
+      await fishAt(t, 'c-tail');
+      await t.waitFrames(3);
+      s = await t.state();
+      const cbConc = s.gfx.spot.coverBatches;
+      t.expect(cbConc.drawCalls <= 3 && cbConc.unmergedTextured === 0 && cbConc.buckets.includes('concrete'), `Carpenter Dam merges wall + piers into shared concrete bucket (${JSON.stringify(cbConc)})`);
     },
   },
 ];

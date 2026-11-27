@@ -80,7 +80,26 @@ export function shoreTextures() {
     wg.addColorStop(1, 'rgba(42,50,38,0.34)');
     x.fillStyle = wg; x.fillRect(0, 186, 256, 70);
   });
-  _shoreTex = { cedar, roof, concrete };
+  // 4. Soft warm-grey Ouachita shale/novaculite riprap talus (sRGB 0.38-0.54, stroke alpha <= 0.18 per W3-S4-02 / CD-WF3-02)
+  const riprapStrokeAlpha = 0.16;
+  const riprap = make((x) => {
+    const r = prng(409);
+    x.fillStyle = '#7c776e'; x.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 240; i++) {
+      const g0 = Math.round(102 + r() * 34); // sRGB 0.40..0.53
+      const cx = r() * 256, cy = r() * 256;
+      const rx = 8 + r() * 12, ry = 5 + r() * 8, ang = r() * Math.PI;
+      x.fillStyle = `rgb(${g0 + 4},${g0},${g0 - 5})`;
+      x.strokeStyle = `rgba(46,42,36,${riprapStrokeAlpha})`;
+      x.lineWidth = 0.85;
+      for (const ox of [-256, 0, 256]) for (const oy of [-256, 0, 256]) {
+        if (cx + ox < -24 || cx + ox > 280 || cy + oy < -24 || cy + oy > 280) continue;
+        x.beginPath(); x.ellipse(cx + ox, cy + oy, rx, ry, ang, 0, Math.PI * 2); x.fill(); x.stroke();
+      }
+    }
+  });
+  riprap.userData.strokeAlpha = riprapStrokeAlpha;
+  _shoreTex = { cedar, roof, concrete, riprap };
   return _shoreTex;
 }
 export function shoreTexDebug() {
@@ -190,7 +209,28 @@ function shrubLobe(rx, ry, rz, ox, oy, oz, seed) {
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return g;
 }
-export function bushGeo() {
+export function bushGeo(variant = 0) {
+  const v = ((variant | 0) % 3 + 3) % 3;
+  if (v === 1) {
+    // Low sprawling streamside alder/fern mound (100 tris <= 140)
+    return mergeGeo([
+      shrubLobe(1.12, 0.44, 0.82, 0.0, 0.34, 0.0, 11),
+      shrubLobe(0.76, 0.38, 0.62, 0.78, 0.28, 0.18, 12),
+      shrubLobe(0.70, 0.40, 0.58, -0.72, 0.30, -0.20, 13),
+      shrubLobe(0.56, 0.50, 0.54, 0.14, 0.52, -0.44, 14),
+      shrubLobe(0.54, 0.36, 0.60, -0.22, 0.26, 0.52, 15),
+    ]);
+  }
+  if (v === 2) {
+    // Upright asymmetrical viburnum/sapling clump (80 tris <= 140)
+    return mergeGeo([
+      shrubLobe(0.76, 0.74, 0.66, 0.0, 0.62, 0.0, 21),
+      shrubLobe(0.58, 0.62, 0.52, 0.52, 0.52, -0.26, 22),
+      shrubLobe(0.54, 0.48, 0.62, -0.48, 0.38, 0.30, 23),
+      shrubLobe(0.46, 0.58, 0.44, 0.18, 0.92, 0.22, 24),
+    ]);
+  }
+  // Broad irregular dogwood/sumac cluster (100 tris <= 140)
   return mergeGeo([
     shrubLobe(0.95, 0.58, 0.72, 0.0, 0.48, 0.0, 1),
     shrubLobe(0.68, 0.48, 0.54, 0.64, 0.36, 0.24, 2),
@@ -199,8 +239,33 @@ export function bushGeo() {
     shrubLobe(0.58, 0.42, 0.48, 0.26, 0.32, -0.50, 5),
   ]);
 }
-// A lake house: 4.0 m stone/concrete foundation skirt below y=0, walls, gable roof, deck with grounded piers, facing +z.
-export function houseGeo() {
+// 3 modular skirted lake-house configs (hip-roof, ranch gable, steep A-frame), each <= 80 tris with a 4.0 m
+// concrete/stone foundation skirt below y=0 and grounded deck piers, facing +z (W3-S4-02 / W3-S3-01).
+export function houseGeo(variant = 0) {
+  const v = ((variant | 0) % 3 + 3) % 3;
+  if (v === 1) {
+    // Variant 1: Ranch gable lake cabin (72 tris)
+    const skirt = tint(new THREE.BoxGeometry(10.8, 4.1, 5.9).translate(0, -1.95, 0), C(0x848078));
+    const pierL = tint(new THREE.BoxGeometry(0.45, 5.2, 0.45).translate(-4.1, -1.4, 5.0), C(0x6e6961));
+    const pierR = tint(new THREE.BoxGeometry(0.45, 5.2, 0.45).translate(4.1, -1.4, 5.0), C(0x6e6961));
+    const walls = tint(new THREE.BoxGeometry(11.0, 3.6, 6.0).translate(0, 1.8, 0), C(0xffffff));
+    const roof = new THREE.CylinderGeometry(3.8, 3.8, 11.6, 3, 1).rotateY(Math.PI / 2).rotateZ(Math.PI / 2).scale(1, 0.55, 1).translate(0, 4.65, 0);
+    tint(roof, C(0x4e5952));
+    const deck = tint(new THREE.BoxGeometry(9.2, 0.3, 2.6).translate(0, 1.1, 4.1), C(0x8e6f4c));
+    return mergeGeo([skirt, pierL, pierR, walls, roof, deck]);
+  }
+  if (v === 2) {
+    // Variant 2: Steep A-frame Ouachita chalet (72 tris)
+    const skirt = tint(new THREE.BoxGeometry(7.8, 4.1, 7.6).translate(0, -1.95, 0), C(0x807c74));
+    const pierL = tint(new THREE.BoxGeometry(0.45, 5.2, 0.45).translate(-2.9, -1.4, 5.8), C(0x6e6961));
+    const pierR = tint(new THREE.BoxGeometry(0.45, 5.2, 0.45).translate(2.9, -1.4, 5.8), C(0x6e6961));
+    const aframe = new THREE.CylinderGeometry(4.6, 4.6, 8.0, 3, 1).rotateY(Math.PI).rotateX(Math.PI / 2).translate(0, 2.3, 0);
+    tint(aframe, C(0x5b4a3d));
+    const front = tint(new THREE.BoxGeometry(4.2, 3.2, 0.4).translate(0, 1.7, 3.9), C(0xf2ece0));
+    const deck = tint(new THREE.BoxGeometry(6.8, 0.3, 2.8).translate(0, 1.1, 5.0), C(0x886846));
+    return mergeGeo([skirt, pierL, pierR, aframe, front, deck]);
+  }
+  // Variant 0: Hip-roof lake house (76 tris)
   const skirt = tint(new THREE.BoxGeometry(8.9, 4.1, 6.9).translate(0, -1.95, 0), C(0x88837a));
   const pierL = tint(new THREE.BoxGeometry(0.45, 5.2, 0.45).translate(-3.1, -1.4, 5.9), C(0x6e6961));
   const pierR = tint(new THREE.BoxGeometry(0.45, 5.2, 0.45).translate(3.1, -1.4, 5.9), C(0x6e6961));
@@ -217,11 +282,24 @@ export function rockGeo(seed = 1) {
   g.computeVertexNormals(); return tint(g, C(0xffffff));
 }
 
-// A scatter of instances: items [{x, y, z, s, ry, c}] → InstancedMesh with per-instance colour.
+// A scatter of instances: items [{x, y, z, s, sx, sy, sz, rx, ry, rz, c}] -> InstancedMesh with per-instance colour.
+// Strictly enforces positive scales (no negative-scale mirroring on single-sided meshes per CD-WF3-04).
 export function scatter(geo, mat, items) {
   const m = new THREE.InstancedMesh(geo, mat, Math.max(1, items.length)); const o = new THREE.Object3D();
-  items.forEach((it, i) => { o.position.set(it.x, it.y, it.z); o.rotation.set(it.rx || 0, it.ry || 0, it.rz || 0); o.scale.setScalar(it.s || 1); if (it.sy) o.scale.y *= it.sy; o.updateMatrix(); m.setMatrixAt(i, o.matrix); m.setColorAt(i, it.c || C(0xffffff)); });
+  items.forEach((it, i) => {
+    o.position.set(it.x, it.y, it.z);
+    o.rotation.set(it.rx || 0, it.ry || 0, it.rz || 0);
+    const base = Math.max(1e-3, Math.abs(it.s ?? 1));
+    const sx = Math.max(1e-3, Math.abs(it.sx ?? 1)) * base;
+    const sy = Math.max(1e-3, Math.abs(it.sy ?? 1)) * base;
+    const sz = Math.max(1e-3, Math.abs(it.sz ?? 1)) * base;
+    o.scale.set(sx, sy, sz);
+    o.updateMatrix();
+    m.setMatrixAt(i, o.matrix);
+    m.setColorAt(i, it.c || C(0xffffff));
+  });
   m.count = items.length; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true;
+  m.userData.anisotropicSafe = true;
   return m;
 }
 
