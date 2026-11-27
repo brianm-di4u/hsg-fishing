@@ -11,6 +11,7 @@ import { foliageMaterial, pineGeo, hardwoodGeo, cedarGeo, rockGeo, bushGeo, hous
 import { fishTexture } from './fishtex.js';
 import { disposeTree, geoFromScene, GPU_STATS } from './util3d.js';
 import { MODELS } from './modelpack.js';
+import { PLATES } from '../art.js';
 import { getLake, landcover } from '../lakes.js';
 import { LAKES, LURES, SPECIES } from '../data.js';
 import { sceneFor, ROD, BOAT, MAX_CAST_D, ringAt } from '../fishing.js';
@@ -425,7 +426,7 @@ function build(o) {
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, bank, trees, fol, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, lastPhase: '', buttOffX: 0, rodSockets: { rodYaw: 0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, surgeShake: 0 }, fishMesh: null, fishSp: null, fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, bank, trees, fol, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, lastPhase: '', buttOffX: 0, rodSockets: { rodYaw: 0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, surgeShake: 0 }, fishMesh: null, fishSp: null, fishPainted: false, fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 // Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
@@ -1140,7 +1141,7 @@ function renderUnderwater(s, r, o, F, lt) {
   if (!s.uwCam) s.uwCam = new THREE.PerspectiveCamera(55, 1.5, 0.04, 80);
   const c = s.uwCam; const bed = bedAt(X, Z);
   const ox = fighting ? 0.32 : 0.30, oz = fighting ? 0.42 : 0.40;
-  const camY = Math.max(bed + 0.20, Math.min(-0.14, Y + 0.08));
+  const camY = Math.min(-0.14, Math.max(bed + 0.25, Math.min(-0.18, Y + 0.08)));
   c.aspect = rect.w / rect.h; c.fov = 50; c.position.set(X + ox, camY, Z + oz); c.lookAt(X, Y, Z); c.updateProjectionMatrix();
   const camDist = Math.hypot(c.position.x - X, c.position.y - Y, c.position.z - Z);
   const fogc = UW_FOG[clarity].map((v) => v * (0.35 + 0.65 * lt.day));
@@ -1180,6 +1181,9 @@ function renderUnderwater(s, r, o, F, lt) {
   if (s.fishMesh) { s.fishMurk = s.fishMesh.material.uniforms.murk.value; s.fishMesh.material.uniforms.murk.value = 0.12; s.fishMesh.material.uniforms.murkCol.value.setRGB(...fogc, THREE.SRGBColorSpace); }
   s.uwInfo = {
     dist: Math.round(camDist * 1000) / 1000,
+    targetY: Math.round(Y * 1000) / 1000,
+    camY: Math.round(camY * 1000) / 1000,
+    bedY: Math.round(bed * 1000) / 1000,
     lineVis,
     sprayHidden: !s.spray.visible,
     crossHidden: !s.cross.visible,
@@ -1215,9 +1219,10 @@ export function splash3D(x, y, big, reduced) {
 }
 export function clearSpotSpray() { if (S3) S3.spray.clear(); }
 function fishFor(s, sp, w) {
-  if (s.fishMesh && s.fishSp === sp) { const k = fishLen(sp, w); s.fishMesh.scale.setScalar(k); return s.fishMesh; }
+  const painted = !!PLATES[sp];
+  if (s.fishMesh && s.fishSp === sp && s.fishPainted === painted) { const k = fishLen(sp, w); s.fishMesh.scale.setScalar(k); return s.fishMesh; }
   if (s.fishMesh) { s.scene.remove(s.fishMesh); s.fishMesh.geometry.dispose(); s.fishMesh.material.dispose(); }
-  const t = fishTexture(sp); const m = new THREE.Mesh(fishGeo(t.aspect), fishMaterial(t.tex)); m.renderOrder = 1; s.scene.add(m); s.fishMesh = m; s.fishSp = sp;
+  const t = fishTexture(sp); const m = new THREE.Mesh(fishGeo(t.aspect), fishMaterial(t.tex)); m.renderOrder = 1; s.scene.add(m); s.fishMesh = m; s.fishSp = sp; s.fishPainted = t.painted;
   s.scene.userData.noRefl = s.scene.userData.noRefl.filter((o) => o.parent).concat([m]);
   m.scale.setScalar(fishLen(sp, w)); return m;
 }
@@ -1378,4 +1383,4 @@ export function spotDebug() {
 }
 export function fishDebug() { const m = S3 && S3.fishMesh; if (!m) return null; m.geometry.computeBoundingBox(); const bb = m.geometry.boundingBox; m.updateMatrixWorld();
   const pr = (x, y, z) => { const v = new THREE.Vector3(x, y, z).applyMatrix4(m.matrixWorld).project(S3.camera); return [Math.round((v.x + 1) / 2 * innerWidth), Math.round((1 - v.y) / 2 * innerHeight)]; };
-  return { vis: m.visible, pos: m.position.toArray().map((v) => Math.round(v * 100) / 100), scale: m.scale.x, rot: m.rotation.toArray().slice(0, 3), min: pr(bb.min.x, bb.min.y, 0), max: pr(bb.max.x, bb.max.y, 0), bb: [bb.min.toArray(), bb.max.toArray()] }; }
+  return { sp: S3.fishSp, painted: !!S3.fishPainted, vis: m.visible, pos: m.position.toArray().map((v) => Math.round(v * 100) / 100), scale: m.scale.x, rot: m.rotation.toArray().slice(0, 3), min: pr(bb.min.x, bb.min.y, 0), max: pr(bb.max.x, bb.max.y, 0), bb: [bb.min.toArray(), bb.max.toArray()] }; }

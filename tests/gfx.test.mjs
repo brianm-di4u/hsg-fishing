@@ -840,4 +840,59 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: '3D underwater dynamic fight Y and live fishFor/fishtex painted plate upgrade (W3-P-N03)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' } });
+      await ready3d(t);
+      await waitFor(t, (q) => q.gfx && q.gfx.plates === true, 15000, 'painted plates loaded');
+      await fishAt(t, 'h-channel');
+      await castTo(t, 0.5, 0.42);
+      await t.game('pause');
+      const supBefore = (await t.state()).gfx.shared.fishTex.supersededDisposed || 0;
+      const sharedBefore = (await t.state()).gfx.gpuStats.sharedDisposed || 0;
+
+      // 1. Simulate lazy plate arrival: encounter channelCat before its plate decodes -> vector fallback first
+      const held = await t.game('act', 'holdPlate', 'channelCat', true);
+      t.equal(held, false, 'channelCat painted plate temporarily held back');
+      await t.game('act', 'forceBite', 'channelCat', 6.5);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { tension: 0.55, dist: 38, x: 0.5, y: 0.45, stamina: 0.1, jump: 0, jumpWindup: 0, surgeT: 99, jumpT: 99 } } });
+      await t.waitFrames(3);
+      let s = await t.state();
+      t.equal(s.gfx.fish3d && s.gfx.fish3d.sp, 'channelCat', 'channelCat fish mesh built');
+      t.equal(s.gfx.fish3d.painted, false, 'fishFor starts with vector fallback when plate not yet decoded');
+      const ftVec = s.gfx.shared.fishTex.entries.channelCat;
+      t.expect(!!ftVec && ftVec.painted === false, 'fishtex cached vector fallback first');
+
+      // 2. Plate finishes decoding lazily -> live fish card auto-upgrades & disposes superseded vector CanvasTexture cleanly
+      const restored = await t.game('act', 'holdPlate', 'channelCat', false);
+      t.equal(restored, true, 'channelCat painted plate restored');
+      await t.waitFrames(3);
+      s = await t.state();
+      t.equal(s.gfx.fish3d.painted, true, 'fishFor auto-upgrades live 3D fish card once painted plate decodes');
+      const ftPaint = s.gfx.shared.fishTex.entries.channelCat;
+      t.expect(!!ftPaint && ftPaint.painted === true && ftPaint.shared === true && ftPaint.own === false, 'fishtex upgraded to permanent userData.shared=true painted texture');
+      t.expect(s.gfx.shared.fishTex.supersededDisposed >= supBefore + 1, `superseded vector CanvasTexture disposed (${s.gfx.shared.fishTex.supersededDisposed})`);
+      t.equal(s.gfx.gpuStats.sharedDisposed, sharedBefore, 'upgrading vector -> painted disposed zero shared textures');
+
+      // 3. Dynamic underwater fight target Y tracks fishMesh.position.y (never hardcoded -0.35), clamped >= bed + 0.35, uwCam.y in [bed + 0.25, -0.18]
+      const uw1 = s.gfx.spot && s.gfx.spot.uw;
+      const fy1 = s.gfx.fish3d.pos[1];
+      t.expect(!!uw1 && Math.abs(uw1.targetY - Math.min(-0.18, Math.max(uw1.bedY + 0.35, fy1))) < 0.02, `uwCam fight targetY (${uw1 && uw1.targetY}) tracks fishMesh.position.y (${fy1})`);
+      t.expect(Math.abs(uw1.targetY - (-0.35)) > 0.04, `uwCam fight targetY (${uw1.targetY}) is dynamic, not hardcoded -0.35`);
+      t.expect(uw1.targetY >= uw1.bedY + 0.35 - 0.01, `uwCam fight targetY clamped >= bed + 0.35 (${uw1.targetY} >= ${(uw1.bedY + 0.35).toFixed(2)})`);
+      t.expect(uw1.camY >= uw1.bedY + 0.25 - 0.01 && uw1.camY <= -0.18 + 0.01, `uwCam.position.y clamped in [bed+0.25, -0.18] (${uw1.camY})`);
+      t.expect(uw1.dist >= 0.45 && uw1.dist <= 0.56, `uwCam standoff stays in 0.45-0.55 m band (${uw1.dist})`);
+
+      // Verify targetY shifts cleanly when fish rises (jumpWindup)
+      await t.game('setState', { fish: { fight: { stamina: 0.95, jumpWindup: 0.08 } } });
+      await t.waitFrames(3);
+      s = await t.state();
+      const uw2 = s.gfx.spot && s.gfx.spot.uw;
+      t.expect(!!uw2 && uw2.targetY > uw1.targetY + 0.05, `uwCam targetY dynamically rises with fighting fish (${uw1.targetY} -> ${uw2 && uw2.targetY})`);
+      varied(t, await t.shot('52e-uw-dynamic-y-upgrade', { wait: false }), 'dynamic underwater Y & upgraded painted fish card');
+      await t.game('resume');
+    },
+  },
 ];

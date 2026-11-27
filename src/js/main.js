@@ -6,7 +6,7 @@ import { clamp, deepMerge, clone, lerp, fmtW, fmtClock, makeRng } from './util.j
 import * as game from './game.js';
 import * as fishing from './fishing.js';
 import { drawSpot, FX, addRipple, fxBusy } from './fishview.js';
-import { drawBoat, drawTitle, drawWeighIn } from './art.js';
+import { drawBoat, drawTitle, drawWeighIn, PLATES } from './art.js';
 import { sfx, setAudio, setDrag, stopDrag, startMotor, stopMotor, stopAllContinuous, suspendAudio, resumeAudio, audioDebug, audioList, audioRender } from './audio.js';
 import { phaseOf, biteTable, fieldBag, weatherFactor, isNight, waterTempBase, genAt, sunTimes, sampleWeight, makeWeather } from './sim.js';
 import * as ui from './ui.js';
@@ -1522,8 +1522,15 @@ window.__game = {
         out.maxNonSurgeReelT = Math.round(out.maxNonSurgeReelT * 1000) / 1000;
         return out;
       }
+      case 'holdPlate': {
+        const spId = a[0], hold = !!a[1];
+        st._heldPlates = st._heldPlates || {};
+        if (hold) { if (PLATES[spId] && !st._heldPlates[spId]) st._heldPlates[spId] = PLATES[spId]; delete PLATES[spId]; }
+        else if (st._heldPlates[spId]) { PLATES[spId] = st._heldPlates[spId]; delete st._heldPlates[spId]; }
+        return !!PLATES[spId];
+      }
       case 'revealAll': for (const id in S.day.spots) S.day.spots[id].revealed = true; return true;
-      case 'clear': clearCatchTimer(); dropSpot(); dropMap(); st.glDrawn = ''; st.hidden = false; st.hiddenAt = 0; try { localStorage.clear(); } catch (e) { /* ignore */ } G.newerSave = false; G.S = freshState(); applySettings(); goScene('title'); return true;
+      case 'clear': if (st._heldPlates) { for (const k in st._heldPlates) { PLATES[k] = st._heldPlates[k]; delete st._heldPlates[k]; } } clearCatchTimer(); dropSpot(); dropMap(); st.glDrawn = ''; st.hidden = false; st.hiddenAt = 0; try { localStorage.clear(); } catch (e) { /* ignore */ } G.newerSave = false; G.S = freshState(); applySettings(); goScene('title'); return true;
       default: throw new Error('unknown act ' + name);
     }
   },
