@@ -33,7 +33,7 @@ function facing(L, x, y) {
 }
 
 function build(o) {
-  V = V || { clear: new THREE.Color(), fog: new THREE.FogExp2(0, 1), c2: new THREE.Color(), a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), ray: new THREE.Raycaster(), plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), v2: new THREE.Vector2() };
+  V = V || { clear: new THREE.Color(), fog: new THREE.FogExp2(0, 1), c2: new THREE.Color(), a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), d: new THREE.Vector3(), e: new THREE.Vector3(), f: new THREE.Vector3(), ray: new THREE.Raycaster(), plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), v2: new THREE.Vector2() };
   const L = getLake(o.lakeId), spot = L.spot(o.spotId), sc = sceneFor(spot), def = LAKES[o.lakeId];
   const rng = makeRng(hash32(spot.id + '3d')); const r = () => rng.next();
   const high = GFX.tier === 'high';
@@ -425,7 +425,7 @@ function build(o) {
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, bank, trees, fol, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, fishMesh: null, fishSp: null, fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, bank, trees, fol, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, lastPhase: '', buttOffX: 0, rodSockets: { rodYaw: 0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, surgeShake: 0 }, fishMesh: null, fishSp: null, fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 // Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
@@ -926,11 +926,45 @@ export function renderSpot3D(o) {
       : clamp(0.22 - windVal * 0.02, 0.14, 0.24);
   r.setClearColor(V.clear.setRGB(...lt.fog, THREE.SRGBColorSpace));
   r.toneMappingExposure = 1.1 + (1 - lt.day) * 0.25 + lt.cloud * 0.12;
-  // ---- the fishing state ----
-  const cam = s.camera; const rodButt = V.a.set(0.36, -0.62, -0.75).applyMatrix4(cam.matrixWorld);
-  s.rodUp = (s.rodUp || 0) + (((F && F.phase === 'fight') ? 1 : 0) - (s.rodUp || 0)) * Math.min(1, o.dt * 5);
+  // ---- the fishing state & WF-4 RigSockets (W3-S5-02) ----
+  const cam = s.camera;
+  const MAX_ROD_YAW = 22 * Math.PI / 180;
+  const inFight = !!(F && F.phase === 'fight' && F.fight);
+  const rawRod = inFight ? clamp(F.fight.rodNow != null ? F.fight.rodNow : (F.rod || 0), -1, 1) : 0;
+  const wantRodYaw = rawRod * MAX_ROD_YAW;
+  const yawAlpha = o.dt > 0 ? 1 - Math.exp(-o.dt / 0.055) : 1;
+  s.rodYaw = (s.rodYaw || 0) + (wantRodYaw - (s.rodYaw || 0)) * yawAlpha;
+  // Detect twitch flick and hook-set snap edges deterministically from simulation state
+  const curTwitchCd = (F && F.twitchCd) || 0;
+  if (F && F.phase === 'retrieve' && curTwitchCd > (s.lastTwitchCd || 0) + 0.05) s.twitchT = 0.14;
+  s.lastTwitchCd = curTwitchCd;
+  if (s.twitchT > 0) s.twitchT = Math.max(0, s.twitchT - o.dt);
+  const curPhase = F ? F.phase : '';
+  if (curPhase === 'fight' && s.lastPhase !== 'fight') s.hookSetT = 0.16;
+  s.lastPhase = curPhase;
+  if (s.hookSetT > 0) s.hookSetT = Math.max(0, s.hookSetT - o.dt);
+  const castPull = (F && F.phase === 'aim' && F.charge != null) ? clamp(1 - ringAt(F.charge), 0, 1) : 0;
+  let castWhip = 0;
+  if (F && F.phase === 'flight' && F.flight) {
+    const fu = clamp(F.flight.t / Math.max(0.05, F.flight.dur), 0, 1);
+    castWhip = fu < 0.35 ? Math.sin((fu / 0.35) * Math.PI) * Math.exp(-fu * 1.4) : 0;
+  }
+  const twitchSock = s.twitchT > 0 ? Math.sin((s.twitchT / 0.14) * Math.PI) : 0;
+  const hookSetSock = s.hookSetT > 0 ? Math.sin((s.hookSetT / 0.16) * Math.PI) : 0;
+  const surgeShake = (inFight && !o.reduced)
+    ? (F.fight.surge > 0 ? Math.sin(s.animTime * 31) * 0.07 : F.fight.surgeWindup > 0 ? Math.sin(s.animTime * 44) * 0.055 : 0)
+    : 0;
+  const rs = s.rodSockets;
+  rs.rodYaw = s.rodYaw; rs.castPull = castPull; rs.castWhip = castWhip; rs.twitch = twitchSock; rs.hookSet = hookSetSock; rs.surgeShake = surgeShake;
+  // Aspect-aware rodButt: desktop raises foregrip/reel clear of #fishbar; portrait clamps lateral shift <= +-0.06 m (CD-WF4-08)
+  const buttMaxX = s.portrait ? 0.055 : 0.09;
+  const buttOffX = clamp((s.rodYaw / MAX_ROD_YAW) * buttMaxX, -buttMaxX, buttMaxX);
+  s.buttOffX = Math.round(buttOffX * 1000) / 1000;
+  const rodButt = V.a.set(0.36 + buttOffX, s.portrait ? -0.62 : -0.50, -0.75).applyMatrix4(cam.matrixWorld);
+  s.rodUp = (s.rodUp || 0) + ((inFight ? 1 : 0) - (s.rodUp || 0)) * Math.min(1, o.dt * 5);
   const rodDir = V.b.set(-0.16 - 0.18 * s.rodUp, 0.3 + 0.95 * s.rodUp, -1 + 0.25 * s.rodUp).normalize().transformDirection(cam.matrixWorld);
-  let target = null, sag = 0.6, tension = 0;
+  let hasTarget = false, sag = 0.6, tension = 0;
+  const targetV = V.d;
   const lureType = F ? (LURES[F.lure] ? (LURES[F.lure].type || F.lure) : F.lure) : 'craw';
   for (const k in s.lures) s.lures[k].visible = false;
   s.ring.visible = s.cross.visible = s.rangeArc.visible = false;
@@ -950,18 +984,19 @@ export function renderSpot3D(o) {
     }
     if (F.phase === 'flight' && F.flight) {
       const fl = F.flight, u = clamp(fl.t / fl.dur, 0, 1); const [X0, Z0] = toW(fl.x0, fl.y0), [X1, Z1] = toW(fl.x1, fl.y1);
-      const tip = s.rod.pose(rodButt, rodDir, 2.1, V.c.set(0, 0, 0), 0, s.animTime);
-      const p = V.c.set(lerp(tip.x, X1, u), lerp(tip.y, 0.05, u) + Math.sin(u * Math.PI) * (2 + Math.hypot(X1 - X0, Z1 - Z0) * 0.12), lerp(tip.z, Z1, u));
-      const lm = s.lureFor(lureType, F.color); lm.visible = true; lm.position.copy(p); target = p.clone(); sag = 0.15;
+      // Analytical rest tip avoids a duplicate mutating s.rod.pose() call per frame (wf-4/CONTRACT §1.A)
+      const tip0 = V.e.copy(rodButt).addScaledVector(rodDir, 2.1);
+      targetV.set(lerp(tip0.x, X1, u), lerp(tip0.y, 0.05, u) + Math.sin(u * Math.PI) * (2 + Math.hypot(X1 - X0, Z1 - Z0) * 0.12), lerp(tip0.z, Z1, u));
+      const lm = s.lureFor(lureType, F.color); lm.visible = true; lm.position.copy(targetV); hasTarget = true; sag = 0.15;
     }
     if ((F.phase === 'retrieve' || F.phase === 'bite' || F.phase === 'snag' || F.phase === 'back') && F.lureP) {
       const [X, Z] = toW(F.lureP.x, F.lureP.y); const dm = (F.lureP.depth || 0) * 0.3048;
       const lm = s.lureFor(lureType, F.color); lm.visible = true; lm.position.set(X, -dm + (dm < 0.05 ? 0.02 : 0), Z);
       if (F.phase === 'bite' && !o.reduced) { lm.position.x += Math.sin(s.animTime * 60) * 0.05; }
       lm.rotation.y = Math.atan2(-X, -Z) + Math.PI / 2; if (lm.userData.blade) lm.userData.blade.rotation.x = s.envTime * 30;
-      target = V.c.set(X, Math.min(0, -dm), Z).clone(); sag = F.reel ? 0.08 : 0.45; tension = F.reel ? 0.3 : 0;
+      targetV.set(X, Math.min(0, -dm), Z); hasTarget = true; sag = F.reel ? 0.08 : 0.45; tension = F.reel ? 0.3 : 0;
     }
-    if (F.phase === 'fight' && F.fight) {
+    if (inFight) {
       const fi = F.fight; const [X, Z] = toW(fi.x, fi.y); tension = fi.tension;
       const fm = fishFor(s, fi.sp, fi.w); fm.visible = true;
       const jumping = fi.jump > 0; const u = jumping ? 1 - fi.jump / 0.7 : 0;
@@ -973,7 +1008,7 @@ export function renderSpot3D(o) {
       if (!jumping && s.wasJump) { if (!o.reduced) s.spray.burst(X, 0.05, Z, 90, 2.6, 2.8, 0.1); addRipple(s, X, Z, 2); }
       s.wasJump = jumping;
       if (!jumping && !o.reduced && Math.random() < 0.15) addRipple(s, X, Z, 0.5 + (fi.surge > 0 ? 0.7 : 0));
-      target = V.c.set(X, yy + 0.2, Z).clone(); sag = clamp(0.5 - tension * 0.6, 0, 0.5);
+      targetV.set(X, yy + 0.2, Z); hasTarget = true; sag = clamp(0.5 - tension * 0.6, 0, 0.5);
     } else if (F.phase === 'retrieve' && F.follow && F.lureP) {
       // a fish trailing the lure (seen through clear water and in the underwater view)
       const [X, Z] = toW(F.lureP.x + F.follow.ox, F.lureP.y); const dm = (F.lureP.depth || 0) * 0.3048;
@@ -982,19 +1017,21 @@ export function renderSpot3D(o) {
     } else if (s.fishMesh) { s.fishMesh.visible = false; s.wasJump = false; }
     if (F.phase === 'landed' && F.catch) {
       const fm = fishFor(s, F.catch.sp, F.catch.w); fm.visible = true; fm.position.set(0.25, 1.6, -1.6); fm.rotation.set(0, Math.PI, 0.25); fm.material.uniforms.murk.value = 0; fm.material.uniforms.swim.value = 0.6;
-      target = V.c.set(0.25, 1.9, -1.6).clone(); sag = 0;
+      targetV.set(0.25, 1.9, -1.6); hasTarget = true; sag = 0;
     }
   }
-  // rod bend follows the line: toward the target, harder with tension
-  let bend = V.b.clone().multiplyScalar(0);
-  if (target) {
-    const tipRest = V.a.clone().addScaledVector(rodDir, 2.1); const pull = target.clone().sub(tipRest).normalize();
+  // rod bend follows the line: toward the target, harder with tension (zero per-frame Vector3 allocations)
+  const bend = V.f.set(0, 0, 0);
+  if (hasTarget) {
+    const tipRest = V.e.copy(rodButt).addScaledVector(rodDir, 2.1);
+    const pull = V.c.subVectors(targetV, tipRest).normalize();
     pull.addScaledVector(rodDir, -pull.dot(rodDir)); // keep only the part across the rod: that's what loads it into a curve
-    const surge = F && F.fight && !o.reduced ? (F.fight.surge > 0 ? Math.sin(s.animTime * 31) * 0.06 : F.fight.surgeWindup > 0 ? Math.sin(s.animTime * 44) * 0.05 : 0) : 0;
-    bend = pull.normalize().multiplyScalar(0.08 + tension * (0.85 + 0.35 * s.rodUp) + surge); bend.y -= tension * 0.35;
+    if (pull.lengthSq() > 1e-8) pull.normalize();
+    bend.copy(pull).multiplyScalar(0.08 + tension * (0.85 + 0.35 * s.rodUp));
+    bend.y -= tension * 0.35;
   }
-  const tip = s.rod.pose(V.a.clone(), rodDir.clone(), 2.1, bend, F && F.reel ? s.animTime * 14 : 0, s.animTime);
-  if (target) { s.line.visible = true; s.line.set(tip, target, sag); s.line.material.uniforms.res.value.set(o.W, o.H); s.line.material.uniforms.width.value = 1.5; s.line.material.uniforms.col.value.set(tension > 0.85 ? 0xff6a5a : 0xf5e9a8); }
+  const tip = s.rod.pose(rodButt, rodDir, 2.1, bend, F && F.reel ? s.animTime * 14 : 0, s.animTime, rs);
+  if (hasTarget) { s.line.visible = true; s.line.set(tip, targetV, sag); s.line.material.uniforms.res.value.set(o.W, o.H); s.line.material.uniforms.width.value = 1.5; s.line.material.uniforms.col.value.set(tension > 0.85 ? 0xff6a5a : 0xf5e9a8); }
   else s.line.visible = false;
   // ripples, spray, and world-first ecological sightlines (W2-S5-01: eagle, breaking shad schools, freshwater jellyfish)
   if (o.eagle) {
@@ -1307,6 +1344,10 @@ export function spotDebug() {
       blankHex: S3.rod.userData.blankMat ? S3.rod.userData.blankMat.color.getHex(THREE.SRGBColorSpace) : null,
       gripHex: S3.rod.userData.gripMat ? S3.rod.userData.gripMat.color.getHex(THREE.SRGBColorSpace) : null,
       hasSkyRim: !!(S3.rod.userData.blankMat && S3.rod.userData.blankMat.userData.hasSkyRim),
+      parallelTransport: !!S3.rod.userData.parallelTransport,
+      buttOffX: S3.buttOffX || 0,
+      sockets: S3.rod.userData.sockets ? { ...S3.rod.userData.sockets } : null,
+      tip: S3.rod.userData.tip ? S3.rod.userData.tip.slice() : null,
     },
     uw: S3.uwInfo || null,
     cues: {

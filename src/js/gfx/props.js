@@ -256,7 +256,8 @@ export function laydown(len, rng) {
   return g;
 }
 
-// ---------- rod: a tapered satin-graphite tube with sky rim highlight and warm cork grip ----------
+// ---------- rod: a tapered satin-graphite tube with sky rim highlight, warm cork grip,
+// pinch-free parallel-transport frame, zero per-frame allocations, and WF-4 RigSockets (W3-S5-02) ----------
 export function makeRod() {
   const seg = 18, rad = 6; const geo = new THREE.BufferGeometry();
   const pos = new Float32Array((seg + 1) * rad * 3); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
@@ -278,16 +279,81 @@ export function makeRod() {
   const body = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.09, 12), new THREE.MeshStandardMaterial({ color: 0xc8ced4, metalness: 0.72, roughness: 0.28 })); body.rotation.z = Math.PI / 2; reel.add(body);
   const handle = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.012, 0.09), new THREE.MeshStandardMaterial({ color: 0x2a2e34, metalness: 0.4, roughness: 0.4 })); handle.position.set(0.06, 0, 0); reel.add(handle);
   const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.016, 0.28, 8), new THREE.MeshStandardMaterial({ color: 0x9c7a55, roughness: 0.85, metalness: 0.0 }));
-  const g = new THREE.Group(); g.add(mesh, reel, grip); g.userData = { mesh, reel, grip, handle, blankMat: mat, gripMat: grip.material };
-  const P = [], tmp = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  const g = new THREE.Group(); g.add(mesh, reel, grip);
+  const socketState = { rodYaw: 0, rodYawDeg: 0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, surgeShake: 0 };
+  g.userData = { mesh, reel, grip, handle, blankMat: mat, gripMat: grip.material, parallelTransport: true, sockets: socketState, tip: [0, 0, 0] };
+  g.sockets = socketState;
+  const P = [];
   for (let i = 0; i <= seg; i++) P.push(new THREE.Vector3());
-  // butt, rest direction (unit), length, bend vector (world offset of the tip), reel spin, animTime (s)
-  g.pose = (butt, dir, len, bend, spin, animTime) => {
-    for (let i = 0; i <= seg; i++) { const t = i / seg; P[i].copy(butt).addScaledVector(dir, len * t).addScaledVector(bend, t * t * (1.6 - 0.6 * t)); }
+  const UP = new THREE.Vector3(0, 1, 0), ALT_UP = new THREE.Vector3(1, 0, 0);
+  const wButt = new THREE.Vector3(), wDir = new THREE.Vector3(), wBend = new THREE.Vector3();
+  const rightAxis = new THREE.Vector3(), tang = new THREE.Vector3(), prevTang = new THREE.Vector3();
+  const n1 = new THREE.Vector3(), n2 = new THREE.Vector3(), ptQ = new THREE.Quaternion();
+  const cosT = new Float32Array(rad), sinT = new Float32Array(rad);
+  for (let j = 0; j < rad; j++) { const th = j / rad * Math.PI * 2; cosT[j] = Math.cos(th); sinT[j] = Math.sin(th); }
+  const MAX_YAW = 22 * Math.PI / 180;
+  // butt, rest direction (unit), length, bend vector (world offset of tip), reel spin, animTime (s), optional RigSockets
+  g.pose = (butt, dir, len, bend, spin, animTime, sockets = null) => {
+    const rodYaw = sockets && Number.isFinite(sockets.rodYaw) ? Math.max(-MAX_YAW, Math.min(MAX_YAW, sockets.rodYaw)) : 0;
+    const castPull = sockets && Number.isFinite(sockets.castPull) ? Math.max(0, Math.min(1, sockets.castPull)) : 0;
+    const castWhip = sockets && Number.isFinite(sockets.castWhip) ? Math.max(0, Math.min(1, sockets.castWhip)) : 0;
+    const twitch = sockets && Number.isFinite(sockets.twitch) ? Math.max(0, Math.min(1, sockets.twitch)) : 0;
+    const hookSet = sockets && Number.isFinite(sockets.hookSet) ? Math.max(0, Math.min(1, sockets.hookSet)) : 0;
+    const surgeShake = sockets && Number.isFinite(sockets.surgeShake) ? Math.max(-0.2, Math.min(0.2, sockets.surgeShake)) : 0;
+    socketState.rodYaw = rodYaw;
+    socketState.rodYawDeg = Math.round((rodYaw * 180 / Math.PI) * 100) / 100;
+    socketState.castPull = Math.round(castPull * 1000) / 1000;
+    socketState.castWhip = Math.round(castWhip * 1000) / 1000;
+    socketState.twitch = Math.round(twitch * 1000) / 1000;
+    socketState.hookSet = Math.round(hookSet * 1000) / 1000;
+    socketState.surgeShake = Math.round(surgeShake * 10000) / 10000;
+
+    wDir.copy(dir).normalize();
+    // Apply yaw around world UP (-rodYaw rotates forward -Z toward +X right when rodYaw > 0)
+    const totalYaw = rodYaw + castPull * 0.16;
+    if (Math.abs(totalYaw) > 1e-5) wDir.applyAxisAngle(UP, -totalYaw);
+    // Local right axis for pitch sockets (cast pullback/whip, twitch flick, hook-set snap)
+    rightAxis.crossVectors(wDir, UP);
+    if (rightAxis.lengthSq() < 1e-6) rightAxis.set(1, 0, 0); else rightAxis.normalize();
+    const pitch = castPull * 0.26 - castWhip * 0.34 + twitch * 0.26 + hookSet * 0.34;
+    if (Math.abs(pitch) > 1e-5) wDir.applyAxisAngle(rightAxis, pitch).normalize();
+
+    wButt.copy(butt);
+    if (castPull > 1e-4) wButt.addScaledVector(wDir, -0.12 * castPull);
+
+    wBend.copy(bend);
+    if (castPull > 1e-4) wBend.y += 0.14 * castPull;
+    if (castWhip > 1e-4) { wBend.addScaledVector(wDir, 0.28 * castWhip); wBend.y -= 0.18 * castWhip; }
+    if (twitch > 1e-4) wBend.y += 0.18 * twitch;
+    if (hookSet > 1e-4) wBend.y += 0.28 * hookSet;
+    if (Math.abs(surgeShake) > 1e-5) wBend.addScaledVector(rightAxis, surgeShake);
+
     for (let i = 0; i <= seg; i++) {
-      const t = i / seg; const r = 0.012 * (1 - t) + 0.0022 * t; const a = P[Math.max(0, i - 1)], b = P[Math.min(seg, i + 1)];
-      tmp.subVectors(b, a).normalize(); const n1 = new THREE.Vector3().crossVectors(tmp, up).normalize(); const n2 = new THREE.Vector3().crossVectors(n1, tmp);
-      for (let j = 0; j < rad; j++) { const th = j / rad * Math.PI * 2; const o = (i * rad + j) * 3; pos[o] = P[i].x + (n1.x * Math.cos(th) + n2.x * Math.sin(th)) * r; pos[o + 1] = P[i].y + (n1.y * Math.cos(th) + n2.y * Math.sin(th)) * r; pos[o + 2] = P[i].z + (n1.z * Math.cos(th) + n2.z * Math.sin(th)) * r; }
+      const t = i / seg;
+      P[i].copy(wButt).addScaledVector(wDir, len * t).addScaledVector(wBend, t * t * (1.6 - 0.6 * t));
+    }
+    // Pinch-free parallel-transport frame along the curved rod blank (zero per-frame allocations)
+    for (let i = 0; i <= seg; i++) {
+      const t = i / seg; const r = 0.012 * (1 - t) + 0.0022 * t;
+      const a = P[Math.max(0, i - 1)], b = P[Math.min(seg, i + 1)];
+      tang.subVectors(b, a).normalize();
+      if (i === 0) {
+        n1.crossVectors(tang, Math.abs(tang.dot(UP)) > 0.98 ? ALT_UP : UP).normalize();
+        n2.crossVectors(n1, tang).normalize();
+        prevTang.copy(tang);
+      } else {
+        ptQ.setFromUnitVectors(prevTang, tang);
+        n1.applyQuaternion(ptQ);
+        n1.addScaledVector(tang, -n1.dot(tang)).normalize();
+        n2.crossVectors(n1, tang).normalize();
+        prevTang.copy(tang);
+      }
+      for (let j = 0; j < rad; j++) {
+        const c = cosT[j], sn = sinT[j], o = (i * rad + j) * 3;
+        pos[o] = P[i].x + (n1.x * c + n2.x * sn) * r;
+        pos[o + 1] = P[i].y + (n1.y * c + n2.y * sn) * r;
+        pos[o + 2] = P[i].z + (n1.z * c + n2.z * sn) * r;
+      }
     }
     geo.attributes.position.needsUpdate = true;
     const tNow = animTime != null ? animTime : (g.userData.normalsT ?? 0) + 0.033;
@@ -296,8 +362,11 @@ export function makeRod() {
       g.userData.normalsT = tNow;
       g.userData.normalsCount = (g.userData.normalsCount || 0) + 1;
     }
-    reel.position.copy(butt).addScaledVector(dir, 0.18).add(new THREE.Vector3(0, -0.05, 0)); reel.lookAt(P[4]); handle.rotation.x = spin;
-    grip.position.copy(butt).addScaledVector(dir, 0.05); grip.quaternion.setFromUnitVectors(up, dir);
+    reel.position.copy(wButt).addScaledVector(wDir, 0.18); reel.position.y -= 0.05; reel.lookAt(P[4]); handle.rotation.x = spin;
+    grip.position.copy(wButt).addScaledVector(wDir, 0.05); grip.quaternion.setFromUnitVectors(UP, wDir);
+    g.userData.tip[0] = Math.round(P[seg].x * 1000) / 1000;
+    g.userData.tip[1] = Math.round(P[seg].y * 1000) / 1000;
+    g.userData.tip[2] = Math.round(P[seg].z * 1000) / 1000;
     return P[seg];
   };
   return g;

@@ -765,4 +765,79 @@ export const tests = [
       varied(t, await t.shot('56b-context-restored', { wait: false }), '3D spot after webglcontextrestored');
     },
   },
+  {
+    name: '3D procedural rod RigSockets: +-22 deg rodYaw steering, cast pullback/whip, twitch flick, hook-set snap, surge tip-shake, and underwater s.spray occlusion (W3-S5-02)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'stained' } });
+      await ready3d(t);
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(3);
+      let s = await t.state();
+      t.equal(s.gfx.spot.rod.parallelTransport, true, 'makeRod() uses pinch-free parallel-transport frame');
+      const restTip = s.gfx.spot.rod.tip.slice();
+
+      // 1. Cast charge pullback socket (castPull > 0.7 pulls rod tip up/back)
+      await t.game('pause');
+      await t.game('act', 'charge', 0.5, 0.36, 0.55); // ringAt(0.55) == 0 -> acc = 1.0 -> castPull = 1.0
+      await t.waitFrames(3);
+      s = await t.state();
+      t.expect(s.gfx.spot.rod.sockets.castPull >= 0.9, `charge drives castPull socket (${s.gfx.spot.rod.sockets.castPull})`);
+      t.expect(s.gfx.spot.rod.tip[1] > restTip[1] + 0.15, `castPull lifts rod tip (${s.gfx.spot.rod.tip[1]} > ${restTip[1]})`);
+
+      // 2. Cast flight whip socket (castWhip > 0 during early flight)
+      await t.game('act', 'cast', 0.5, 0.36, 1);
+      await t.game('setState', { fish: { flight: { t: 0.10, dur: 0.70 } } });
+      await t.waitFrames(2);
+      s = await t.state();
+      t.expect(s.gfx.spot.rod.sockets.castWhip > 0.25, `early cast flight drives castWhip socket (${s.gfx.spot.rod.sockets.castWhip})`);
+
+      // 3. Retrieve twitch flick + underwater s.spray occlusion toggle
+      await t.game('act', 'finishAnim');
+      await t.game('act', 'setHook'); // in retrieve phase, setHook() triggers twitch + arms twitchCd
+      await t.waitFrames(2);
+      s = await t.state();
+      t.expect(s.gfx.spot.rod.sockets.twitch > 0.15, `retrieve twitch drives twitch flick socket (${s.gfx.spot.rod.sockets.twitch})`);
+      t.equal(s.gfx.spot.uw && s.gfx.spot.uw.sprayHidden, true, 'renderUnderwater() hides s.spray during scissor pass');
+
+      // 4. Hook-set snap socket on fight entry
+      await t.game('act', 'forceBite', 'largemouth', 5.0);
+      await t.game('act', 'setHook');
+      await t.waitFrames(2);
+      s = await t.state();
+      t.expect(s.gfx.spot.rod.sockets.hookSet > 0.15, `hook-set drives hookSet snap socket (${s.gfx.spot.rod.sockets.hookSet})`);
+
+      // 5. Fight +-22 deg rodYaw steering synced to F.fight.rodNow + portrait <= +-0.06 m rodButt clamp
+      await t.game('setState', { fish: { fight: { tension: 0.55, dist: 38, x: 0.5, y: 0.45, heading: 1, rodNow: -1, surge: 0, surgeWindup: 0, jump: 0, surgeT: 99, jumpT: 99 } } });
+      await t.waitFrames(18);
+      const sLeft = await t.state();
+      t.expect(sLeft.gfx.spot.rod.sockets.rodYawDeg <= -18 && sLeft.gfx.spot.rod.sockets.rodYawDeg >= -22.1, `rodNow=-1 leans 3D rod left toward -22 deg (${sLeft.gfx.spot.rod.sockets.rodYawDeg} deg)`);
+      if (t.viewport === 'mobile') {
+        t.expect(Math.abs(sLeft.gfx.spot.rod.buttOffX) <= 0.06, `CD-WF4-08 portrait rodButt shift clamped <= 0.06 m (${sLeft.gfx.spot.rod.buttOffX} m)`);
+      }
+
+      await t.game('setState', { fish: { fight: { rodNow: 1 } } });
+      await t.waitFrames(22);
+      const sRight = await t.state();
+      t.expect(sRight.gfx.spot.rod.sockets.rodYawDeg >= 18 && sRight.gfx.spot.rod.sockets.rodYawDeg <= 22.1, `rodNow=+1 leans 3D rod right toward +22 deg (${sRight.gfx.spot.rod.sockets.rodYawDeg} deg)`);
+      t.expect(sRight.gfx.spot.rod.tip[0] > sLeft.gfx.spot.rod.tip[0] + 0.6, `rodYaw swings 3D rod tip decisively left vs right (${sLeft.gfx.spot.rod.tip[0]} -> ${sRight.gfx.spot.rod.tip[0]})`);
+      varied(t, await t.shot('52d-fight-rod-yaw', { wait: false }), '3D fight rod steering yaw');
+
+      // 6. Surge tip-shake socket (active in full motion, zeroed in reduced motion)
+      await t.game('setState', { fish: { fight: { surge: 0.6 } } });
+      let maxShake = 0;
+      for (let i = 0; i < 6; i++) {
+        await t.waitFrames(1);
+        const ss = await t.state();
+        maxShake = Math.max(maxShake, Math.abs(ss.gfx.spot.rod.sockets.surgeShake));
+      }
+      t.expect(maxShake > 0.015, `active surge drives surgeShake tip-shake socket (max=${maxShake.toFixed(4)})`);
+      await t.game('setState', { settings: { motion: 'reduced' } });
+      await t.waitFrames(2);
+      s = await t.state();
+      t.equal(s.gfx.spot.rod.sockets.surgeShake, 0, 'reduced motion disables surgeShake tip vibration');
+      t.expect(s.gfx.spot.rod.sockets.rodYawDeg >= 18, 'reduced motion preserves functional rodYaw steering (CD-WF4-03)');
+      await t.game('setState', { settings: { motion: 'auto' } });
+      await t.game('resume');
+    },
+  },
 ];
