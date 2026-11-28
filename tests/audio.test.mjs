@@ -34,6 +34,19 @@ function windowZcrHz(samples, rate, t0, t1) {
   return zc / (2 * dur);
 }
 
+function windowHfRatio(samples, rate, t0, t1) {
+  const i0 = Math.max(1, Math.floor(t0 * rate));
+  const i1 = Math.min(samples.length, Math.floor(t1 * rate));
+  let e = 0, de = 0;
+  for (let i = i0; i < i1; i++) {
+    const s = samples[i];
+    const ds = s - samples[i - 1];
+    e += s * s;
+    de += ds * ds;
+  }
+  return Math.sqrt(de / Math.max(1e-12, e));
+}
+
 export const tests = [
   {
     name: '5-bus DSP, pre-fader limiter, shared noise buffers, sidechain ducking, and upward Minnaert plop (W4-S4-04)',
@@ -68,7 +81,8 @@ export const tests = [
       let s = await waitFor(t, (q) => q.audio && q.audio.created && q.audio.state === 'running', 3000, 'AudioContext running');
       t.equal(s.audio.buses, ['ambience', 'foley', 'cue', 'ui', 'stinger'], '5 logical sub-buses created');
       t.equal(s.audio.sharedBuffers, ['white', 'pink', 'brown'], 'shared white/pink/brown stereo noise buffers pre-generated');
-      t.equal(s.audio.bufferAllocs, 3, 'exactly 3 noise buffers allocated at AudioContext init');
+      const expectedInitBuffers = s.audio.convolverActive ? 4 : 3;
+      t.equal(s.audio.bufferAllocs, expectedInitBuffers, `exactly ${expectedInitBuffers} buffers allocated at AudioContext init (3 noise${s.audio.convolverActive ? ' + 1 static IR' : ''})`);
       const dsp = await t.page.evaluate(() => {
         const sp = window.__dspSpy;
         const c = sp.compressors[0];
@@ -87,7 +101,7 @@ export const tests = [
           ambDip380: sp.biquads.some((f) => f.type === 'peaking' && Math.abs(f.frequency.value - 380) < 10 && f.gain.value <= -2.5),
         };
       });
-      t.equal(dsp.createBufferCalls, 3, 'AudioContext.createBuffer called only 3 times during init');
+      t.equal(dsp.createBufferCalls, expectedInitBuffers, `AudioContext.createBuffer called only ${expectedInitBuffers} times during init`);
       t.equal(dsp.compressorCount, 1, 'master DynamicsCompressorNode present');
       t.equal(dsp.limiter, { threshold: -3, knee: 6, ratio: 12, attack: 0.002, release: 0.12 }, 'limiter configured to -3 dB / knee 6 / 12:1 / 2 ms / 120 ms');
       t.equal([dsp.hpf35, dsp.shelf7500, dsp.ambDip380], [true, true, true], 'master 35 Hz HPF, -2.5 dB @ 7.5 kHz high-shelf, and -3 dB @ 380 Hz ambience dip present');
@@ -102,8 +116,8 @@ export const tests = [
         await t.game('act', 'keep');
       }
       const after = await t.page.evaluate(() => ({ createBufferCalls: window.__dspSpy.createBufferCalls, audio: window.__game.getState().audio }));
-      t.equal(after.createBufferCalls, 3, 'zero per-trigger AudioBuffer allocations across repeated casts/splashes/bites/hooks');
-      t.equal(after.audio.bufferAllocs, 3, 'audioDebug.bufferAllocs remains 3');
+      t.equal(after.createBufferCalls, expectedInitBuffers, 'zero per-trigger AudioBuffer allocations across repeated casts/splashes/bites/hooks');
+      t.equal(after.audio.bufferAllocs, expectedInitBuffers, `audioDebug.bufferAllocs remains ${expectedInitBuffers}`);
       t.expect(after.audio.duckCount >= 3, `urgent bite cues trigger ambienceBus sidechain ducking (duckCount=${after.audio.duckCount})`);
 
       // Verify real PCM -6 dB sidechain ducking on ambienceBus via offline duckProbe
@@ -432,6 +446,181 @@ export const tests = [
         const r = await measure('mix', 2.0, { vol: 1.0, ambVol: 1.0, cues, drag, tension: 0.96, seed: 301 });
         t.expect(r && r.clippedSamples === 0 && r.peak < 0.90, `worst-case ${label} mix at vol=1.0 stays < 0.90 with 0 clipping (peak=${r && r.peak}, clipped=${r && r.clippedSamples})`);
       }
+    },
+  },
+  {
+    name: 'world-cue stereo spatializer, multi-band distance roll-off, subsurface LPF, early-reflection glue, and desktop-high static ConvolverNode (W4-S4-05)',
+    initScript: () => {
+      const spy = { panners: 0, delays: 0, convolvers: 0, convolverBufferSets: 0 };
+      window.__spatialSpy = spy;
+      const Base = window.AudioContext || window.webkitAudioContext;
+      if (!Base) return;
+      class SpatialSpyContext extends Base {
+        createStereoPanner() {
+          spy.panners++;
+          return super.createStereoPanner();
+        }
+        createDelay(max) {
+          spy.delays++;
+          return super.createDelay(max);
+        }
+        createConvolver() {
+          spy.convolvers++;
+          const c = super.createConvolver();
+          const desc = Object.getOwnPropertyDescriptor(ConvolverNode.prototype, 'buffer');
+          if (desc && desc.set) {
+            Object.defineProperty(c, 'buffer', {
+              configurable: true,
+              get: () => desc.get.call(c),
+              set: (v) => { spy.convolverBufferSets++; return desc.set.call(c, v); },
+            });
+          }
+          return c;
+        }
+      }
+      window.AudioContext = SpatialSpyContext;
+      if (window.webkitAudioContext) window.webkitAudioContext = SpatialSpyContext;
+    },
+    async run(t) {
+      await quick(t, { lake: 'catherine', month: 3, hour: 10 * 60, weather: { sky: 'clear' }, seed: 91 });
+      // Request high graphics before AudioContext unlock: desktop unlocks static 0.42 s ConvolverNode, mobile MUST still stay low (0 ConvolverNodes per CD-WF4-07).
+      await t.game('setState', { settings: { graphics: 'high' }, day: { gen: [] } });
+      await t.page.locator('#mapbar [data-act="scan"]').click();
+      let s = await waitFor(t, (q) => q.audio && q.audio.created && q.audio.state === 'running', 3000, 'AudioContext running');
+      const isMob = t.viewport === 'mobile';
+      const liveNodes = await t.page.evaluate(() => ({ ...window.__spatialSpy }));
+      t.expect(liveNodes.delays >= 2 && s.audio.spatial.glueActive === true && s.audio.spatial.glueWetDb === -18,
+        `lightweight stereo early-reflection DelayNode glue (-18 dB wet) active on all tiers (${JSON.stringify(liveNodes)}, glue=${JSON.stringify(s.audio.spatial)})`);
+      t.expect(s.audio.ambientCount <= 4, `continuous ambient/drone voice cap <= 4 strictly honored (ambientCount=${s.audio.ambientCount})`);
+      if (isMob) {
+        t.equal([liveNodes.convolvers, s.audio.spatial.convolverActive, s.audio.spatial.convolverSwaps], [0, false, 0],
+          'mobile viewport instantiates ZERO ConvolverNodes (CD-WF4-07)');
+      } else {
+        t.equal(liveNodes.convolvers, 1, 'desktop high tier instantiates exactly ONE static ConvolverNode');
+        t.expect(s.audio.spatial.convolverActive === true && s.audio.spatial.convolverSec > 0 && s.audio.spatial.convolverSec <= 0.45,
+          `desktop high ConvolverNode IR is <= 0.45 s (got ${s.audio.spatial.convolverSec} s)`);
+        t.equal([s.audio.spatial.space, s.audio.spatial.convolverSend], ['open_lake', 0.1], 'map defaults to open_lake wet send 0.10');
+      }
+
+      // 1. Acoustic space modulation across dam_tailrace (0.24), open_lake (0.10), and weighin_pavilion (0.18) with ZERO live buffer swaps
+      await fishAt(t, 'c-tail');
+      s = await t.state();
+      t.equal(s.audio.spatial.space, 'dam_tailrace', 'Carpenter Dam Tailrace activates dam_tailrace acoustic space');
+      if (!isMob) t.equal(s.audio.spatial.convolverSend, 0.24, 'dam_tailrace modulates ConvolverNode wet send to 0.24');
+
+      // 2. Live world-cue spatializer: far-left cast plop vs near-right cast plop + subsurface twitch LPF <= 900 Hz + live fight drag panning
+      await t.game('pause');
+      await t.game('act', 'lure', 'crankS');
+      await castTo(t, 0.12, 0.20);
+      const spFarLeft = (await t.state()).audio.spatial;
+      t.expect(spFarLeft.lastCue === 'plop' && spFarLeft.lastPan <= -0.35 && spFarLeft.lastDFt >= 60 && spFarLeft.lastHighLpfHz < 4500 && spFarLeft.lastHighGain < spFarLeft.lastLowGain,
+        `far-left plop applies left stereo pan and multi-band distance roll-off (${JSON.stringify(spFarLeft)})`);
+
+      // Subsurface twitch applies <= 900 Hz depth LPF
+      await t.game('setState', { fish: { lureP: { x: 0.78, y: 0.55, depth: 6 } } });
+      await t.game('act', 'setHook'); // subsurface twitch
+      const spSub = (await t.state()).audio.spatial;
+      t.expect(spSub.lastCue === 'twitch' && spSub.lastPan > 0.2 && spSub.lastSubLpfHz != null && spSub.lastSubLpfHz <= 900,
+        `subsurface twitch pans right and engages <= 900 Hz depth LPF (${JSON.stringify(spSub)})`);
+
+      // Live fight drag tracks surging fish left vs right via StereoPannerNode
+      await t.game('act', 'forceBite', 'largemouth', 5.0);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { reel: false, fight: { tension: 0.78, surge: 0.8, dist: 50, ang: -Math.PI + 0.72, heading: -0.9, stamina: 0.9, jumpT: 99, surgeT: 99, overT: 0, slackT: 0 } } });
+      await t.game('step', 4);
+      const dragLeftPan = (await t.state()).audio.dragInfo.pan;
+      await t.game('setState', { fish: { reel: false, fight: { tension: 0.78, surge: 0.8, dist: 50, ang: -0.72, heading: 0.9, stamina: 0.9, jumpT: 99, surgeT: 99, overT: 0, slackT: 0 } } });
+      await t.game('step', 4);
+      const dragRightPan = (await t.state()).audio.dragInfo.pan;
+      t.expect(dragLeftPan <= -0.45 && dragRightPan >= 0.45,
+        `live fight drag StereoPannerNode tracks fish azimuth left -> right (${dragLeftPan} -> ${dragRightPan})`);
+
+      // Open-lake spot switches space to open_lake (0.10), weighin switches to weighin_pavilion (0.18), with ZERO live buffer swaps
+      await t.game('act', 'land');
+      await t.game('act', 'keep');
+      await t.game('act', 'leave');
+      await fishAt(t, 'c-bluff');
+      s = await t.state();
+      t.equal(s.audio.spatial.space, 'open_lake', 'open lake spot activates open_lake acoustic space');
+      if (!isMob) t.equal(s.audio.spatial.convolverSend, 0.1, 'open_lake modulates ConvolverNode wet send to 0.10');
+
+      await t.game('act', 'endDay');
+      s = await waitFor(t, (q) => q.scene === 'weighin', 2000, 'weighin scene');
+      t.equal(s.audio.spatial.space, 'weighin_pavilion', 'weigh-in scene activates weighin_pavilion acoustic space');
+      if (!isMob) t.equal(s.audio.spatial.convolverSend, 0.18, 'weighin_pavilion modulates ConvolverNode wet send to 0.18');
+      const liveAfter = await t.page.evaluate(() => ({ ...window.__spatialSpy }));
+      t.expect(liveAfter.panners >= 4 && liveAfter.convolverBufferSets <= (isMob ? 0 : 1) && s.audio.spatial.convolverSwaps === 0,
+        `zero live ConvolverNode buffer swaps across space changes (${JSON.stringify(liveAfter)}, swaps=${s.audio.spatial.convolverSwaps})`);
+
+      // 3. Offline PCM verification: stereo pan balance (splash, surgeWindup, drag), clamping to [-0.75, 0.75]
+      const spL = await t.game('audioRender', 'splash', 0.6, false, { x: 0.10, dFt: 25, w: 5.0, vol: 0.8, seed: 42, tier: 'low' });
+      const spR = await t.game('audioRender', 'splash', 0.6, false, { x: 0.90, dFt: 25, w: 5.0, vol: 0.8, seed: 42, tier: 'low' });
+      const spClampL = await t.game('audioRender', 'plop', 0.35, false, { x: -0.25, dFt: 10, vol: 0.8, seed: 42, tier: 'low' });
+      const spClampR = await t.game('audioRender', 'plop', 0.35, false, { x: 1.25, dFt: 10, vol: 0.8, seed: 42, tier: 'low' });
+      t.expect(Math.abs(spL.built.spatial.pan - (-0.56)) < 0.002 && spL.rmsL > spL.rmsR * 1.7 && spL.panBalance < -0.25,
+        `left splash pans left in PCM (pan=${spL.built.spatial.pan}, L=${spL.rmsL}, R=${spL.rmsR}, bal=${spL.panBalance})`);
+      t.expect(Math.abs(spR.built.spatial.pan - 0.56) < 0.002 && spR.rmsR > spR.rmsL * 1.7 && spR.panBalance > 0.25,
+        `right splash pans right in PCM (pan=${spR.built.spatial.pan}, L=${spR.rmsL}, R=${spR.rmsR}, bal=${spR.panBalance})`);
+      t.equal([spClampL.built.spatial.pan, spClampR.built.spatial.pan], [-0.75, 0.75], 'stereo pan clamps strictly to [-0.75, +0.75]');
+
+      const swL = await t.game('audioRender', 'surgeWindup', 0.55, false, { nextHeading: -1, dFt: 30, vol: 0.8, seed: 42, tier: 'low' });
+      const swR = await t.game('audioRender', 'surgeWindup', 0.55, false, { nextHeading: 1, dFt: 30, vol: 0.8, seed: 42, tier: 'low' });
+      t.expect(swL.panBalance < -0.25 && swR.panBalance > 0.25,
+        `surgeWindup pans clearly toward nextHeading (left=${swL.panBalance}, right=${swR.panBalance})`);
+
+      const drL = await t.game('audioRender', 'drag', 0.65, false, { x: 0.12, vol: 0.8, seed: 42, tier: 'low' });
+      const drR = await t.game('audioRender', 'drag', 0.65, false, { x: 0.88, vol: 0.8, seed: 42, tier: 'low' });
+      t.expect(drL.panBalance < -0.20 && drR.panBalance > 0.20,
+        `surging fish drag left vs right conveys strong stereo directional cue in PCM (left=${drL.panBalance}, right=${drR.panBalance})`);
+
+      // 4. Offline PCM multi-band distance roll-off: 10 ft near bow vs 90 ft out (volume AND high-frequency crispness drop!)
+      const near10 = await t.game('audioRender', 'splash', 0.6, true, { x: 0.5, dFt: 10, w: 5.0, vol: 0.8, seed: 77, tier: 'low' });
+      const far90 = await t.game('audioRender', 'splash', 0.6, true, { x: 0.5, dFt: 90, w: 5.0, vol: 0.8, seed: 77, tier: 'low' });
+      const pcm10 = decodeWavMono(near10.wav);
+      const pcm90 = decodeWavMono(far90.wav);
+      const hf10 = windowHfRatio(pcm10.samples, pcm10.rate, 0.02, 0.35);
+      const hf90 = windowHfRatio(pcm90.samples, pcm90.rate, 0.02, 0.35);
+      t.expect(Math.abs(near10.built.spatial.lowGain - (1 / (1 + 0.006 * 10))) < 0.001
+        && Math.abs(near10.built.spatial.highGain - (1 / (1 + 0.018 * 10))) < 0.001
+        && Math.abs(far90.built.spatial.lowGain - (1 / (1 + 0.006 * 90))) < 0.001
+        && Math.abs(far90.built.spatial.highGain - (1 / (1 + 0.018 * 90))) < 0.001
+        && Math.abs(far90.built.spatial.highLpfHz - Math.round(7200 + (1350 - 7200) * (90 / 110))) <= 1,
+        `multi-band distance formulas match locked spec (10ft=${JSON.stringify(near10.built.spatial)}, 90ft=${JSON.stringify(far90.built.spatial)})`);
+      t.expect(far90.rms < near10.rms * 0.72 && hf90 < hf10 * 0.80,
+        `90 ft splash drops both loudness and high-frequency crispness vs 10 ft (rms ${near10.rms}->${far90.rms}, hfRatio ${hf10.toFixed(4)}->${hf90.toFixed(4)})`);
+
+      // 5. Offline PCM subsurface depth LPF <= 900 Hz
+      const surf = await t.game('audioRender', 'splash', 0.5, true, { x: 0.5, dFt: 20, depth: 0, w: 4.0, vol: 0.8, seed: 55, tier: 'low' });
+      const sub = await t.game('audioRender', 'splash', 0.5, true, { x: 0.5, dFt: 20, depth: 8, subsurface: true, w: 4.0, vol: 0.8, seed: 55, tier: 'low' });
+      const hfSurf = windowHfRatio(decodeWavMono(surf.wav).samples, 44100, 0.02, 0.32);
+      const hfSub = windowHfRatio(decodeWavMono(sub.wav).samples, 44100, 0.02, 0.32);
+      t.expect(sub.built.spatial.subLpfHz != null && sub.built.spatial.subLpfHz <= 900 && hfSub < hfSurf * 0.55,
+        `subsurface LPF <= 900 Hz audibly dulls submerged cues (subLpfHz=${sub.built.spatial.subLpfHz}, hfRatio ${hfSurf.toFixed(4)}->${hfSub.toFixed(4)})`);
+
+      // 6. Early-reflection stereo glue (-18 dB wet) adds real stereo width on low tier, and desktop-high static ConvolverNode scales tail across open_lake < weighin_pavilion < dam_tailrace with 0 clipping at vol=1.0
+      const dryPlop = await t.game('audioRender', 'plop', 0.55, false, { x: 0.5, dFt: 15, vol: 0.8, seed: 19, tier: 'low', glue: false });
+      const gluedPlop = await t.game('audioRender', 'plop', 0.55, false, { x: 0.5, dFt: 15, vol: 0.8, seed: 19, tier: 'low', glue: true });
+      t.expect(gluedPlop.stereo > dryPlop.stereo + 0.03 && gluedPlop.stereo >= 0.05,
+        `early-reflection DelayNode glue adds real stereo spatial width on all tiers (dry stereo=${dryPlop.stereo}, glued stereo=${gluedPlop.stereo})`);
+
+      const lakeTail = await t.game('audioRender', 'hook', 0.75, true, { x: 0.5, dFt: 0, vol: 0.8, seed: 19, tier: 'high', space: 'open_lake' });
+      const pavTail = await t.game('audioRender', 'hook', 0.75, true, { x: 0.5, dFt: 0, vol: 0.8, seed: 19, tier: 'high', space: 'weighin_pavilion' });
+      const damTail = await t.game('audioRender', 'hook', 0.75, true, { x: 0.5, dFt: 0, vol: 0.8, seed: 19, tier: 'high', space: 'dam_tailrace' });
+      const rmsLake = windowRms(decodeWavMono(lakeTail.wav).samples, 44100, 0.18, 0.50);
+      const rmsPav = windowRms(decodeWavMono(pavTail.wav).samples, 44100, 0.18, 0.50);
+      const rmsDam = windowRms(decodeWavMono(damTail.wav).samples, 44100, 0.18, 0.50);
+      t.expect(lakeTail.built.spatial.convolverActive === true && lakeTail.built.spatial.convolverSec <= 0.45
+        && lakeTail.built.spatial.convolverSend === 0.10 && pavTail.built.spatial.convolverSend === 0.18 && damTail.built.spatial.convolverSend === 0.24
+        && rmsLake > 0.0002 && rmsPav > rmsLake * 1.5 && rmsDam > rmsPav * 1.2,
+        `desktop high static ConvolverNode modulates tail smoothly across presets (open_lake=${rmsLake.toFixed(5)} < pavilion=${rmsPav.toFixed(5)} < tailrace=${rmsDam.toFixed(5)})`);
+
+      const highDamMix = await t.game('audioRender', 'mix', 2.0, false, {
+        vol: 1.0, ambVol: 1.0, tier: 'high', space: 'dam_tailrace',
+        cues: ['bite', 'hook', 'snap', 'siren', 'warn', 'spoolWarn', 'splash'], drag: true, tension: 0.96, seed: 301,
+      });
+      t.expect(highDamMix && highDamMix.clippedSamples === 0 && highDamMix.peak < 0.90,
+        `desktop-high dam_tailrace worst-case mix at vol=1.0 never clips (peak=${highDamMix && highDamMix.peak}, clipped=${highDamMix && highDamMix.clippedSamples})`);
+      await t.game('resume');
     },
   },
 ];

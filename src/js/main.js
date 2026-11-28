@@ -7,7 +7,7 @@ import * as game from './game.js';
 import * as fishing from './fishing.js';
 import { drawSpot, FX, addRipple, fxBusy } from './fishview.js';
 import { drawBoat, drawTitle, drawWeighIn, PLATES } from './art.js';
-import { sfx, setAudio, setDrag, stopDrag, startMotor, stopMotor, stopAllContinuous, suspendAudio, resumeAudio, audioDebug, audioList, audioRender } from './audio.js';
+import { sfx, setAudio, setAudioTier, setAudioSpace, setDrag, stopDrag, startMotor, stopMotor, stopAllContinuous, suspendAudio, resumeAudio, audioDebug, audioList, audioRender } from './audio.js';
 import { phaseOf, biteTable, fieldBag, weatherFactor, isNight, waterTempBase, genAt, sunTimes, sampleWeight, makeWeather } from './sim.js';
 import * as ui from './ui.js';
 import { GFX, initGL, glActive, resizeGL, frameTiming, glMemory, applyGraphicsSetting, setContextHooks } from './gfx/gl.js';
@@ -38,11 +38,11 @@ ui.setNotes((typeof DOCK_NOTES !== 'undefined' ? DOCK_NOTES.notes : [])); // esl
 ui.setOnModalOpen(flushInputs);
 setContextHooks({
   onLost() { dropSpot(); dropMap(); st.glDrawn = ''; L.mapKey = ''; kick(); },
-  onRestored() { dropSpot(); dropMap(); st.glDrawn = ''; L.mapKey = ''; resize(); kick(); },
+  onRestored() { dropSpot(); dropMap(); st.glDrawn = ''; L.mapKey = ''; syncAudioTier(); resize(); kick(); },
 });
 applySettings();
 resize();
-window.addEventListener('resize', () => { resize(); resizeGL(); kick(); });
+window.addEventListener('resize', () => { resize(); resizeGL(); syncAudioTier(); kick(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) onBackground(false, true); else onForeground(); });
 window.addEventListener('pagehide', () => onBackground(true, true));
 window.addEventListener('pageshow', () => onForeground());
@@ -65,7 +65,7 @@ function ensureFishPlates() {
   });
 }
 setTimeout(() => {
-  const glP = initGL().then(() => { resize(); kick(); });
+  const glP = initGL().then(() => { syncAudioTier(); resize(); kick(); });
   const scP = loadScenePlates().then(() => {
     if (['campaign', 'briefing'].includes(G.S.scene)) ui.renderScene();
     kick();
@@ -135,8 +135,29 @@ function applySettings() {
   G.S.ui.theme = s.theme === 'auto' ? (mqDark && mqDark.matches ? 'dark' : 'light') : s.theme;
   setAudio(s.sound, s.volume, s.ambienceVol);
   const gRes = applyGraphicsSetting();
+  syncAudioTier();
   if (gRes.dropped) { dropSpot(); dropMap(); st.glDrawn = ''; L.mapKey = ''; }
-  if (gRes.needInit) { initGL().then(() => { resize(); kick(); }); }
+  if (gRes.needInit) { initGL().then(() => { syncAudioTier(); resize(); kick(); }); }
+}
+
+function syncAudioTier() {
+  const g = G.S && G.S.settings && G.S.settings.graphics;
+  const explicit = g === 'high' || g === 'low' ? g : null;
+  setAudioTier(explicit || (GFX.ready ? GFX.tier : 'low'));
+}
+
+function syncAudioSpace() {
+  const S = G.S;
+  let space = 'open_lake';
+  if (S.scene === 'weighin' || S.scene === 'results') {
+    space = 'weighin_pavilion';
+  } else if (S.scene === 'fish' && S.day && S.fish) {
+    const sp = getLake(S.day.lake).spot(S.fish.spot);
+    if (sp && (sp.type === 'tailrace' || sp.type === 'riprap' || /dam|tail/i.test(sp.id || ''))) {
+      space = 'dam_tailrace';
+    }
+  }
+  setAudioSpace(space);
 }
 
 function readSafeInsets() {
@@ -282,7 +303,7 @@ function tick(dt) {
         const payout = st.prevFightDist != null ? Math.max(0, (f.dist - st.prevFightDist) / Math.max(1e-4, dt)) : 0;
         st.prevFightDist = f.dist;
         const smoothDrag = !!(S.profile && S.profile.upgrades && (S.profile.upgrades.reel || S.profile.upgrades.carbonReel));
-        setDrag(f.tension, true, { dt, payout, surge: f.surge > 0, smoothDrag, dist: f.dist, slackT: f.slackT || 0 });
+        setDrag(f.tension, true, { dt, payout, surge: f.surge > 0, smoothDrag, dist: f.dist, slackT: f.slackT || 0, x: f.x, y: f.y, heading: f.heading });
       } else {
         st.prevFightDist = null;
         stopDrag();
@@ -1007,6 +1028,7 @@ function goScene(name) {
   if (leaving && (name === 'title' || name === 'campaign')) { dropMap(); st.glDrawn = ''; }
   if (['campaign', 'setup', 'briefing', 'map', 'fish', 'journal', 'weighin', 'results'].includes(name)) ensureFishPlates();
   S.scene = name;
+  syncAudioSpace();
   if (name !== 'fish') stopDrag();
   if (name !== 'map') stopMotor();
   ui.renderScene(); if (name === 'journal') ui.paintJournal();
@@ -1074,15 +1096,15 @@ game.bus.on((type, d) => {
     case 'cast': sfx.cast(d); break;
     case 'splash': sfx.plop(d); addRipple(d.x, d.y); splash3D(d.x, d.y, false, S.ui.reduced); break;
     case 'twitch': sfx.twitch(d); break;
-    case 'bite': sfx.bite(d); ui.announce('Bite! Set the hook.'); haptic(40); break;
-    case 'missed': sfx.missed(); break;
+    case 'bite': sfx.bite(S.fish && S.fish.lureP ? { ...d, x: S.fish.lureP.x, y: S.fish.lureP.y } : d); ui.announce('Bite! Set the hook.'); haptic(40); break;
+    case 'missed': sfx.missed(S.fish && S.fish.lureP ? { x: S.fish.lureP.x, y: S.fish.lureP.y } : undefined); break;
     case 'hooked': sfx.hook(d); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'hook', S.ui.reduced); } haptic([30, 20, 50]); ui.announce(`Fish on! Keep the tension in the good zone.`); break;
-    case 'surgeWindup': sfx.surgeWindup(d); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'surge', S.ui.reduced); } break;
+    case 'surgeWindup': sfx.surgeWindup(d && d.nextHeading != null ? { ...d, x: clamp(0.5 + d.nextHeading * 0.5, 0.02, 0.98) } : d); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'surge', S.ui.reduced); } break;
     case 'lastRun': sfx.lastRun(d); ui.announce('Boat-side last run! Ease off the reel.'); break;
     case 'softMouth': sfx.softMouth(d); ui.announce('Soft mouth! Ease off to keep crappie hooked.'); break;
     case 'jumpWindup': sfx.jumpWindup(d); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'jump', S.ui.reduced); } break;
     case 'jump': sfx.splash(d); haptic([35]); { const F = S.fish; if (F && F.fight) { addRipple(F.fight.x, F.fight.y, true); const [x, y] = [L.R.x + F.fight.x * L.R.w, L.R.y + F.fight.y * L.R.h]; if (!S.ui.reduced) for (let i = 0; i < 14; i++) FX.drops.push({ x, y, vx: (Math.random() - 0.5) * 220, vy: -Math.random() * 260, t: 0 }); } ui.announce('It jumped! Ease off but stay tight.'); } break;
-    case 'lost': sfx[d === 'snap' || d === 'spooled' ? 'snap' : 'lost'](); if (d === 'snap') haptic([60, 30, 80]); break;
+    case 'lost': sfx[d === 'snap' || d === 'spooled' ? 'snap' : 'lost'](S.fish && S.fish.fight ? { x: S.fish.fight.x, y: S.fish.fight.y } : undefined); if (d === 'snap') haptic([60, 30, 80]); break;
     case 'spoolWarn': sfx.spoolWarn(d); ui.announce('Low line! Almost spooled.'); break;
     case 'landed':
       if (S.scene !== 'fish' || !S.fish || S.fish.phase !== 'landed') break;
@@ -1095,11 +1117,11 @@ game.bus.on((type, d) => {
       else if (d && d.kept) sfx.livewellKeep(d);
       else sfx.livewellRelease(d);
       break;
-    case 'foul': sfx.foul(); break;
-    case 'back': sfx.back(); break;
-    case 'snag': sfx.snag(d); ui.announce('Snagged! Tap or press Space to pop free.'); haptic(35); break;
-    case 'snagPop': sfx.snagPop(d); if (S.fish && S.fish.lureP) { addRipple(S.fish.lureP.x, S.fish.lureP.y); splash3D(S.fish.lureP.x, S.fish.lureP.y, false, S.ui.reduced); } ui.announcePolite('Popped free! 1 minute.'); break;
-    case 'snagMiss': sfx.snagMiss(d); ui.announcePolite('Untangled snag. 4 minutes.'); break;
+    case 'foul': sfx.foul(S.fish && S.fish.lureP ? { x: S.fish.lureP.x, y: S.fish.lureP.y, depth: S.fish.lureP.depth } : undefined); break;
+    case 'back': sfx.back(S.fish && S.fish.lureP ? { x: S.fish.lureP.x, y: S.fish.lureP.y, dFt: 8 } : undefined); break;
+    case 'snag': sfx.snag(S.fish && S.fish.lureP ? { ...(d || {}), x: S.fish.lureP.x, y: S.fish.lureP.y, depth: S.fish.lureP.depth } : d); ui.announce('Snagged! Tap or press Space to pop free.'); haptic(35); break;
+    case 'snagPop': sfx.snagPop(S.fish && S.fish.lureP ? { where: d, x: S.fish.lureP.x, y: S.fish.lureP.y, depth: S.fish.lureP.depth } : d); if (S.fish && S.fish.lureP) { addRipple(S.fish.lureP.x, S.fish.lureP.y); splash3D(S.fish.lureP.x, S.fish.lureP.y, false, S.ui.reduced); } ui.announcePolite('Popped free! 1 minute.'); break;
+    case 'snagMiss': sfx.snagMiss(S.fish && S.fish.lureP ? { where: d, x: S.fish.lureP.x, y: S.fish.lureP.y, depth: S.fish.lureP.depth } : d); ui.announcePolite('Untangled snag. 4 minutes.'); break;
     case 'say': ui.status(d); break;
     case 'partner': { sfx.partner(d); const msg = `${S.event.partner.name} boated a ${fmtW(d.fish.w, S.settings.units)} ${SPECIES[d.fish.sp].name.toLowerCase()}${d.res.ok ? '' : ' (released: yours are bigger)'}.`; ui.toast(msg); ui.announcePolite(msg); break; }
     case 'scan': sfx.scan(d); if (d && d.found && d.found.length) sfx.reveal(d.found); break;
@@ -1753,6 +1775,7 @@ window.__game = {
     if (p.fish && S.fish) deepMerge(S.fish, p.fish);
     if (p.event && S.event) deepMerge(S.event, p.event);
     if (p.scene) { S.scene = p.scene; if (['campaign', 'setup', 'briefing', 'map', 'fish', 'journal', 'weighin', 'results'].includes(p.scene)) ensureFishPlates(); }
+    syncAudioSpace();
     L.mapKey = ''; ui.renderScene(); syncLayout(); statusHint(); kick();
     return true;
   },
