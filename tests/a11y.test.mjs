@@ -27,6 +27,32 @@ async function touchTargets(t) {
   }).map((el) => { const r = el.getBoundingClientRect(); return { id: el.id || el.dataset.act || el.className, w: Math.round(r.width), h: Math.round(r.height) }; }).filter((b) => b.w < 44 || b.h < 44));
 }
 
+// CSS `transform` overrides an SVG element's transform attribute, so a blanket reduced-motion `transform:none`
+// stacked every weigh-in 7-seg digit at x=0 and dropped the HUD weather-icon offset (W5-S4-04 follow-up).
+async function reducedSvgGeometry(t, label) {
+  const hud = await t.page.evaluate(() => {
+    const g = document.querySelector('#hud-wx svg g[transform]');
+    return g ? { attr: g.getAttribute('transform'), css: getComputedStyle(g).transform } : null;
+  });
+  t.expect(!!hud && hud.css !== 'none', `${label}: partly-cloudy HUD icon keeps its SVG offset transform (${JSON.stringify(hud)})`);
+  await fishAt(t, 'h-docks');
+  await catchFish(t, 'largemouth', 3.5);
+  await t.game('act', 'endDay');
+  await t.game('act', 'finishAnim');
+  await waitFor(t, (q) => q.scene === 'weighin' && q.ui.wi && q.ui.wi.done, 5000, 'weigh-in board settled');
+  const seg = await t.page.evaluate(() => {
+    const svg = document.querySelector('#scene-weighin svg.seg7');
+    if (!svg) return null;
+    const gs = [...svg.querySelectorAll('g[data-slot]')];
+    return { xs: gs.map((g) => Math.round(g.getBoundingClientRect().x * 10) / 10), css: gs.map((g) => getComputedStyle(g).transform) };
+  });
+  const n = seg ? seg.xs.length : 0;
+  const ascending = !!seg && seg.xs.every((x, i) => i === 0 || x > seg.xs[i - 1] + 5);
+  t.expect(n >= 2 && ascending, `${label}: weigh-in 7-seg digit slots sit side by side at distinct x (${JSON.stringify(seg && seg.xs)})`);
+  t.expect(!!seg && seg.css.every((c) => c !== 'none'), `${label}: every 7-seg slot keeps its translate+skew transform (${JSON.stringify(seg && seg.css)})`);
+  await t.shot(label.startsWith('OS') ? '40e-os-reduced-weighin-seg7' : '40d-reduced-weighin-seg7', { wait: false });
+}
+
 export const tests = [
   {
     name: 'keyboard-only day',
@@ -2120,6 +2146,27 @@ export const tests = [
       await t.game('act', 'endDay');
       const s = await t.state();
       t.equal([s.scene, s.ui.wi.done], ['weighin', true], 'instant finishWeigh() preserved under OS prefers-reduced-motion: reduce');
+    },
+  },
+  {
+    name: 'reduced motion keeps SVG transform attributes: 7-seg weigh-in digit slots and partly-cloudy HUD icon (in-game Reduced setting, W5-S4-04 follow-up)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'partly' }, seed: 78, settings: { motion: 'reduced' } });
+      t.equal((await t.state()).ui.reduced, true, 'in-game Reduced setting active');
+      await reducedSvgGeometry(t, 'Reduced setting');
+      await t.game('setState', { settings: { motion: 'auto' } });
+    },
+  },
+  {
+    name: 'reduced motion keeps SVG transform attributes: 7-seg weigh-in digit slots and partly-cloudy HUD icon (OS prefers-reduced-motion, W5-S4-04 follow-up)',
+    reducedMotion: true,
+    viewports: ['desktop'],
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'partly' }, seed: 79, settings: { motion: 'auto' } });
+      t.equal((await t.state()).ui.reduced, true, 'reduced motion from the system');
+      // the @media (prefers-reduced-motion) block alone must also leave SVG geometry intact
+      await t.page.evaluate(() => { document.documentElement.classList.remove('reduced'); document.body.classList.remove('reduced'); });
+      await reducedSvgGeometry(t, 'OS reduced motion (media query only)');
     },
   },
   {
