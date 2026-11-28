@@ -141,12 +141,12 @@ export function drawBobber(ctx, x, y, r) {
 
 // Painted backdrops (asset pack "scenes"), registered by plates.js: title-wide, title-tall, weighin, dam-*.
 export const SCENES = {};
-// Cover-fit an image, with an optional slow drift; returns false if it isn't loaded.
+// Cover-fit an image, with an optional slow drift; returns the drawn rect (CSS px), or false if it isn't loaded.
 function cover(ctx, img, w, h, t = 0, reduced = true, ax = 0.5, ay = 0.5) {
   if (!img) return false;
   const k = Math.max(w / img.width, h / img.height) * (reduced ? 1 : 1.03 + 0.015 * Math.sin(t * 0.05));
-  const dw = img.width * k, dh = img.height * k;
-  ctx.drawImage(img, (w - dw) * ax, (h - dh) * ay, dw, dh); return true;
+  const dw = img.width * k, dh = img.height * k, dx = (w - dw) * ax, dy = (h - dh) * ay;
+  ctx.drawImage(img, dx, dy, dw, dh); return { x: dx, y: dy, w: dw, h: dh };
 }
 
 // Title backdrop: the painted key art (wide or tall by screen shape) with drifting glitter; else the vector scene.
@@ -203,8 +203,14 @@ export function drawTitle(ctx, w, h, t, reduced) {
 }
 
 // Weigh-in backdrop: the painted dusk ramp stage, else dusk sky, lake, dock planks and string lights.
+// Portrait phones see about a third of the 3:2 painting: anchor so the near spectator pair, the weigh-in table
+// and the crowd under the pavilion bays (painting x ~0.18-0.47) stay in frame (W2-S2-08).
+export const WEIGHIN_PORTRAIT_AX = 0.24;
+// Returns the painting's drawn rect (CSS px), or null when the vector fallback is drawn.
 export function drawWeighIn(ctx, w, h, t, reduced) {
-  if (cover(ctx, SCENES.weighin, w, h, t, reduced, h > w * 1.1 ? 0.18 : 0.5, h > w * 1.1 ? 0 : 0.5)) { ctx.fillStyle = 'rgba(10,14,24,0.28)'; ctx.fillRect(0, 0, w, h); return; }
+  const portrait = h > w * 1.1;
+  const r = cover(ctx, SCENES.weighin, w, h, t, reduced, portrait ? WEIGHIN_PORTRAIT_AX : 0.5, portrait ? 0 : 0.5);
+  if (r) { ctx.fillStyle = 'rgba(10,14,24,0.28)'; ctx.fillRect(0, 0, w, h); return r; }
   const sky = ctx.createLinearGradient(0, 0, 0, h * 0.5);
   sky.addColorStop(0, '#14121F'); sky.addColorStop(0.6, '#1E4E79'); sky.addColorStop(1, '#B5568F');
   ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h * 0.5);
@@ -220,4 +226,5 @@ export function drawWeighIn(ctx, w, h, t, reduced) {
     const on = reduced ? 1 : 0.6 + 0.4 * Math.sin(t * 2 + i * 1.7);
     ctx.fillStyle = `rgba(242,165,65,${0.55 + 0.45 * on})`; ctx.beginPath(); ctx.arc(x, y, 4, 0, 7); ctx.fill();
   }
+  return null;
 }

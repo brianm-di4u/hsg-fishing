@@ -584,7 +584,8 @@ html.reduced, body.reduced {
 .badge.pressured { background: var(--pin-ochre); color: #14283A; }
 .scene-fish #status { background: rgba(14, 34, 51, 0.90); border: 1.5px solid var(--border-brass); }
 @media (max-aspect-ratio: 10/11) {
-  .scene-weighin .page.wi, .scene-results .page.wi { padding-top: 28vh; }
+  /* Portrait weigh-in: the scoreboard sits over the painted sky so the pavilion bays, weigh-in table and spectators stay in view below it (W2-S2-08) */
+  .scene-weighin .page.wi, .scene-results .page.wi { padding-top: max(16px, env(safe-area-inset-top, 0px)); }
   /* Portrait Title: top wordmark+menu, open golden-water middle band for painted bass boat & angler, bottom-docked compact single-line expandable Dock Note + credit (W5-S3-05) */
   #scene-title { align-items: stretch; }
   .title-wrap {

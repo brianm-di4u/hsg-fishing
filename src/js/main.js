@@ -25,7 +25,7 @@ const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 const L = { W: 0, H: 0, dpr: 1, portrait: false, wide: true, shortLand: false, compactHud: false, hud: 56, mapBottom: 0, fishbarH: 0, safe: { t: 0, r: 0, b: 0, l: 0 }, view: null, map: null, mapKey: '', R: null, SR: null, pts: [] };
 let safeProbe = null;
-const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false, lastPtr: null, uwExpanded: false, reelPhase: 0, prevFightDist: null, confettiStart: 0, confettiInfo: null, mapLabels: [], mapExclusions: null, routePreview: null, mapPins: [], mapLandmarks: [], mapMarkers: [], boatOverlay: null };
+const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false, lastPtr: null, uwExpanded: false, reelPhase: 0, prevFightDist: null, confettiStart: 0, confettiInfo: null, mapLabels: [], mapExclusions: null, routePreview: null, mapPins: [], mapLandmarks: [], mapMarkers: [], boatOverlay: null, backdrop: null };
 G.paused = false;
 
 // ---------- boot ----------
@@ -414,6 +414,7 @@ function syncUwBtn(show, expanded) {
 function render(dt) {
   const S = G.S, sc = S.scene;
   ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
+  st.backdrop = null;
   if (sc === 'map' && S.day) { syncUwBtn(false, false); drawMapScene(dt); }
   else if (sc === 'fish' && S.fish && gl3dSpot()) {
     const D = S.day, F = S.fish;
@@ -431,7 +432,7 @@ function render(dt) {
     drawSpot(ctx, L.R, L.SR, dt, { dpr: L.dpr, reduced: S.ui.reduced, overlay: { project: spotToScreen, underwater: underwaterRect() } });
   }
   else if (sc === 'fish' && S.fish) { syncUwBtn(false, false); ctx.fillStyle = '#0E2233'; ctx.fillRect(0, 0, L.W, L.H); drawSpot(ctx, L.R, L.SR, dt, { dpr: L.dpr, reduced: S.ui.reduced }); }
-  else if (sc === 'weighin' || sc === 'results') { syncUwBtn(false, false); drawWeighIn(ctx, L.W, L.H, st.t, S.ui.reduced); if (sc === 'results' && winning()) confetti(); else st.confettiInfo = null; }
+  else if (sc === 'weighin' || sc === 'results') { syncUwBtn(false, false); st.backdrop = drawWeighIn(ctx, L.W, L.H, st.t, S.ui.reduced); if (sc === 'results' && winning()) confetti(); else st.confettiInfo = null; }
   else { syncUwBtn(false, false); st.confettiInfo = null; drawTitle(ctx, L.W, L.H, st.t, S.ui.reduced || sc !== 'title'); }
   if (sc === 'fish' && S.fish && S.fish.phase === 'fight') statusHint();
   if (sc === 'map' || sc === 'fish') {
@@ -1905,6 +1906,7 @@ function isIdle() {
 function rects() {
   const r = (sel) => { const el = document.querySelector(sel); if (!el || el.hidden) return null; const b = el.getBoundingClientRect(); return b.width ? { x: b.x, y: b.y, w: b.width, h: b.height } : null; };
   return { water: L.R, sonar: L.SR, hud: L.hud, mapBottom: L.mapBottom, fishbarH: L.fishbarH, safe: { ...L.safe }, points: L.pts.map((p) => ({ id: p.id, x: p.x, y: p.y })), action: r('#action'), steerLeft: r('#steer-left'), steerRight: r('#steer-right'), uwBtn: r('#btn-uw'), underwater: underwaterRect(), fishHud: clone(FX.hud), card: r('#card'), mapbar: r('#mapbar'), fishbar: r('#fishbar'), portrait: L.portrait, wide: L.wide, shortLand: L.shortLand,
+    backdrop: st.backdrop, // painted weigh-in backdrop's drawn rect (CSS px), measured each frame (W2-S2-08)
     mapOverlay: { labels: st.mapLabels, exclusions: st.mapExclusions, routePreview: st.routePreview, pins: st.mapPins, landmarks: st.mapLandmarks, markers: st.mapMarkers, boat: st.boatOverlay },
     toScreen: G.S.fish ? null : null };
 }

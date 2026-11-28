@@ -994,6 +994,49 @@ export const tests = [
     },
   },
   {
+    name: 'portrait weigh-in scoreboard sits over the painted sky; pavilion bays, weigh-in table and spectators stay framed (W2-S2-08)',
+    async run(t) {
+      // Landmarks in the painted weigh-in scene (fractions of the 1280x853 painting, read off the art):
+      // pavilion bay openings start at y 0.42, crowd heads at y 0.52; the near spectator pair, the weigh-in
+      // table and the crowd beside it span x 0.18-0.46.
+      const BAY_TOP = 0.42, CROWD_HEADS = 0.52, FRAME_X0 = 0.18, FRAME_X1 = 0.46;
+      await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 93, settings: { motion: 'full' } });
+      for (const w of [4, 3.5]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+      await t.game('act', 'animAt', 0); // freeze wall-clock frames; the reveal advances only by stepped ticks
+      await t.game('act', 'endDay');
+      await waitFor(t, (q) => q.scene === 'weighin' && q.gfx.scenesReady, 8000, 'weigh-in scene with painted backdrop');
+      await t.game('step', 70); // 0.55 s per reveal step: both fish on the scoreboard, standings not yet shown
+      const s = await t.state();
+      t.equal([s.ui.wi && s.ui.wi.step, s.ui.wi && s.ui.wi.done], [2, false], 'weigh-in reveal holds at both fish shown');
+      await t.page.evaluate(() => { const el = document.getElementById('scene-weighin'); if (el) el.scrollTop = 0; });
+      const lay = await t.game('act', 'layout');
+      const m = await t.page.evaluate(() => {
+        const b = document.querySelector('#scene-weighin .scoreboard').getBoundingClientRect();
+        const a = document.querySelector('#scene-weighin .wi-actions').getBoundingClientRect();
+        return { top: Math.round(b.top), bottom: Math.round(b.bottom), actBottom: Math.round(a.bottom), vw: window.innerWidth, vh: window.innerHeight };
+      });
+      const bd = lay.backdrop;
+      t.expect(!!bd && bd.w > 0 && bd.h > 0, `painted weigh-in backdrop drawn (${JSON.stringify(bd)})`);
+      if (!bd) return;
+      const at = (fx, fy) => [Math.round(bd.x + fx * bd.w), Math.round(bd.y + fy * bd.h)];
+      const bayTop = at(0, BAY_TOP)[1], crowdY = at(0, CROWD_HEADS)[1];
+      const x0 = at(FRAME_X0, 0)[0], x1 = at(FRAME_X1, 0)[0];
+      if (t.viewport === 'mobile') {
+        t.expect(m.vh > m.vw * 1.1, `mobile viewport is portrait (${m.vw}x${m.vh})`);
+        t.expect(m.bottom <= bayTop, `scoreboard (2 fish) ends above the painted pavilion bays (bottom ${m.bottom} <= bay top ${bayTop})`);
+        t.expect(m.actBottom < crowdY, `scoreboard and Skip leave the weigh-in crowd uncovered (actions bottom ${m.actBottom} < crowd heads ${crowdY})`);
+        t.expect(x0 >= 0 && x1 <= m.vw, `near spectators, weigh-in table and crowd stay in frame (painting x ${FRAME_X0}-${FRAME_X1} -> ${x0}..${x1} px within 0..${m.vw})`);
+        await t.shot('27g-portrait-weighin-framing', { wait: false });
+      } else {
+        // landscape keeps the centred cover fit
+        t.expect(Math.abs((bd.x + bd.w / 2) - m.vw / 2) <= 1 && Math.abs((bd.y + bd.h / 2) - m.vh / 2) <= 1, `landscape weigh-in backdrop stays centred (${JSON.stringify(bd)})`);
+      }
+      t.log(`W2-S2-08 measured: ${JSON.stringify({ vw: m.vw, vh: m.vh, board: [m.top, m.bottom], actBottom: m.actBottom, bayTop, crowdY, frameX: [x0, x1], backdrop: bd })}`);
+      await t.game('act', 'animAt', null);
+      await t.game('act', 'finishAnim');
+    },
+  },
+  {
     name: 'in-place solenoid weigh-in mograph, staged catchCard reveal, and Pavilion Results trophy staging (W5-S4-02)',
     async run(t) {
       // 1. In-place solenoid weigh-in ceremony: .scoreboard, .neon, .seg7, already-weighed .bag li, and Skip persist across ticks
