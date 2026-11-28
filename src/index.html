@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="styles/main.css">
 </head>
 <body class="scene-title">
-<div id="stage"><canvas id="cv" tabindex="0" aria-label="Game view: the lake map or the water at your fishing spot. Use the arrow keys to pick spots on the map; Space to cast and reel while fishing."></canvas></div>
+<div id="stage"><canvas id="cv" tabindex="-1" aria-label="Game view: the lake map or the water at your fishing spot. Use the arrow keys to pick spots on the map; Space to cast and reel while fishing."></canvas></div>
 <header id="hud" hidden>
   <button id="btn-menu" class="tb" aria-label="Pause menu (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
   <div class="hud-item" id="hud-clock"></div>
@@ -38,7 +38,8 @@
 <div id="status" role="status" hidden></div>
 <div id="toast" role="status" hidden></div>
 <div id="modal" hidden></div>
-<div id="live" class="sr-only" aria-live="assertive"></div>
+<div id="live" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
+<div id="live-polite" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 <!-- @inline ../data/dock-notes.json as DOCK_NOTES -->
 <!-- @inline ../data/geo/catherine.json as GEO_CATHERINE -->
 <!-- @inline ../data/geo/hamilton.json as GEO_HAMILTON -->

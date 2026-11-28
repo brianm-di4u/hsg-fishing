@@ -1312,4 +1312,112 @@ export const tests = [
       await t.page.evaluate(() => { delete window.__actEl; });
     },
   },
+  {
+    name: 'off-play #cv tabindex hygiene, non-color-only map pin overlays, roving Journal tabs, and dual live regions (W5-S5-03)',
+    async run(t) {
+      // 1. Off-play #cv tabindex is -1 (never receives Tab on Title/menus); strictly 0 on map and fish
+      await t.game('scene', 'title');
+      t.equal(await t.page.evaluate(() => document.getElementById('cv').tabIndex), -1, '#cv tabindex is -1 on Title');
+      if (t.viewport === 'desktop') {
+        for (let i = 0; i < 12; i++) {
+          await t.page.keyboard.press('Tab');
+          t.expect(await t.page.evaluate(() => document.activeElement && document.activeElement.id !== 'cv'), `Title Tab step ${i + 1} never leaks focus onto background #cv`);
+        }
+      }
+      for (const sc of ['campaign', 'help', 'settings', 'journal']) {
+        await t.game('scene', sc);
+        t.equal(await t.page.evaluate(() => document.getElementById('cv').tabIndex), -1, `#cv tabindex is -1 on ${sc}`);
+      }
+
+      // 2. Journal roving ArrowLeft/ArrowRight/Home/End tabs + aria-controls/role=tabpanel + roving tabindex
+      await t.game('scene', 'journal');
+      const initTabs = await t.page.evaluate(() => {
+        const tabs = [...document.querySelectorAll('#scene-journal [role="tab"]')];
+        const panel = document.getElementById('journal-panel');
+        return {
+          count: tabs.length,
+          zeroTabs: tabs.filter((b) => b.tabIndex === 0).map((b) => b.dataset.v),
+          minusTabs: tabs.filter((b) => b.tabIndex === -1).length,
+          allControls: tabs.every((b) => b.getAttribute('aria-controls') === 'journal-panel'),
+          panelRole: panel && panel.getAttribute('role'),
+          panelLabelledBy: panel && panel.getAttribute('aria-labelledby'),
+        };
+      });
+      t.equal(initTabs, { count: 6, zeroTabs: ['species'], minusTabs: 5, allControls: true, panelRole: 'tabpanel', panelLabelledBy: 'jtab-species' }, 'Journal tablist initializes roving tabindex, aria-controls, and role=tabpanel');
+      await t.page.locator('#jtab-species').focus();
+      await t.page.keyboard.press('ArrowRight');
+      t.equal(await t.page.evaluate(() => ({ id: document.activeElement?.id, ti: document.activeElement?.tabIndex, sel: document.activeElement?.getAttribute('aria-selected'), lbl: document.getElementById('journal-panel')?.getAttribute('aria-labelledby') })), { id: 'jtab-records', ti: 0, sel: 'true', lbl: 'jtab-records' }, 'ArrowRight roves to Records tab in-place');
+      await t.page.keyboard.press('End');
+      t.equal(await t.page.evaluate(() => ({ id: document.activeElement?.id, ti: document.activeElement?.tabIndex, lbl: document.getElementById('journal-panel')?.getAttribute('aria-labelledby') })), { id: 'jtab-history', ti: 0, lbl: 'jtab-history' }, 'End jumps to last Journal tab (History)');
+      await t.page.keyboard.press('Home');
+      t.equal(await t.page.evaluate(() => ({ id: document.activeElement?.id, ti: document.activeElement?.tabIndex, lbl: document.getElementById('journal-panel')?.getAttribute('aria-labelledby') })), { id: 'jtab-species', ti: 0, lbl: 'jtab-species' }, 'Home jumps back to first Journal tab (Species)');
+      await t.page.keyboard.press('ArrowLeft');
+      t.equal(await t.page.evaluate(() => ({ id: document.activeElement?.id, ti: document.activeElement?.tabIndex })), { id: 'jtab-history', ti: 0 }, 'ArrowLeft wraps from first tab to last tab');
+
+      // 3. Map & Fish #cv tabindex === 0, dual live regions (#live assertive vs #live-polite FIFO queue), and non-color-only map pin overlays
+      await quick(t, { mode: 'campaign', chapter: 'ch1', hour: 17 * 60, weather: { sky: 'clear' } });
+      t.equal(await t.page.evaluate(() => document.getElementById('cv').tabIndex), 0, '#cv tabindex is 0 on map');
+      const liveMeta = await t.page.evaluate(() => ({
+        assertive: document.getElementById('live')?.getAttribute('aria-live'),
+        polite: document.getElementById('live-polite')?.getAttribute('aria-live'),
+        soundPressed: document.getElementById('btn-sound')?.getAttribute('aria-pressed'),
+      }));
+      t.equal(liveMeta, { assertive: 'assertive', polite: 'polite', soundPressed: 'false' }, 'dual #live (assertive) and #live-polite (polite) regions plus #btn-sound aria-pressed exist');
+
+      // Force Carpenter Dam generation + pressured spot on Catherine to verify closed tailrace slash+X and pressured dashed ring
+      const s0 = await t.state();
+      const [g0] = s0.day.gen[0];
+      await t.game('setState', { day: { clock: g0 + 5, spots: { 'c-docks': { pressure: 0.45, fished: true } } } });
+      await t.waitFrames(2);
+      let lay = await t.game('act', 'layout');
+      const tailPin = lay.mapOverlay.pins.find((p) => p.id === 'c-tail');
+      const docksPin = lay.mapOverlay.pins.find((p) => p.id === 'c-docks');
+      const bluffPin = lay.mapOverlay.pins.find((p) => p.id === 'c-bluff');
+      t.equal(tailPin && tailPin.closed && tailPin.closedOverlay, true, 'closed tailrace pin encodes diagonal slash + X overlay');
+      t.equal(docksPin && docksPin.pressured && docksPin.pressuredRing, true, 'pressured spot pin encodes dashed outer ring overlay');
+      t.equal(bluffPin && bluffPin.partnerPick, true, 'Ch. 1 Bluff Bank Bend encodes double-ring + star overlay');
+      await t.shot('06i-map-pin-overlays-closed');
+
+      // Map Arrow-cycle announces spots politely into #live-polite in FIFO order (>= 150 ms apart) without clobbering assertive #live
+      await t.page.evaluate(() => {
+        window.__politeLog = [];
+        const el = document.getElementById('live-polite');
+        if (window.__politeObs) window.__politeObs.disconnect();
+        window.__politeObs = new MutationObserver(() => {
+          const txt = (el.textContent || '').trim();
+          if (txt) window.__politeLog.push({ txt, t: performance.now() });
+        });
+        window.__politeObs.observe(el, { childList: true, characterData: true, subtree: true });
+      });
+      await t.page.focus('#cv');
+      await t.page.keyboard.press('ArrowRight');
+      await t.page.keyboard.press('ArrowRight');
+      await t.page.waitForFunction(() => window.__politeLog && window.__politeLog.length >= 2, null, { timeout: 2500 });
+      const politeLog = await t.page.evaluate(() => {
+        if (window.__politeObs) window.__politeObs.disconnect();
+        const out = window.__politeLog.slice();
+        delete window.__politeLog; delete window.__politeObs;
+        return out;
+      });
+      t.expect(politeLog.length >= 2 && politeLog[0].txt !== politeLog[1].txt && (politeLog[1].t - politeLog[0].t) >= 120, `map Arrow cycling queues distinct spot announcements in #live-polite (${JSON.stringify(politeLog)})`);
+
+      // Ouachita revealed brush pile encodes dashed sonar halo + diamond pip
+      await quick(t, { lake: 'ouachita', month: 10, hour: 10 * 60, weather: { sky: 'clear' } });
+      await t.game('act', 'revealAll');
+      await t.waitFrames(2);
+      lay = await t.game('act', 'layout');
+      const brushPin = lay.mapOverlay.pins.find((p) => p.hidden);
+      t.equal(brushPin && brushPin.revealedHalo, true, 'revealed Ouachita brush pile encodes dashed sonar halo + diamond pip');
+
+      // Fish scene keeps #cv tabindex === 0 and assertive #live fires on bite
+      await fishAt(t, 'o-geo');
+      t.equal(await t.page.evaluate(() => document.getElementById('cv').tabIndex), 0, '#cv tabindex is 0 on fish');
+      await t.game('pause');
+      await castTo(t, 0.5, 0.35);
+      await t.game('act', 'forceBite', 'largemouth', 3.0);
+      await t.page.waitForFunction(() => /Bite!/.test(document.getElementById('live').textContent || ''), null, { timeout: 2000 });
+      t.expect(/Bite!/.test(await t.page.locator('#live').textContent() || ''), 'urgent bite cue announces on assertive #live');
+      await t.game('resume');
+    },
+  },
 ];

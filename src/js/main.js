@@ -521,7 +521,10 @@ function drawMapScene(dt) {
     const partnerPick = !!(S.event && S.event.chapter === 'ch1' && !S.profile.onboarded && p.id === 'c-bluff' && !fished);
     const pinR = sel ? 14 : 12;
     const fill = isRamp ? '#9C7A55' : closed ? '#9A2A1C' : p.hidden ? '#5C7A3A' : pressured ? '#BD8842' : '#D89A48';
-    pinStates.push({ id: p.id, x: Math.round(x), y: Math.round(y), fill, pressured, fished, scanned, scanBand: scanned ? spSt.scan.depthBand : null, partnerPick, closed, hidden: !!p.hidden, ramp: isRamp });
+    const closedOverlay = closed;
+    const pressuredRing = pressured && !closed;
+    const revealedHalo = !!p.hidden && !closed;
+    pinStates.push({ id: p.id, x: Math.round(x), y: Math.round(y), fill, pressured, fished, scanned, scanBand: scanned ? spSt.scan.depthBand : null, partnerPick, closed, hidden: !!p.hidden, ramp: isRamp, closedOverlay, pressuredRing, revealedHalo });
     if (partnerPick) {
       ctx.save();
       ctx.strokeStyle = 'rgba(14,34,51,0.7)'; ctx.lineWidth = 4;
@@ -532,22 +535,54 @@ function drawMapScene(dt) {
       ctx.beginPath(); ctx.arc(x, y, pinR + 8.5, 0, 7); ctx.stroke();
       ctx.restore();
     }
-    if (pressured && !closed) {
+    if (pressuredRing) {
       ctx.save();
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2;
-        const r0 = pinR + 2.5, r1 = pinR + 6.5;
-        ctx.strokeStyle = '#14283A'; ctx.lineWidth = 3.2;
-        ctx.beginPath(); ctx.moveTo(x + Math.cos(a) * r0, y + Math.sin(a) * r0); ctx.lineTo(x + Math.cos(a) * r1, y + Math.sin(a) * r1); ctx.stroke();
-        ctx.strokeStyle = '#EDE3C8'; ctx.lineWidth = 1.6;
-        ctx.beginPath(); ctx.moveTo(x + Math.cos(a) * r0, y + Math.sin(a) * r0); ctx.lineTo(x + Math.cos(a) * r1, y + Math.sin(a) * r1); ctx.stroke();
-      }
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = '#14283A'; ctx.lineWidth = 3.6;
+      ctx.beginPath(); ctx.arc(x, y, pinR + 4.5, 0, 7); ctx.stroke();
+      ctx.strokeStyle = '#EDE3C8'; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(x, y, pinR + 4.5, 0, 7); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+    if (revealedHalo) {
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = '#14283A'; ctx.lineWidth = 3.4;
+      ctx.beginPath(); ctx.arc(x, y, pinR + (pressuredRing ? 8 : 4.5), 0, 7); ctx.stroke();
+      ctx.strokeStyle = '#A8E6B0'; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(x, y, pinR + (pressuredRing ? 8 : 4.5), 0, 7); ctx.stroke();
+      ctx.setLineDash([]);
       ctx.restore();
     }
     ctx.fillStyle = fill;
     ctx.strokeStyle = '#14283A'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(x, y, pinR, 0, 7); ctx.fill(); ctx.stroke();
     pinIcon(p.type, x, y, isRamp || p.hidden || closed ? '#F6F3EC' : '#14283A');
+    if (closedOverlay) {
+      // diagonal prohibition slash across the pin + 'X' badge (non-color-only, W5-S5-03)
+      const sr = pinR * 0.76;
+      ctx.save();
+      ctx.strokeStyle = '#14283A'; ctx.lineWidth = 4.2; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x - sr, y - sr); ctx.lineTo(x + sr, y + sr); ctx.stroke();
+      ctx.strokeStyle = '#F6F3EC'; ctx.lineWidth = 2.0;
+      ctx.beginPath(); ctx.moveTo(x - sr, y - sr); ctx.lineTo(x + sr, y + sr); ctx.stroke();
+      const bx = x + pinR * 0.78, by = y - pinR * 0.78;
+      ctx.fillStyle = '#9A2A1C'; ctx.strokeStyle = '#F6F3EC'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(bx, by, 6, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#FFFFFF'; ctx.font = '800 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('X', bx, by + 0.5);
+      ctx.restore();
+    }
+    if (revealedHalo) {
+      // top-left sonar diamond pip (non-color-only, W5-S5-03)
+      const dx2 = x - pinR * 0.82, dy2 = y - pinR * 0.82;
+      ctx.save();
+      ctx.fillStyle = '#14283A'; ctx.strokeStyle = '#F6F3EC'; ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.moveTo(dx2, dy2 - 5.5); ctx.lineTo(dx2 + 5.5, dy2); ctx.lineTo(dx2, dy2 + 5.5); ctx.lineTo(dx2 - 5.5, dy2); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
     if (fished && !closed) {
       // subtle fished-today check pip (non-color-only)
       const cx = x + pinR * 0.78, cy = y - pinR * 0.78;
@@ -924,14 +959,14 @@ game.bus.on((type, d) => {
       if (S.scene !== 'fish' || !S.fish || S.fish.phase !== 'landed') break;
       sfx.catch(); clearCatchTimer();
       st.catchT = setTimeout(() => { st.catchT = 0; if (G.S.scene === 'fish' && G.S.fish && G.S.fish.phase === 'landed') ui.catchCard(d); }, S.ui.reduced ? 0 : 450);
-      ui.announce(`Landed a ${SPECIES[d.sp].name}, ${fmtW(d.w)}.`);
+      ui.announcePolite(`Landed a ${SPECIES[d.sp].name}, ${fmtW(d.w)}.`);
       break;
     case 'snag': sfx.hook(); ui.announce('Snagged! Tap or press Space to pop free.'); if (navigator.vibrate) try { navigator.vibrate(35); } catch (e) { /* ignore */ } break;
-    case 'snagPop': sfx.plop(); if (S.fish && S.fish.lureP) { addRipple(S.fish.lureP.x, S.fish.lureP.y); splash3D(S.fish.lureP.x, S.fish.lureP.y, false, S.ui.reduced); } ui.announce('Popped free! 1 minute.'); break;
-    case 'snagMiss': sfx.lost(); ui.announce('Untangled snag. 4 minutes.'); break;
+    case 'snagPop': sfx.plop(); if (S.fish && S.fish.lureP) { addRipple(S.fish.lureP.x, S.fish.lureP.y); splash3D(S.fish.lureP.x, S.fish.lureP.y, false, S.ui.reduced); } ui.announcePolite('Popped free! 1 minute.'); break;
+    case 'snagMiss': sfx.lost(); ui.announcePolite('Untangled snag. 4 minutes.'); break;
     case 'say': ui.status(d); break;
-    case 'partner': ui.toast(`${S.event.partner.name} boated a ${fmtW(d.fish.w, S.settings.units)} ${SPECIES[d.fish.sp].name.toLowerCase()}${d.res.ok ? '' : ' (released: yours are bigger)'}.`); break;
-    case 'reveal': ui.toast(`Sonar: ${d.length === 1 ? 'a brush pile' : d.length + ' brush piles'} marked on your map.`); break;
+    case 'partner': { const msg = `${S.event.partner.name} boated a ${fmtW(d.fish.w, S.settings.units)} ${SPECIES[d.fish.sp].name.toLowerCase()}${d.res.ok ? '' : ' (released: yours are bigger)'}.`; ui.toast(msg); ui.announcePolite(msg); break; }
+    case 'reveal': { const msg = `Sonar: ${d.length === 1 ? 'a brush pile' : d.length + ' brush piles'} marked on your map.`; ui.toast(msg); ui.announcePolite(msg); break; }
     case 'midday': {
       if (!d) break;
       const u = S.settings.units;
@@ -941,13 +976,13 @@ game.bus.on((type, d) => {
           ? `Midday Dock Report: top-3 derby pace ~${fmtW(d.cutTarget, u)}. Your best: ${d.current ? fmtW(d.current, u) : 'none yet'}.`
           : `Midday Dock Report: top-${d.cutRank} cut ~${fmtW(d.cutTarget, u)} (1st ~${fmtW(d.leaderTarget, u)}). You have ${fmtW(d.current, u)} — ${d.inCut ? 'on cut pace' : `${fmtW(d.cutGap, u)} off the cut`}.${d.wxNote ? ' ' + d.wxNote : ''}`;
       ui.toast(msg, 4200);
-      ui.announce(msg);
+      ui.announcePolite(msg);
       break;
     }
     case 'finalHour': {
       const msg = `Final hour: ${d.left} min until check-in (${Math.max(0, d.slack)} min to spare after the run home).`;
       ui.toast(msg, 3500);
-      ui.announce(msg);
+      ui.announcePolite(msg);
       break;
     }
     case 'finalHalf': {
@@ -1188,7 +1223,7 @@ function doAct(a, ds = {}) {
       applySettings(); save(); ui.patchSettings(); updateSoundBtn(); L.mapKey = ''; kick(); break;
     }
     case 'pause': if (catchLocked()) break; ui.pauseMenu(); break;
-    case 'mute': S.settings.sound = !S.settings.sound; applySettings(); save(); ui.toast(S.settings.sound ? 'Sound on' : 'Sound off'); updateSoundBtn(); break;
+    case 'mute': S.settings.sound = !S.settings.sound; applySettings(); save(); ui.toast(S.settings.sound ? 'Sound on' : 'Sound off'); ui.announcePolite(S.settings.sound ? 'Sound on' : 'Sound off'); updateSoundBtn(); break;
     default: break;
   }
 }
@@ -1196,7 +1231,7 @@ function stockModal() {
   ui.showModal(`<h2>Lake Ouachita striper fund</h2><p>Lake Ouachita's striped bass don't reproduce there; they are stocked every year. Chip in $1,500 of your winnings to the stocking fund before the championship?</p><p class="sm">Game effect: about 80% more stripers on Ouachita for the rest of your campaign. Stripers don't count in a bass bag, but they're great fun.</p>
     <div class="row center"><button class="btn primary" data-act="stock" data-v="yes" ${G.S.profile.money < 1500 ? 'disabled' : ''}>Chip in $1,500</button><button class="btn" data-act="stock" data-v="no">Keep the money</button></div>`, 'stock');
 }
-function updateSoundBtn() { const b = document.getElementById('btn-sound'); if (b) { b.setAttribute('aria-label', G.S.settings.sound ? 'Mute sound (M)' : 'Unmute sound (M)'); b.classList.toggle('off', !G.S.settings.sound); } }
+function updateSoundBtn() { const b = document.getElementById('btn-sound'); if (b) { b.setAttribute('aria-label', G.S.settings.sound ? 'Mute sound (M)' : 'Unmute sound (M)'); b.setAttribute('aria-pressed', String(!G.S.settings.sound)); b.classList.toggle('off', !G.S.settings.sound); } }
 updateSoundBtn();
 document.getElementById('btn-menu').addEventListener('click', () => { if (catchLocked()) return; doAct('pause'); });
 document.getElementById('btn-help').addEventListener('click', () => { if (catchLocked()) return; doAct('go', { to: 'help' }); });
@@ -1336,6 +1371,23 @@ fishbar.addEventListener('pointerup', fishbarUp);
 fishbar.addEventListener('pointercancel', fishbarUp);
 
 // ---------- keyboard ----------
+function describeMapPoint(id) {
+  const S = G.S, D = S && S.day;
+  if (!D || !id) return '';
+  const Lk = getLake(D.lake);
+  if (id.startsWith('lm:')) {
+    const lm = Lk.def.landmarks.find((x) => 'lm:' + x.id === id);
+    return lm ? `Landmark: ${lm.label}, visited.` : '';
+  }
+  const sp = Lk.spot(id);
+  if (!sp) return '';
+  if (sp.id === 'ramp') return `${Lk.ramp.name}, launch ramp${D.boat.at === 'ramp' ? ', boat here' : ''}.`;
+  const ty = SPOT_TYPES[sp.type];
+  const here = D.boat.at === sp.id;
+  const closed = sp.type === 'tailrace' && game.generating();
+  const min = here ? 0 : game.runMinutes(D.boat, sp);
+  return `${sp.name}, ${ty ? ty.label : sp.type}, ${sp.depth} feet, ${here ? 'boat here' : `${min} minute run`}${closed ? ', closed while generating' : ''}.`;
+}
 function navDir(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return null;
   const ae = document.activeElement;
@@ -1371,6 +1423,22 @@ window.addEventListener('keydown', (e) => {
   if (S.ui.modal) return;
   if ((k === 'm' || k === 'M') && !e.ctrlKey) { doAct('mute'); return; }
   if (k === '?') { if (!catchLocked()) doAct('go', { to: 'help' }); return; }
+  if (S.scene === 'journal') {
+    const ae = document.activeElement;
+    if (ae && ae.getAttribute('role') === 'tab' && ae.dataset.act === 'jtab') {
+      const tabs = [...document.querySelectorAll('#scene-journal [role="tab"][data-act="jtab"]')];
+      const idx = tabs.indexOf(ae);
+      if (idx >= 0 && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(k)) {
+        e.preventDefault();
+        const nextIdx = k === 'Home' ? 0 : k === 'End' ? tabs.length - 1 : (idx + (k === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length;
+        const nextTab = tabs[nextIdx];
+        ui.UI.journalTab = nextTab.dataset.v;
+        ui.patchJournal();
+        try { nextTab.focus({ preventScroll: true }); } catch (err) { /* ignore */ }
+        return;
+      }
+    }
+  }
   const dir = navDir(e);
   if (S.scene === 'map') {
     if (dir && (document.activeElement === cv || document.activeElement === document.body)) {
@@ -1380,7 +1448,7 @@ window.addEventListener('keydown', (e) => {
       const i = ids.indexOf(st.sel); const n = (i + (dir === 'left' || dir === 'up' ? -1 : 1) + ids.length) % ids.length;
       const nextId = ids[n];
       if (nextId && nextId.startsWith('lm:') && S.day) game.visitLandmark(S.day.lake, nextId.slice(3));
-      st.sel = nextId; ui.UI.cardFor = nextId; ui.renderCard(); kick();
+      st.sel = nextId; ui.UI.cardFor = nextId; ui.renderCard(); ui.announcePolite(describeMapPoint(nextId)); kick();
       return;
     }
     if (k === 'Enter' && (document.activeElement === cv || document.activeElement === document.body) && st.sel) {

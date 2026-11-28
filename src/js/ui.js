@@ -77,6 +77,7 @@ export function renderScene() {
   syncPrefs();
   for (const id of SCENES) { const el = $('#scene-' + id); if (el) el.hidden = id !== sc; }
   const play = sc === 'map' || sc === 'fish';
+  const cvEl = $('#cv'); if (cvEl) cvEl.tabIndex = play ? 0 : -1;
   $('#hud').hidden = !play;
   $('#mapbar').hidden = sc !== 'map';
   $('#fishbar').hidden = sc !== 'fish';
@@ -434,7 +435,46 @@ export function status(text, opts = {}) {
   }
   el.hidden = !text;
 }
-export function announce(text) { const el = $('#live'); el.textContent = ''; setTimeout(() => { el.textContent = text; }, 30); }
+let liveAssertT = 0;
+const politeQueue = [];
+let politeTimer = 0;
+let lastPoliteAt = 0;
+const POLITE_GAP = 150;
+function drainPolite() {
+  politeTimer = 0;
+  if (!politeQueue.length) return;
+  const el = $('#live-polite');
+  if (!el) { politeQueue.length = 0; return; }
+  const msg = politeQueue.shift();
+  if (el.textContent === msg) {
+    el.textContent = '';
+    setTimeout(() => { el.textContent = msg; }, 20);
+  } else {
+    el.textContent = msg;
+  }
+  lastPoliteAt = performance.now();
+  if (politeQueue.length) politeTimer = setTimeout(drainPolite, POLITE_GAP);
+}
+export function announcePolite(text) {
+  if (!text) return;
+  const msg = String(text);
+  if (politeQueue.length && politeQueue[politeQueue.length - 1] === msg) return;
+  politeQueue.push(msg);
+  if (!politeTimer) {
+    const wait = Math.max(0, POLITE_GAP - (performance.now() - lastPoliteAt));
+    if (wait === 0) drainPolite();
+    else politeTimer = setTimeout(drainPolite, wait);
+  }
+}
+export function announce(text, priority = 'assertive') {
+  if (!text) return;
+  if (priority === 'polite') { announcePolite(text); return; }
+  const el = $('#live');
+  if (!el) return;
+  clearTimeout(liveAssertT);
+  el.textContent = '';
+  liveAssertT = setTimeout(() => { liveAssertT = 0; el.textContent = text; }, 30);
+}
 let toastT = null;
 let toastUrgentUntil = 0;
 // One message region: a scene change or a modal clears non-urgent toasts, while active check-in alerts persist until expired or forced clear.
@@ -657,11 +697,11 @@ export function spotListDrawer() {
   }).join('');
   const legend = `<div class="sl-legend"><h3>Map legend</h3><ul>
     <li><b>Ochre pin + icon:</b> Open spot (shape shows cover)</li>
-    <li><b>Outer tick ring:</b> Pressured spot</li>
+    <li><b>Dashed outer ring:</b> Pressured spot</li>
     <li><b>Top-right ✓ pip:</b> Fished today</li>
     <li><b>Lower-right wave pip:</b> Live 45-min sonar intel</li>
-    <li><b>Green pin:</b> Revealed cedar brush pile</li>
-    <li><b>Crimson pin:</b> Closed tailrace (generating)</li>
+    <li><b>Green pin + dashed halo &amp; diamond:</b> Revealed cedar brush pile</li>
+    <li><b>Crimson pin + slash &amp; X:</b> Closed tailrace (generating)</li>
     <li><b>Double white ring + ★:</b> Ch. 1 Partner pick</li>
     <li><b>Framed square badge:</b> Historic landmark (✓ visited)</li>
   </ul></div>`;
@@ -902,7 +942,7 @@ R.journal = () => {
   const visCount = Object.keys(J.landmarks || {}).length;
   const tabs = [['species', 'Species'], ['records', 'Records & rules'], ['events', 'Sightings'], ['landmarks', `Landmarks (${visCount}/${TOTAL_LANDMARKS})`], ['notes', 'Dock Notes'], ['history', 'History']];
   return `<div class="page"><header class="page-h"><button class="btn ghost back" data-act="back">← Back</button><h2>Journal</h2></header>
-    <div class="tabs" role="tablist">${tabs.map(([k, n]) => `<button id="jtab-${k}" role="tab" class="chip ${tab === k ? 'on' : ''}" aria-selected="${tab === k}" aria-controls="journal-panel" data-act="jtab" data-v="${k}">${n}</button>`).join('')}</div><div id="journal-panel" role="tabpanel" aria-labelledby="jtab-${tab}">${journalBody(tab)}</div></div>`;
+    <div class="tabs" role="tablist">${tabs.map(([k, n]) => `<button id="jtab-${k}" role="tab" class="chip ${tab === k ? 'on' : ''}" aria-selected="${tab === k}" aria-controls="journal-panel" tabindex="${tab === k ? '0' : '-1'}" data-act="jtab" data-v="${k}">${n}</button>`).join('')}</div><div id="journal-panel" role="tabpanel" aria-labelledby="jtab-${tab}">${journalBody(tab)}</div></div>`;
 };
 export function paintJournal() { paintWeighFish(); }
 export function patchSetup() {
@@ -925,6 +965,7 @@ export function patchJournal() {
     const on = b.dataset.v === tab;
     b.classList.toggle('on', on);
     b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;
   });
   const panel = root.querySelector('#journal-panel');
   if (panel) {
