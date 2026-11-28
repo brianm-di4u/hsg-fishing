@@ -900,19 +900,304 @@ export function fishGeo(aspect, thick = 0.18, vMin = 0.22, vMax = 0.78) {
   return merged;
 }
 
-// ---------- splash and spray particles ----------
-export function makeSpray(max = 400) {
-  const geo = new THREE.BufferGeometry(); const pos = new Float32Array(max * 3), vel = new Float32Array(max * 3), life = new Float32Array(max), size = new Float32Array(max);
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage)); geo.setAttribute('life', new THREE.BufferAttribute(life, 1).setUsage(THREE.DynamicDrawUsage)); geo.setAttribute('size', new THREE.BufferAttribute(size, 1));
-  const mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { scale: { value: 400 }, light: { value: 1 } },
-    vertexShader: `attribute float life; attribute float size; uniform float scale; varying float vL; void main(){ vL = life; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = size * scale / -mv.z * step(0.001, life); gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `uniform float light; varying float vL; void main(){ vec2 d = gl_PointCoord - 0.5; float a = smoothstep(0.5, 0.15, length(d)) * clamp(vL * 2.0, 0.0, 1.0); gl_FragColor = vec4(vec3(0.93, 0.96, 0.97) * light, a * 0.9); }` });
-  const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = 6; let head = 0;
-  pts.burst = (x, y, z, n, speed, up, sz = 0.06) => { for (let i = 0; i < n; i++) { const k = head++ % max; const a = Math.random() * Math.PI * 2, s = speed * (0.4 + Math.random() * 0.8); pos.set([x, y, z], k * 3); vel.set([Math.cos(a) * s, up * (0.5 + Math.random() * 0.8), Math.sin(a) * s], k * 3); life[k] = 0.6 + Math.random() * 0.6; size[k] = sz * (0.6 + Math.random()); } geo.attributes.size.needsUpdate = true; };
-  pts.step = (dt) => { let any = false; for (let k = 0; k < max; k++) { if (life[k] <= 0) continue; any = true; life[k] -= dt; vel[k * 3 + 1] -= 9.8 * dt; pos[k * 3] += vel[k * 3] * dt; pos[k * 3 + 1] += vel[k * 3 + 1] * dt; pos[k * 3 + 2] += vel[k * 3 + 2] * dt; if (pos[k * 3 + 1] < 0) life[k] = 0; } geo.attributes.position.needsUpdate = true; geo.attributes.life.needsUpdate = true; return any; };
+// ---------- 3-Read Aquatic Splash VFX pools (zero per-frame GC, deterministic PRNG, userData.own=true; W4-S3-01 / CD-WF4-05) ----------
+function makeDetRng(seed) {
+  let s = seed >>> 0;
+  return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+}
+
+// Tertiary Read: pooled ballistic water droplets clamped strictly to gl_PointSize [1.5, 18.0] px (320 high / 180 low)
+export function makeSpray(max = 320) {
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(max * 3), vel = new Float32Array(max * 3);
+  const life = new Float32Array(max), size = new Float32Array(max), tint = new Float32Array(max);
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('life', new THREE.BufferAttribute(life, 1).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('size', new THREE.BufferAttribute(size, 1).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('tint', new THREE.BufferAttribute(tint, 1).setUsage(THREE.DynamicDrawUsage));
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { scale: { value: 400 }, light: { value: 1 }, bodyCol: { value: new THREE.Color(0x264a3e) } },
+    vertexShader: `attribute float life; attribute float size; attribute float tint; uniform float scale; varying float vL; varying float vTint;
+      void main(){ vL = life; vTint = tint; vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(size * scale / max(0.35, -mv.z), 1.5, 18.0) * step(0.001, life);
+        gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform float light; uniform vec3 bodyCol; varying float vL; varying float vTint;
+      void main(){ vec2 d = gl_PointCoord - 0.5; float r = length(d); if (r > 0.5) discard;
+        float a = smoothstep(0.5, 0.14, r) * clamp(vL * 2.4, 0.0, 1.0);
+        vec3 cream = mix(vec3(0.965, 0.953, 0.925), bodyCol, 0.20) * light;
+        vec3 col = mix(cream, vec3(0.91, 0.365, 0.29), vTint);
+        gl_FragColor = vec4(col, a * 0.88); }`,
+  });
+  geo.userData.own = true; mat.userData.own = true;
+  const pts = new THREE.Points(geo, mat);
+  pts.frustumCulled = false; pts.renderOrder = 6; pts.visible = false;
+  pts.userData.own = true; pts.userData.max = max; pts.userData.pointSizeRange = [1.5, 18.0];
+  const rnd = makeDetRng(73091);
+  let head = 0;
+  pts.burst = (x, y, z, n, speed, up, sz = 0.05, opts = null) => {
+    const count = Math.min(max, Math.max(0, n | 0));
+    const hasDir = !!(opts && (opts.dirX != null || opts.dirZ != null));
+    const baseAng = hasDir ? Math.atan2(opts.dirZ || 0, opts.dirX || 0) : 0;
+    const spread = hasDir ? (opts.spread ?? 0.65) : Math.PI;
+    const ringR = (opts && opts.ringR) || 0;
+    const pTint = (opts && opts.tint) || 0;
+    for (let i = 0; i < count; i++) {
+      const k = head++ % max;
+      const a = hasDir ? baseAng + (rnd() - 0.5) * 2 * spread : rnd() * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const s = speed * (0.45 + rnd() * 0.75);
+      const k3 = k * 3;
+      pos[k3] = x + ca * ringR; pos[k3 + 1] = y; pos[k3 + 2] = z + sa * ringR;
+      vel[k3] = ca * s; vel[k3 + 1] = up * (0.55 + rnd() * 0.75); vel[k3 + 2] = sa * s;
+      life[k] = 0.42 + rnd() * 0.46;
+      size[k] = sz * (0.65 + rnd() * 0.75);
+      tint[k] = pTint;
+    }
+    if (count > 0) {
+      pts.visible = true;
+      geo.attributes.position.needsUpdate = true;
+      geo.attributes.life.needsUpdate = true;
+      geo.attributes.size.needsUpdate = true;
+      geo.attributes.tint.needsUpdate = true;
+    }
+  };
+  pts.step = (dt) => {
+    let any = false;
+    for (let k = 0; k < max; k++) {
+      if (life[k] <= 0) continue;
+      life[k] -= dt;
+      const k3 = k * 3;
+      vel[k3 + 1] -= 9.8 * dt;
+      pos[k3] += vel[k3] * dt;
+      pos[k3 + 1] += vel[k3 + 1] * dt;
+      pos[k3 + 2] += vel[k3 + 2] * dt;
+      if (pos[k3 + 1] < 0 || life[k] <= 0) life[k] = 0;
+      else any = true;
+    }
+    pts.visible = any;
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.life.needsUpdate = true;
+    return any;
+  };
   pts.busy = () => { for (let k = 0; k < max; k++) if (life[k] > 0) return true; return false; };
   pts.activeCount = () => { let n = 0; for (let k = 0; k < max; k++) if (life[k] > 0) n++; return n; };
-  pts.clear = () => { life.fill(0); geo.attributes.life.needsUpdate = true; };
+  pts.clear = () => { life.fill(0); pts.visible = false; geo.attributes.life.needsUpdate = true; };
+  return pts;
+}
+
+// Secondary Read: pooled angled water-tinted crown-fan quads (32 high / 20 low, 1 draw call, 0 GC, userData.own=true)
+export function makeCrownFans(max = 32) {
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(max * 4 * 3);
+  const uv = new Float32Array(max * 4 * 2);
+  const alpha = new Float32Array(max * 4);
+  const tint = new Float32Array(max * 4);
+  const idx = new Uint16Array(max * 6);
+  for (let i = 0; i < max; i++) {
+    const v = i * 4, uo = v * 2, io = i * 6;
+    uv[uo] = 0; uv[uo + 1] = 0; uv[uo + 2] = 1; uv[uo + 3] = 0;
+    uv[uo + 4] = 1; uv[uo + 5] = 1; uv[uo + 6] = 0; uv[uo + 7] = 1;
+    idx[io] = v; idx[io + 1] = v + 1; idx[io + 2] = v + 2;
+    idx[io + 3] = v; idx[io + 4] = v + 2; idx[io + 5] = v + 3;
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setAttribute('aAlpha', new THREE.BufferAttribute(alpha, 1).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('aTint', new THREE.BufferAttribute(tint, 1).setUsage(THREE.DynamicDrawUsage));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    uniforms: { light: { value: 1 }, bodyCol: { value: new THREE.Color(0x264a3e) } },
+    vertexShader: `attribute float aAlpha; attribute float aTint; varying vec2 vUv; varying float vA; varying float vTint;
+      void main(){ vUv = uv; vA = aAlpha; vTint = aTint; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `uniform float light; uniform vec3 bodyCol; varying vec2 vUv; varying float vA; varying float vTint;
+      void main(){ if (vA < 0.004) discard;
+        float x = (vUv.x - 0.5) * 2.0; float y = vUv.y;
+        float halfW = mix(0.45, 0.96, pow(y, 0.65));
+        float edge = 1.0 - smoothstep(halfW - 0.22, halfW, abs(x));
+        float crest = 1.0 - smoothstep(0.68, 1.0, y + 0.14 * sin(vUv.x * 15.7));
+        float stem = smoothstep(0.0, 0.16, y);
+        float shape = edge * crest * stem;
+        if (shape < 0.02) discard;
+        vec3 cream = mix(vec3(0.965, 0.953, 0.925), bodyCol, 0.22) * light;
+        vec3 col = mix(cream, vec3(0.91, 0.365, 0.29), vTint);
+        gl_FragColor = vec4(col, shape * vA * 0.78); }`,
+  });
+  geo.userData.own = true; mat.userData.own = true;
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false; mesh.renderOrder = 5; mesh.visible = false;
+  mesh.userData.own = true; mesh.userData.max = max;
+  const ox = new Float32Array(max), oy = new Float32Array(max), oz = new Float32Array(max);
+  const dx = new Float32Array(max), dz = new Float32Array(max);
+  const rad0 = new Float32Array(max), rad1 = new Float32Array(max);
+  const w0 = new Float32Array(max), h1 = new Float32Array(max);
+  const age = new Float32Array(max), dur = new Float32Array(max), tilt = new Float32Array(max), qTint = new Float32Array(max);
+  const rnd = makeDetRng(91243);
+  let head = 0;
+  const writeQuad = (i, aVal) => {
+    const v = i * 4, p0 = v * 3;
+    if (aVal <= 0.001) {
+      alpha[v] = alpha[v + 1] = alpha[v + 2] = alpha[v + 3] = 0;
+      return;
+    }
+    const u = Math.min(1, age[i] / dur[i]);
+    const ease = 1 - Math.pow(1 - u, 3);
+    const rr = rad0[i] + (rad1[i] - rad0[i]) * ease;
+    const h = h1[i] * Math.sin(Math.min(1, u * 1.12) * Math.PI * 0.78);
+    const hw = w0[i] * (0.65 + 0.55 * ease);
+    const dxi = dx[i], dzi = dz[i];
+    const tx = -dzi * hw, tz = dxi * hw;
+    const bx = ox[i] + dxi * rr, by = oy[i], bz = oz[i] + dzi * rr;
+    const st = Math.sin(tilt[i] + u * 0.42), ct = Math.cos(tilt[i] + u * 0.42);
+    const ux = dxi * st * h, uy = ct * h, uz = dzi * st * h;
+    pos[p0] = bx - tx; pos[p0 + 1] = by; pos[p0 + 2] = bz - tz;
+    pos[p0 + 3] = bx + tx; pos[p0 + 4] = by; pos[p0 + 5] = bz + tz;
+    pos[p0 + 6] = bx + tx * 1.35 + ux; pos[p0 + 7] = by + uy; pos[p0 + 8] = bz + tz * 1.35 + uz;
+    pos[p0 + 9] = bx - tx * 1.35 + ux; pos[p0 + 10] = by + uy; pos[p0 + 11] = bz - tz * 1.35 + uz;
+    const ti = qTint[i];
+    alpha[v] = alpha[v + 1] = alpha[v + 2] = alpha[v + 3] = aVal;
+    tint[v] = tint[v + 1] = tint[v + 2] = tint[v + 3] = ti;
+  };
+  mesh.burst = (x, y, z, n, opts = null) => {
+    const count = Math.min(max, Math.max(0, n | 0));
+    const hasDir = !!(opts && (opts.dirX != null || opts.dirZ != null));
+    const baseAng = hasDir ? Math.atan2(opts.dirZ || 0, opts.dirX || 0) : rnd() * Math.PI * 2;
+    const spread = hasDir ? (opts.spread ?? 0.65) : Math.PI;
+    const r0 = (opts && opts.rad0) ?? 0.12;
+    const r1 = (opts && opts.rad1) ?? 0.55;
+    const ww = (opts && opts.w0) ?? 0.15;
+    const hh = (opts && opts.h1) ?? 0.48;
+    const dd = (opts && opts.dur) ?? 0.24;
+    const tl = (opts && opts.tilt) ?? 0.46;
+    const pTint = (opts && opts.tint) || 0;
+    for (let i = 0; i < count; i++) {
+      const k = head++ % max;
+      const frac = count > 1 ? i / count : 0;
+      const a = hasDir
+        ? baseAng + ((frac - 0.5) * 1.6 + (rnd() - 0.5) * 0.35) * spread
+        : baseAng + frac * Math.PI * 2 + (rnd() - 0.5) * 0.28;
+      ox[k] = x; oy[k] = y; oz[k] = z;
+      dx[k] = Math.cos(a); dz[k] = Math.sin(a);
+      rad0[k] = r0 * (0.85 + rnd() * 0.3);
+      rad1[k] = r1 * (0.82 + rnd() * 0.36);
+      w0[k] = ww * (0.82 + rnd() * 0.36);
+      h1[k] = hh * (0.78 + rnd() * 0.42);
+      dur[k] = dd * (0.85 + rnd() * 0.3);
+      age[k] = dur[k] * 0.16;
+      tilt[k] = tl + (rnd() - 0.5) * 0.22;
+      qTint[k] = pTint;
+      writeQuad(k, 1);
+    }
+    if (count > 0) {
+      mesh.visible = true;
+      geo.attributes.position.needsUpdate = true;
+      geo.attributes.aAlpha.needsUpdate = true;
+      geo.attributes.aTint.needsUpdate = true;
+    }
+  };
+  mesh.step = (dt) => {
+    let any = false;
+    for (let k = 0; k < max; k++) {
+      if (dur[k] <= 0) continue;
+      age[k] += dt;
+      if (age[k] >= dur[k]) { dur[k] = 0; age[k] = 0; writeQuad(k, 0); continue; }
+      any = true;
+      const u = age[k] / dur[k];
+      writeQuad(k, (1 - u) * (1 - u * 0.35));
+    }
+    mesh.visible = any;
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.aAlpha.needsUpdate = true;
+    return any;
+  };
+  mesh.busy = () => { for (let k = 0; k < max; k++) if (dur[k] > 0) return true; return false; };
+  mesh.activeCount = () => { let n = 0; for (let k = 0; k < max; k++) if (dur[k] > 0) n++; return n; };
+  mesh.clear = () => {
+    dur.fill(0); age.fill(0); alpha.fill(0); mesh.visible = false;
+    geo.attributes.aAlpha.needsUpdate = true;
+  };
+  return mesh;
+}
+
+// Strictly submerged (y <= -0.05) rising air-bubble pool for underwater inset clarity (16 high / 10 low, gl_PointSize 2..6 px, alpha <= 0.45)
+export function makeSubmergedBubbles(max = 16) {
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(max * 3), vel = new Float32Array(max * 3);
+  const life = new Float32Array(max), size = new Float32Array(max), phase = new Float32Array(max);
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('life', new THREE.BufferAttribute(life, 1).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('size', new THREE.BufferAttribute(size, 1).setUsage(THREE.DynamicDrawUsage));
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { scale: { value: 260 }, light: { value: 1 } },
+    vertexShader: `attribute float life; attribute float size; uniform float scale; varying float vL;
+      void main(){ vL = life; vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(size * scale / max(0.25, -mv.z), 2.0, 6.0) * step(0.001, life);
+        gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform float light; varying float vL;
+      void main(){ vec2 d = gl_PointCoord - 0.5; float r = length(d); if (r > 0.5) discard;
+        float rim = smoothstep(0.5, 0.28, r) * (0.45 + 0.55 * smoothstep(0.12, 0.36, r));
+        float a = rim * clamp(vL * 1.8, 0.0, 1.0) * 0.45;
+        gl_FragColor = vec4(vec3(0.88, 0.96, 0.98) * max(light, 0.55), a); }`,
+  });
+  geo.userData.own = true; mat.userData.own = true;
+  const pts = new THREE.Points(geo, mat);
+  pts.frustumCulled = false; pts.renderOrder = 5; pts.visible = false;
+  pts.userData.own = true; pts.userData.max = max; pts.userData.pointSizeRange = [2.0, 6.0]; pts.userData.maxAlpha = 0.45; pts.userData.maxYCap = -0.05;
+  const rnd = makeDetRng(55109);
+  let head = 0;
+  pts.burst = (x, y, z, n, opts = null) => {
+    const count = Math.min(max, Math.max(0, n | 0));
+    const spreadR = (opts && opts.spreadR) ?? 0.16;
+    const spreadY = (opts && opts.spreadY) ?? 0.18;
+    const riseMin = (opts && opts.riseMin) ?? 0.28;
+    const riseMax = (opts && opts.riseMax) ?? 0.62;
+    for (let i = 0; i < count; i++) {
+      const k = head++ % max;
+      const a = rnd() * Math.PI * 2, rr = rnd() * spreadR;
+      const k3 = k * 3;
+      const sy = Math.min(-0.08, y - rnd() * spreadY);
+      pos[k3] = x + Math.cos(a) * rr;
+      pos[k3 + 1] = sy;
+      pos[k3 + 2] = z + Math.sin(a) * rr;
+      vel[k3] = (rnd() - 0.5) * 0.12;
+      vel[k3 + 1] = riseMin + rnd() * (riseMax - riseMin);
+      vel[k3 + 2] = (rnd() - 0.5) * 0.12;
+      life[k] = 0.42 + rnd() * 0.42;
+      size[k] = 0.014 + rnd() * 0.016;
+      phase[k] = rnd() * Math.PI * 2;
+    }
+    if (count > 0) {
+      pts.visible = true;
+      geo.attributes.position.needsUpdate = true;
+      geo.attributes.life.needsUpdate = true;
+      geo.attributes.size.needsUpdate = true;
+    }
+  };
+  pts.step = (dt) => {
+    let any = false;
+    for (let k = 0; k < max; k++) {
+      if (life[k] <= 0) continue;
+      life[k] -= dt;
+      phase[k] += dt * 5.2;
+      const k3 = k * 3;
+      pos[k3] += (vel[k3] + Math.sin(phase[k]) * 0.06) * dt;
+      pos[k3 + 1] += vel[k3 + 1] * dt;
+      pos[k3 + 2] += (vel[k3 + 2] + Math.cos(phase[k]) * 0.06) * dt;
+      // Strictly submerged cap: kill any bubble rising past y = -0.05
+      if (pos[k3 + 1] > -0.05 || life[k] <= 0) { life[k] = 0; pos[k3 + 1] = -0.05; }
+      else any = true;
+    }
+    pts.visible = any;
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.life.needsUpdate = true;
+    return any;
+  };
+  pts.busy = () => { for (let k = 0; k < max; k++) if (life[k] > 0) return true; return false; };
+  pts.activeCount = () => { let n = 0; for (let k = 0; k < max; k++) if (life[k] > 0) n++; return n; };
+  pts.maxY = () => { let m = null; for (let k = 0; k < max; k++) if (life[k] > 0) m = m == null ? pos[k * 3 + 1] : Math.max(m, pos[k * 3 + 1]); return m != null ? Math.round(m * 1000) / 1000 : null; };
+  pts.clear = () => { life.fill(0); pts.visible = false; geo.attributes.life.needsUpdate = true; };
   return pts;
 }
 

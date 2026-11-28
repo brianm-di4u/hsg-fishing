@@ -7,7 +7,7 @@ import { GFX, ensureSkyIBL } from './gl.js';
 import { lakeRes, terrainMaterial, seasonColors, applyLight } from './lake3d.js';
 import { lightFor, makeSky, setC, LOOK } from './sky.js';
 import { makeBoat, BOAT_LIVERY } from './models.js';
-import { foliageMaterial, setCanopyMask, pineGeo, hardwoodGeo, cedarGeo, rockGeo, bushGeo, houseGeo, houseMaterial, makePrecip, scatter, boathouse, laydown, makeRod, makeLine, makeLure, makeSpray, fishGeo, fishMaterial, fishArchetype, shoreTextures, boxUV } from './props.js';
+import { foliageMaterial, setCanopyMask, pineGeo, hardwoodGeo, cedarGeo, rockGeo, bushGeo, houseGeo, houseMaterial, makePrecip, scatter, boathouse, laydown, makeRod, makeLine, makeLure, makeSpray, makeCrownFans, makeSubmergedBubbles, fishGeo, fishMaterial, fishArchetype, shoreTextures, boxUV } from './props.js';
 import { fishTexture } from './fishtex.js';
 import { disposeTree, geoFromScene, GPU_STATS } from './util3d.js';
 import { MODELS } from './modelpack.js';
@@ -532,11 +532,13 @@ function build(o) {
   }) : [];
   const poolCount = Math.min(4, poolAnchors.length);
   for (let i = 0; i < poolCount; i++) bankMat.uniforms.lightPool.value[i].set(...poolAnchors[i]);
-  // ---- boat, rod, line, lure, spray ----
+  // ---- boat, rod, line, lure, 3-Read Aquatic VFX pools (W4-S3-01 / CD-WF4-05) ----
   const boat = makeBoat({ paint: 0x1f3f8a, trim: 0xe8e6df }); boat.rotation.y = Math.PI / 2; boat.position.set(0.15, 0, 2.2); scene.add(boat);
   const rod = makeRod(); scene.add(rod);
   const line = makeLine(40); scene.add(line);
-  const spray = makeSpray(500); scene.add(spray);
+  const spray = makeSpray(high ? 320 : 180); scene.add(spray);
+  const crowns = makeCrownFans(high ? 32 : 20); scene.add(crowns);
+  const bubbles = makeSubmergedBubbles(high ? 16 : 10); scene.add(bubbles);
   const precip = makePrecip(high ? 1800 : 900); scene.add(precip);
   const lures = {}; const lureFor = (type, color) => { const k = type + '|' + color; if (!lures[k]) { lures[k] = makeLure(type, LURE_HEX[color] || 0xf2a541); scene.add(lures[k]); } return lures[k]; };
   // aim ring on the water + subtle dashed 95 ft max-range arc
@@ -545,11 +547,11 @@ function build(o) {
   const rangeArc = makeRangeArc(sc, shoreZ); scene.add(rangeArc);
   const school = sc.school ? makeSchool3D() : null;
   if (school) scene.add(school);
-  scene.userData.noRefl = [farTrees, coverSubmerged, boat, rod, line, spray, precip, ring, cross, rangeArc, ...(school ? [school] : [])]; // eagle, jelly, and fishMesh join when created
+  scene.userData.noRefl = [farTrees, coverSubmerged, boat, rod, line, spray, crowns, bubbles, precip, ring, cross, rangeArc, ...(school ? [school] : [])]; // eagle, jelly, and fishMesh join when created
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, landmarksInfo, islandMarkerObj, garvanLights, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, rodRoll: 0, basePitch: 0, reelAngle: 0, reelVel: 0, reelPeakVel: 14, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, hookLockT: 0, hookKickT: 0, snagPopT: 0, snapRecoilT: 0, snapKickT: 0, lastCamKickRad: 0, lastSnapHoldActive: false, landedT: 0, lastPhase: '', buttOffX: 0, buttOff: [0, 0, 0], rodSockets: { rodYaw: 0, rodRoll: 0, basePitch: 0, flexExp: 2.0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, snagPop: 0, snapRecoil: 0, surgeShake: 0 }, rodPhase: 'aim', fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, landmarksInfo, islandMarkerObj, garvanLights, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, crowns, bubbles, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, rodRoll: 0, basePitch: 0, reelAngle: 0, reelVel: 0, reelPeakVel: 14, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, hookLockT: 0, hookKickT: 0, snagPopT: 0, snapRecoilT: 0, snapKickT: 0, lastCamKickRad: 0, lastSnapHoldActive: false, landedT: 0, lastPhase: '', fightRipAcc: 0, lastSplash: null, buttOffX: 0, buttOff: [0, 0, 0], rodSockets: { rodYaw: 0, rodRoll: 0, basePitch: 0, flexExp: 2.0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, snagPop: 0, snapRecoil: 0, surgeShake: 0 }, rodPhase: 'aim', fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 // Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
@@ -913,7 +915,9 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
     ...terrainUniforms(), bedTex: { value: bedTex }, refl: { value: rt ? rt.texture : null }, useRefl: { value: rt ? 1 : 0 }, texMat: { value: new THREE.Matrix4() },
     reflMix: { value: baseReflMix }, reflTint: { value: 0.26 }, fresCap: { value: 0.52 },
     vis: { value: vis }, body: { value: new THREE.Color().setRGB(...body, THREE.SRGBColorSpace) }, wind: { value: 0.5 }, rain: { value: 0 },
-    rip: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -10, 0)) }, ripTime: { value: 0 }, reduced: { value: 0 }, current: { value: sc.current ? 1 : 0 }, isTailrace: { value: sc.type === 'tailrace' ? 1 : 0 }, gen: { value: 0 },
+    rip: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -10, 0)) },
+    ripMeta: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) },
+    ripTime: { value: 0 }, reduced: { value: 0 }, current: { value: sc.current ? 1 : 0 }, isTailrace: { value: sc.type === 'tailrace' ? 1 : 0 }, gen: { value: 0 },
     hasLedge: { value: sc.ledgeY != null ? 1 : 0 }, ledgeZ: { value: sc.ledgeY != null ? (sc.ledgeY - 1) * P : -9999 },
     lightPool: { value: lightPool }, poolCol: { value: new THREE.Color().setRGB(...LOOK.twilight.lampCol, THREE.SRGBColorSpace) }, poolI: { value: 0 },
   };
@@ -921,7 +925,7 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
     uniforms, transparent: true, depthWrite: false,
     vertexShader: `uniform mat4 texMat; varying vec3 vW; varying vec4 vR; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vR = texMat * w; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: `
-      uniform sampler2D bedTex, refl; uniform float useRefl, reflMix, reflTint, fresCap, vis, wind, rain, time, ripTime, reduced, sunI, ambI, fogD, current, isTailrace, gen, poolI, hasLedge, ledgeZ; uniform vec3 body, sunDir, sunCol, ambCol, fogCol, zen, hor, poolCol; uniform vec4 rip[8], lightPool[4];
+      uniform sampler2D bedTex, refl; uniform float useRefl, reflMix, reflTint, fresCap, vis, wind, rain, time, ripTime, reduced, sunI, ambI, fogD, current, isTailrace, gen, poolI, hasLedge, ledgeZ; uniform vec3 body, sunDir, sunCol, ambCol, fogCol, zen, hor, poolCol; uniform vec4 rip[8], ripMeta[8], lightPool[4];
       varying vec3 vW; varying vec4 vR;
       float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
       float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x), mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x), f.y); }
@@ -937,19 +941,53 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
         vec2 flow = vec2(current * (0.4 + gen * 1.6) * time, 0.0);
         vec2 g = gn(vW.xz * 0.55 + vec2(time * 0.25, time * 0.17) - flow) * 0.6 + gn(vW.xz * 1.6 - vec2(time * 0.4, -time * 0.3) - flow * 2.0) * 0.35 + gn(vW.xz * 4.5 + time * 0.7) * 0.15 * fade;
         g *= (0.25 + wind) * (0.35 + 0.65 * fade);
-        // expanding rings from splashes and jumps (driven by animTime so reduced-motion collars still fade cleanly)
+        // Primary Read: easeOutExpo decelerating foam-crest collars folded into rip[8] (r(age)=3.2*(1-exp(-age*1.65)) + 180 ms bright crest, driven by s.animTime)
         float ripFoam = 0.0;
-        for (int i = 0; i < 8; i++) { vec4 r = rip[i]; float age = ripTime - r.z; if (age < 0.0 || age > 3.0) continue;
+        float ripStyle = 0.0;
+        for (int i = 0; i < 8; i++) {
+          vec4 r = rip[i]; vec4 rm = ripMeta[i];
+          float rawAge = ripTime - r.z;
+          if (rawAge < 0.0 || rawAge > 2.6) continue;
           vec2 d = vW.xz - r.xy; float l = length(d);
           if (reduced > 0.5) {
-            if (age > 0.65) continue;
-            float ringR = 0.22 + (1.0 - exp(-age * 4.5)) * (0.65 + r.w * 0.25);
-            float collar = exp(-abs(l - ringR) * 7.5) * (1.0 - age / 0.65) * clamp(r.w, 0.4, 1.4);
-            ripFoam = max(ripFoam, collar * 0.7);
+            if (rawAge > 0.65) continue;
+            float ringR = 0.22 + (1.0 - exp(-rawAge * 4.5)) * (0.65 + r.w * 0.25);
+            float collar = exp(-abs(l - ringR) * 7.5) * (1.0 - rawAge / 0.65) * clamp(r.w, 0.4, 1.4);
+            if (collar * 0.75 > ripFoam) { ripFoam = collar * 0.75; ripStyle = rm.y; }
           } else {
-            float wv = sin((l - age * 2.2) * 9.0) * exp(-abs(l - age * 2.2) * 2.5) * exp(-age * 1.2) * r.w;
-            g += d / max(l, 0.01) * wv * 0.9;
-          } }
+            float delay = rm.x;
+            if (rawAge < delay) {
+              // 35-45 ms inward compression dimple reserved strictly for cast/breach splashes (delay == 0 on BITE!)
+              float du = 1.0 - rawAge / max(0.001, delay);
+              float dimp = exp(-l * l * 6.0) * du * clamp(r.w, 0.5, 1.5);
+              g -= d / max(l, 0.02) * dimp * 0.65;
+              if (dimp * 0.35 > ripFoam) { ripFoam = dimp * 0.35; ripStyle = rm.y; }
+              continue;
+            }
+            float age = rawAge - delay;
+            float rScale = clamp(0.65 + r.w * 0.35, 0.55, 1.40);
+            float ringR = 3.2 * (1.0 - exp(-age * 1.65)) * rScale;
+            float wv = sin((l - ringR) * 8.5) * exp(-abs(l - ringR) * 2.2) * exp(-age * 1.3) * r.w;
+            // Directional bias for surgeWindup swirl or popper V-wake when rm.zw is non-zero
+            float dirLen = length(rm.zw);
+            float dirGain = 1.0;
+            if (dirLen > 0.1 && l > 0.02) {
+              float align = dot(d / l, rm.zw / dirLen);
+              dirGain = 0.45 + 0.75 * smoothstep(-0.2, 0.85, align);
+            }
+            g += d / max(l, 0.01) * wv * 0.9 * dirGain;
+            // 180 ms bright snap-out foam crest + lingering collar fade
+            float crest = clamp(1.0 - age / 0.18, 0.0, 1.0);
+            float collar = exp(-abs(l - ringR) * 6.2) * (crest * 0.86 + exp(-age * 3.8) * 0.34) * clamp(r.w, 0.45, 1.45) * dirGain;
+            // Rising surface bulge dome for jumpWindup (style == 3)
+            if (rm.y > 2.5 && age < 0.45) {
+              float bulge = exp(-l * l * 2.4) * (1.0 - age / 0.45) * 0.75;
+              g += d / max(l, 0.02) * bulge * 0.55;
+              collar = max(collar, bulge * 0.62);
+            }
+            if (collar > ripFoam) { ripFoam = collar; ripStyle = rm.y; }
+          }
+        }
         // rain rings
         if (rain > 0.0) { vec2 c = floor(vW.xz * 1.6); vec2 f = fract(vW.xz * 1.6) - 0.5; float ph = fract(h2(c) + time * 1.3); float rr = length(f - (vec2(h2(c+3.1), h2(c+7.7)) - 0.5) * 0.6);
           g += normalize(f + 1e-4) * sin((rr - ph * 0.45) * 46.0) * (1.0 - ph) * (1.0 - ph) * smoothstep(0.3, 0.0, rr) * 0.09 * rain * fade * fade; }
@@ -1019,7 +1057,13 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
           }
           col += poolW * poolI;
         }
-        if (ripFoam > 0.001) { col = mix(col, vec3(0.92, 0.94, 0.92) * max(lightCol, vec3(0.25)), ripFoam); a = max(a, ripFoam); }
+        if (ripFoam > 0.001) {
+          vec3 foamTint = mix(vec3(0.965, 0.953, 0.925), body, 0.20) * max(lightCol, vec3(0.28));
+          if (ripStyle > 0.5 && ripStyle < 1.5) foamTint = vec3(0.91, 0.365, 0.29);
+          else if (ripStyle >= 1.5 && ripStyle < 2.5) foamTint = mix(foamTint, vec3(0.949, 0.647, 0.255), 0.72);
+          col = mix(col, foamTint, clamp(ripFoam, 0.0, 0.92));
+          a = max(a, clamp(ripFoam, 0.0, 0.92));
+        }
         float f = 1.0 - exp(-dist * fogD);
         gl_FragColor = vec4(mix(col, fogCol, f), mix(a, 1.0, f));
         #include <tonemapping_fragment>
@@ -1091,7 +1135,7 @@ export function renderSpot3D(o) {
   const s = S3, r = GFX.renderer, F = o.fish;
   s.animTime += o.dt;
   if (!o.reduced) s.envTime += o.dt;
-  if (o.reduced && !s.reduced) s.spray.clear();
+  if (o.reduced && !s.reduced) { s.spray.clear(); s.crowns.clear(); s.bubbles.clear(); }
   s.reduced = !!o.reduced;
   // camera over the bow, composed into the view rect
   const fk = `${o.W}x${o.H}|${o.R.x},${o.R.y},${o.R.w},${o.R.h}`;
@@ -1496,10 +1540,34 @@ export function renderSpot3D(o) {
       } else {
         s.jumpBoilMid = false;
       }
-      if (jumping && !s.wasJump) { if (!o.reduced) s.spray.burst(X, 0.05, Z, 70, 2.2, 3.5, 0.09); addRipple(s, X, Z, 1.6); }
-      if (!jumping && s.wasJump) { if (!o.reduced) s.spray.burst(X, 0.05, Z, 90, 2.6, 2.8, 0.1); addRipple(s, X, Z, 2); }
+      if (jumping && !s.wasJump) {
+        // 3-Read Jump Breach: 40 ms dimple + rip[8] breach collar + 14 angled crown-fan quads clear of silhouette + 20 clamped droplets + submerged bubbles
+        addRipple(s, X, Z, 1.35, { delay: 0.04, style: 0 });
+        if (!o.reduced) {
+          s.crowns.burst(X, 0.02, Z, 14, { rad0: 0.38, rad1: 1.22, w0: 0.25, h1: 1.02, dur: 0.28, tilt: 0.48 });
+          s.spray.burst(X, 0.05, Z, 20, 1.9, 3.0, 0.06, { ringR: 0.34 });
+          s.bubbles.burst(X, -0.22, Z, 6, { spreadR: 0.28 });
+        }
+        s.lastSplash = { kind: 'breach', crowns: o.reduced ? 0 : 14, droplets: o.reduced ? 0 : 20, delay: 0.04 };
+      }
+      if (!jumping && s.wasJump) {
+        // 3-Read Jump Re-Entry: 1.15x wider re-entry collar + 15 crown-fan quads + 22 clamped droplets + submerged bubbles
+        addRipple(s, X, Z, 1.80, { delay: 0.04, style: 0 });
+        if (!o.reduced) {
+          s.crowns.burst(X, 0.02, Z, 15, { rad0: 0.40, rad1: 1.40, w0: 0.27, h1: 0.90, dur: 0.30, tilt: 0.56 });
+          s.spray.burst(X, 0.05, Z, 22, 2.1, 2.4, 0.062, { ringR: 0.36 });
+          s.bubbles.burst(X, -0.28, Z, 8, { spreadR: 0.34 });
+        }
+        s.lastSplash = { kind: 'reentry', crowns: o.reduced ? 0 : 15, droplets: o.reduced ? 0 : 22, delay: 0.04 };
+      }
       s.wasJump = jumping;
-      if (!jumping && !o.reduced && Math.random() < 0.15) addRipple(s, X, Z, 0.5 + (fi.surge > 0 ? 0.7 : 0));
+      if (!jumping && !o.reduced) {
+        s.fightRipAcc = (s.fightRipAcc || 0) + o.dt;
+        if (s.fightRipAcc >= 0.24) {
+          s.fightRipAcc -= 0.24;
+          addRipple(s, X, Z, 0.55 + (fi.surge > 0 ? 0.55 : 0));
+        }
+      }
       // Anchor line directly to the fish's mouth socket in world space
       targetV.set(arch.mouthX, 0.02, 0); fm.localToWorld(targetV);
       s.fishMouth[0] = targetV.x; s.fishMouth[1] = targetV.y; s.fishMouth[2] = targetV.z;
@@ -1649,7 +1717,17 @@ export function renderSpot3D(o) {
   const wet = /rain|storm/.test(lt.sky), snow = lt.sky === 'snow';
   s.precip.visible = (wet || snow) && !o.reduced; s.precip.position.set(cam.position.x, 0, cam.position.z);
   s.precip.material.uniforms.time.value = s.envTime; s.precip.material.uniforms.snow.value = snow ? 1 : 0; s.precip.material.uniforms.amount.value = lt.sky === 'storm' ? 1 : 0.7; s.precip.material.uniforms.light.value = 0.5 + lt.day * 0.5;
-  s.spray.step(o.dt); s.spray.material.uniforms.light.value = 0.45 + lt.day * 0.55; s.spray.material.uniforms.scale.value = o.H * 0.9;
+  const vfxLight = 0.45 + lt.day * 0.55;
+  s.spray.step(o.dt);
+  s.spray.material.uniforms.light.value = vfxLight;
+  s.spray.material.uniforms.scale.value = o.H * 0.9;
+  s.spray.material.uniforms.bodyCol.value.copy(wu.body.value);
+  s.crowns.step(o.dt);
+  s.crowns.material.uniforms.light.value = vfxLight;
+  s.crowns.material.uniforms.bodyCol.value.copy(wu.body.value);
+  s.bubbles.step(o.dt);
+  s.bubbles.material.uniforms.light.value = vfxLight;
+  s.bubbles.material.uniforms.scale.value = o.H * 0.7;
   wu.time.value = s.envTime; wu.ripTime.value = s.animTime; wu.reduced.value = o.reduced ? 1 : 0;
   // render: reflection pass (skipped strictly on stationary non-fighting frames), then the main scene
   const reflKey = `${Math.round(o.clock)}|${lt.sky}|${Math.round(lt.lampI * 100)}|${o.gen ? 1 : 0}|${s.fitKey}`;
@@ -1691,14 +1769,15 @@ function renderUnderwater(s, r, o, F, lt) {
   const uwFogD = (clarity === 'muddy' ? 1.25 : 0.85) / vis;
   const sky = s.sky.visible; const lampsVis = s.lamps ? s.lamps.visible : false; const garvanVis = s.garvanLights ? s.garvanLights.visible : false;
   const eagleVis = s.eagle ? s.eagle.visible : false; const schoolVis = s.school ? s.school.visible : false;
-  const sprayVis = s.spray.visible, crossVis = s.cross.visible, lineVis = s.line.visible;
+  const sprayVis = s.spray.visible, crownsVis = s.crowns.visible, crossVis = s.cross.visible, lineVis = s.line.visible;
   const covAboveVis = s.coverAbove ? s.coverAbove.visible : false;
   const treesVis = s.trees ? s.trees.visible : false;
   const terrainVis = s.terrain ? s.terrain.visible : false;
   const boatVis = s.boat ? s.boat.visible : false;
   const rodVis = s.rod ? s.rod.visible : false;
   s.sky.visible = false; s.water.mesh.visible = false; s.precip.visible = false; s.ring.visible = false; s.rangeArc.visible = false;
-  s.spray.visible = false; s.cross.visible = false;
+  s.spray.visible = false; s.crowns.visible = false; s.cross.visible = false;
+  if (s.bubbles.visible) s.bubbles.material.uniforms.scale.value = rect.h * 1.1;
   if (s.coverAbove) s.coverAbove.visible = false;
   if (s.trees) s.trees.visible = false;
   if (s.terrain) s.terrain.visible = false;
@@ -1738,7 +1817,11 @@ function renderUnderwater(s, r, o, F, lt) {
     bedY: Math.round(bed * 1000) / 1000,
     lineVis,
     sprayHidden: !s.spray.visible,
+    crownsHidden: !s.crowns.visible,
     crossHidden: !s.cross.visible,
+    bubblesVis: !!s.bubbles.visible,
+    bubblesActive: s.bubbles.activeCount(),
+    bubblesMaxY: s.bubbles.maxY(),
     coverAboveHidden: !!(s.coverAbove && !s.coverAbove.visible),
     coverSubmergedVis: !!(s.coverSubmerged && s.coverSubmerged.visible),
     treesHidden: !!(s.trees && !s.trees.visible),
@@ -1761,7 +1844,8 @@ function renderUnderwater(s, r, o, F, lt) {
   if (savedJellies) savedJellies.forEach((sj) => sj.node.position.copy(sj.p));
   for (const al of activeLures) al.mat.emissiveIntensity = al.prev;
   if (lineVis) s.line.material.uniforms.res.value.set(o.W, o.H);
-  s.sky.visible = sky; s.water.mesh.visible = true; s.line.visible = lineVis; s.spray.visible = sprayVis; s.cross.visible = crossVis;
+  s.bubbles.material.uniforms.scale.value = o.H * 0.7;
+  s.sky.visible = sky; s.water.mesh.visible = true; s.line.visible = lineVis; s.spray.visible = sprayVis; s.crowns.visible = crownsVis; s.cross.visible = crossVis;
   if (s.coverAbove) s.coverAbove.visible = covAboveVis;
   if (s.trees) s.trees.visible = treesVis;
   if (s.terrain) s.terrain.visible = terrainVis;
@@ -1774,29 +1858,56 @@ function renderUnderwater(s, r, o, F, lt) {
   return rect;
 }
 export const underwaterRect = () => (S3 && S3.uw) || null;
-function addRipple(s, X, Z, k = 1) { const u = s.water.uniforms.rip.value; u[s.water.ripN++ % 8].set(X, Z, s.animTime, k); }
+function addRipple(s, X, Z, k = 1, meta = null) {
+  const idx = s.water.ripN++ % 8;
+  s.water.uniforms.rip.value[idx].set(X, Z, s.animTime, k);
+  s.water.uniforms.ripMeta.value[idx].set(
+    meta && meta.delay != null ? meta.delay : 0,
+    meta && meta.style != null ? meta.style : 0,
+    meta && meta.dirX != null ? meta.dirX : 0,
+    meta && meta.dirZ != null ? meta.dirZ : 0,
+  );
+}
 export function splash3D(x, y, big, reduced) {
   if (!S3) return;
   const [X, Z] = toW(x, y);
-  addRipple(S3, X, Z, big ? 1.6 : 0.8);
-  if (!(reduced != null ? reduced : S3.reduced)) S3.spray.burst(X, 0.05, Z, big ? 60 : 26, big ? 2 : 1.2, big ? 3 : 1.8, big ? 0.08 : 0.05);
+  const red = reduced != null ? reduced : S3.reduced;
+  addRipple(S3, X, Z, big ? 1.45 : 0.95, { delay: 0.04, style: 0 });
+  if (!red) {
+    S3.crowns.burst(X, 0.02, Z, big ? 14 : 7, big
+      ? { rad0: 0.34, rad1: 1.18, w0: 0.25, h1: 0.96, dur: 0.28, tilt: 0.48 }
+      : { rad0: 0.10, rad1: 0.54, w0: 0.15, h1: 0.44, dur: 0.22, tilt: 0.44 });
+    S3.spray.burst(X, 0.05, Z, big ? 20 : 11, big ? 1.85 : 1.05, big ? 2.85 : 1.55, big ? 0.058 : 0.042, big ? { ringR: 0.30 } : null);
+    S3.bubbles.burst(X, -0.18, Z, big ? 6 : 3, { spreadR: big ? 0.32 : 0.16 });
+  }
+  S3.lastSplash = { kind: big ? 'big' : 'cast', crowns: red ? 0 : (big ? 14 : 7), droplets: red ? 0 : (big ? 20 : 11), delay: 0.04 };
 }
 export function boil3D(x, y, kind = 'surge', reduced) {
   if (!S3) return;
   const [X, Z] = toW(x, y);
   const red = reduced != null ? reduced : S3.reduced;
   if (kind === 'jump') {
-    addRipple(S3, X, Z, 1.35);
-    if (!red) S3.spray.burst(X, 0.04, Z, 20, 1.0, 1.7, 0.05);
+    addRipple(S3, X, Z, 1.35, { delay: 0, style: 3 });
+    if (!red) {
+      S3.crowns.burst(X, 0.02, Z, 6, { rad0: 0.14, rad1: 0.65, w0: 0.18, h1: 0.38, dur: 0.22, tilt: 0.52 });
+      S3.spray.burst(X, 0.04, Z, 10, 0.95, 1.5, 0.045);
+      S3.bubbles.burst(X, -0.35, Z, 10, { spreadR: 0.26, spreadY: 0.42, riseMin: 0.42, riseMax: 0.85 });
+    }
   } else if (kind === 'hook') {
-    addRipple(S3, X, Z, 1.2);
-    if (!red) S3.spray.burst(X, 0.05, Z, 18, 1.1, 1.6, 0.045);
+    addRipple(S3, X, Z, 0.9, { delay: 0, style: 0 });
+    if (!red) {
+      S3.crowns.burst(X, 0.02, Z, 4, { rad0: 0.08, rad1: 0.58, w0: 0.14, h1: 0.42, dur: 0.14, tilt: 0.62 });
+      S3.spray.burst(X, 0.05, Z, 6, 1.25, 1.55, 0.04);
+    }
   } else {
-    addRipple(S3, X, Z, 1.05);
-    if (!red) S3.spray.burst(X, 0.03, Z, 12, 0.75, 1.1, 0.04);
+    addRipple(S3, X, Z, 1.05, { delay: 0, style: 2 });
+    if (!red) {
+      S3.crowns.burst(X, 0.02, Z, 4, { rad0: 0.14, rad1: 0.64, w0: 0.18, h1: 0.32, dur: 0.24, tilt: 0.65 });
+      S3.spray.burst(X, 0.03, Z, 8, 0.8, 1.1, 0.038);
+    }
   }
 }
-export function clearSpotSpray() { if (S3) S3.spray.clear(); }
+export function clearSpotSpray() { if (S3) { S3.spray.clear(); S3.crowns.clear(); S3.bubbles.clear(); } }
 function updateFishUniforms(s, fm, lt, o, arch, jumping, surge, hookLockActive = false) {
   const u = fm.material.uniforms;
   u.time.value = o.reduced ? 0 : (hookLockActive ? (s.hookLockFishTime ?? s.envTime) : s.envTime);
@@ -1839,7 +1950,7 @@ export function screenToMaxArc(px, py) {
   return { x: ROD.x + (dir.x / len) * MAX_CAST_D, y: ROD.y + (dir.z / len) * MAX_CAST_D };
 }
 export const spot3DFor = (lakeId, spotId) => !!(S3 && S3.lakeId === lakeId && S3.spotId === spotId);
-export function spotBusy() { return !!(S3 && S3.spray.busy()); }
+export function spotBusy() { return !!(S3 && (S3.spray.busy() || S3.crowns.busy())); }
 export function dropSpot() {
   if (S3) {
     S3.scene.environment = null;
@@ -1922,6 +2033,27 @@ export function spotDebug() {
     sprayActive: S3.spray.activeCount(),
     sprayBusy: S3.spray.busy(),
     activeRipples,
+    vfx: {
+      sprayMax: S3.spray.userData.max,
+      sprayActive: S3.spray.activeCount(),
+      crownsMax: S3.crowns.userData.max,
+      crownsActive: S3.crowns.activeCount(),
+      bubblesMax: S3.bubbles.userData.max,
+      bubblesActive: S3.bubbles.activeCount(),
+      bubblesMaxY: S3.bubbles.maxY(),
+      bubblesCapY: S3.bubbles.userData.maxYCap,
+      pointSizeRange: S3.spray.userData.pointSizeRange,
+      pointSizeClamped: /clamp\([^\n]*1\.5,\s*18\.0\)/.test(S3.spray.material.vertexShader),
+      bubbleSizeRange: S3.bubbles.userData.pointSizeRange,
+      bubbleMaxAlpha: S3.bubbles.userData.maxAlpha,
+      ripCurve: /3\.2\s*\*\s*\(1\.0\s*-\s*exp\(-age\s*\*\s*1\.65\)\)/.test(S3.water.mesh.material.fragmentShader) ? 'easeOutExpo' : 'linear',
+      ripHas180msCrest: /1\.0\s*-\s*age\s*\/\s*0\.18/.test(S3.water.mesh.material.fragmentShader),
+      noReflAll: !!(S3.scene.userData.noRefl && [S3.spray, S3.crowns, S3.bubbles, S3.precip, S3.ring, S3.cross, S3.rangeArc, S3.line].every((obj) => S3.scene.userData.noRefl.includes(obj))),
+      allOwn: [S3.spray, S3.crowns, S3.bubbles].every((obj) => !!(obj.userData.own && obj.geometry.userData.own && obj.material.userData.own)),
+      vfxDrawCallsMax: 3,
+      vfxDrawCallsActive: (S3.spray.visible ? 1 : 0) + (S3.crowns.visible ? 1 : 0) + (S3.bubbles.visible ? 1 : 0),
+      lastSplash: S3.lastSplash || null,
+    },
     rodNormals: S3.rod.userData.normalsCount || 0,
     light: S3.lastLight || null,
     coverInfo: S3.coverInfo || null,

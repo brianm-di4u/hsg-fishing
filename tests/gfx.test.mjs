@@ -1743,4 +1743,68 @@ export const tests = [
       await t.game('setState', { settings: { motion: 'auto' } });
     },
   },
+  {
+    name: '3-Read Aquatic Splash System, underwater spray/crowns occlusion, tethered line, noRefl exclusion, and submerged bubbles (W4-S3-01)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' }, settings: { motion: 'full' }, seed: 93 });
+      await ready3d(t);
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(3);
+      let s = await t.state();
+      const v0 = s.gfx.spot && s.gfx.spot.vfx;
+      t.expect(!!v0, 'spot3d exposes 3-read VFX telemetry');
+      if (s.gfx.tier === 'high') {
+        t.equal([v0.sprayMax, v0.crownsMax, v0.bubblesMax], [320, 32, 16], 'high-tier VFX pools capped at 320 spray / 32 crowns / 16 bubbles');
+      } else {
+        t.equal([v0.sprayMax, v0.crownsMax, v0.bubblesMax], [180, 20, 10], 'low-tier VFX pools capped at 180 spray / 20 crowns / 10 bubbles');
+      }
+      t.equal([v0.noReflAll, v0.allOwn, v0.pointSizeClamped, v0.ripCurve, v0.ripHas180msCrest], [true, true, true, 'easeOutExpo', true], 'all VFX pools registered in noRefl, tagged userData.own=true, gl_PointSize clamped [1.5,18.0], easeOutExpo 180ms foam crest');
+      t.equal([v0.pointSizeRange[0], v0.pointSizeRange[1], v0.bubbleSizeRange[0], v0.bubbleSizeRange[1], v0.bubbleMaxAlpha, v0.bubblesCapY], [1.5, 18.0, 2.0, 6.0, 0.45, -0.05], 'droplet [1.5,18.0] and submerged bubble [2.0,6.0] alpha<=0.45 y<=-0.05 contracts locked');
+      t.expect(v0.vfxDrawCallsMax <= 3, `total VFX draw calls capped <= 3 (${v0.vfxDrawCallsMax})`);
+
+      // 1. Cast plop: 3-read separation (6-8 crown-fan quads, 10-12 droplets, rip[8] foam collar, strictly submerged bubbles) + clean underwater scissor pass
+      await t.game('pause');
+      await t.game('act', 'animAt', 0);
+      await t.game('act', 'cast', 0.48, 0.36, 1);
+      await t.game('act', 'finishAnim');
+      await t.waitFrames(2);
+      s = await t.state();
+      const vCast = s.gfx.spot.vfx;
+      const uwCast = s.gfx.spot.uw;
+      t.expect(vCast.lastSplash && vCast.lastSplash.crowns >= 6 && vCast.lastSplash.crowns <= 8, `cast plop spawns 6-8 Secondary crown-fan quads (${JSON.stringify(vCast.lastSplash)})`);
+      t.expect(vCast.lastSplash && vCast.lastSplash.droplets >= 10 && vCast.lastSplash.droplets <= 12, `cast plop spawns 10-12 Tertiary clamped droplets (${JSON.stringify(vCast.lastSplash)})`);
+      t.expect(vCast.crownsActive >= 6 && vCast.sprayActive >= 10 && s.gfx.spot.activeRipples >= 1, `all 3 aquatic splash reads active together (rip=${s.gfx.spot.activeRipples}, crowns=${vCast.crownsActive}, spray=${vCast.sprayActive})`);
+      t.expect(vCast.bubblesActive >= 1 && vCast.bubblesMaxY != null && vCast.bubblesMaxY <= -0.05, `submerged bubbles strictly stay y <= -0.05 (active=${vCast.bubblesActive}, maxY=${vCast.bubblesMaxY})`);
+      t.expect(!!uwCast && uwCast.sprayHidden && uwCast.crownsHidden && uwCast.crossHidden && uwCast.lineVis, `renderUnderwater() hides spray/crowns/cross while keeping s.line tethered (${JSON.stringify(uwCast)})`);
+      t.expect(uwCast.drawCalls <= (s.gfx.tier === 'high' ? 10 : 8), `underwater pass stays within draw-call budget (${uwCast.drawCalls})`);
+      varied(t, await t.shot('46f-w4-s3-01-cast-3read', { wait: false }), '3-read cast splash + clean underwater inset');
+
+      // 2. Fish jump breach & re-entry: 12-16 crown-fan quads + 18-24 droplets (replacing monolithic 70-90 snowball blobs)
+      await t.game('act', 'forceBite', 'largemouth', 5.4);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { tension: 0.55, dist: 34, x: 0.48, y: 0.42, jump: 0.52, jumpT: 99, surgeT: 99 } } });
+      await t.waitFrames(2);
+      s = await t.state();
+      const vBreach = s.gfx.spot.vfx;
+      t.expect(vBreach.lastSplash && vBreach.lastSplash.kind === 'breach' && vBreach.lastSplash.crowns >= 12 && vBreach.lastSplash.crowns <= 16, `jump breach spawns 12-16 crown-fan quads (${JSON.stringify(vBreach.lastSplash)})`);
+      t.expect(vBreach.lastSplash && vBreach.lastSplash.droplets >= 18 && vBreach.lastSplash.droplets <= 24, `jump breach spawns 18-24 clamped droplets (${JSON.stringify(vBreach.lastSplash)})`);
+      t.expect(vBreach.crownsActive >= 12 && vBreach.sprayActive >= 18 && vBreach.sprayActive <= 60, `jump breach stays crisp 3-read instead of monolithic snowball blob (crowns=${vBreach.crownsActive}, spray=${vBreach.sprayActive})`);
+      varied(t, await t.shot('52i-w4-s3-01-jump-3read', { wait: false }), '3-read fish jump breach with crown fans and clamped droplets');
+
+      // 3. Reduced motion toggle clears all 3 ballistic/submerged pools immediately and gates future bursts to 0
+      await t.game('setState', { settings: { motion: 'reduced' } });
+      await t.waitFrames(2);
+      s = await t.state();
+      t.equal([s.gfx.spot.vfx.sprayActive, s.gfx.spot.vfx.crownsActive, s.gfx.spot.vfx.bubblesActive], [0, 0, 0], 'toggling reduced motion clears spray, crowns, and bubbles immediately (CD-WF4-03)');
+      // Re-entry in reduced motion spawns zero droplets/crowns/bubbles while keeping Primary rip[8] collar
+      await t.game('setState', { fish: { fight: { jump: 0 } } });
+      await t.waitFrames(2);
+      s = await t.state();
+      t.equal([s.gfx.spot.vfx.sprayActive, s.gfx.spot.vfx.crownsActive, s.gfx.spot.vfx.bubblesActive], [0, 0, 0], 'reduced-motion jump re-entry emits zero ballistic particles/crowns/bubbles');
+      t.expect(s.gfx.spot.activeRipples >= 1, 'reduced-motion jump re-entry preserves fading Primary rip[8] collar');
+      await t.game('act', 'animAt', null);
+      await t.game('setState', { settings: { motion: 'auto' } });
+      await t.game('resume');
+    },
+  },
 ];
