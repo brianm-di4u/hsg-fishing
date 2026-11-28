@@ -608,4 +608,81 @@ export const tests = [
       t.expect(/1 \/ 16 Landmarks visited/.test(sightTxt), `Sightings tab displays live 1 / 16 Landmarks visited tracker (${sightTxt.slice(0, 120)})`);
     },
   },
+  {
+    name: 'unified 24x24 stroke-2 inline SVG iconography across HUD, Map, Tackle, Shop, and Alerts (W5-S2-03)',
+    async run(t) {
+      const checkSvgGrammar = (sel) => t.page.evaluate((s) => {
+        const svgs = [...document.querySelectorAll(s)];
+        return {
+          count: svgs.length,
+          allValid: svgs.length > 0 && svgs.every((el) =>
+            el.getAttribute('viewBox') === '0 0 24 24'
+            && el.getAttribute('stroke-width') === '2'
+            && el.getAttribute('stroke-linecap') === 'round'
+            && el.getAttribute('stroke-linejoin') === 'round'),
+        };
+      }, sel);
+
+      // 1. Livewell drawer chevron (#hud-well), Scan sonar wave (#mapbar), and Visited checkmark (#card)
+      await quick(t, { mode: 'campaign', chapter: 'ch1', hour: 17 * 60, weather: { sky: 'clear' } });
+      t.equal(await checkSvgGrammar('#hud-well svg.ui-ico-chevron'), { count: 1, allValid: true }, '#hud-well renders unified 24x24 stroke-2 livewell chevron SVG');
+      t.equal(await checkSvgGrammar('#mapbar [data-act="scan"] svg.ui-ico-sonar'), { count: 1, allValid: true }, '#mapbar Scan button renders unified 24x24 stroke-2 sonar wave SVG');
+      await t.page.locator('#mapbar [data-act="scan"]').click();
+      const scannedId = (await t.state()).day.lastScan.scanned[0];
+      await t.game('act', 'select', scannedId);
+      t.equal(await checkSvgGrammar('#card .scan-intel svg.ui-ico-sonar'), { count: 1, allValid: true }, 'spot card live sonar intel renders sonar wave SVG');
+      await t.game('act', 'select', 'lm:carpenter');
+      t.equal(await checkSvgGrammar('#card .lm-progress svg.ui-ico-check'), { count: 1, allValid: true }, 'visited landmark card renders checkmark SVG');
+
+      // Spot List drawer uses inline SVG star/check/sonar with zero raw Unicode ★/✓/emojis
+      await t.page.locator('#mapbar [data-act="spotList"]').click();
+      await waitFor(t, (q) => q.ui.modal === 'spotlist', 2000, 'spotlist open');
+      const slCheck = await t.page.evaluate(() => {
+        const m = document.getElementById('modal');
+        return {
+          rawGlyph: /[\u2693\u{1F512}\u{1F3C6}\u2605\u2713]/u.test(m.innerText),
+          hasCheck: m.querySelectorAll('svg.ui-ico-check').length >= 2,
+          hasStar: m.querySelectorAll('svg.ui-ico-star').length >= 2,
+          hasSonar: m.querySelectorAll('svg.ui-ico-sonar').length >= 1,
+        };
+      });
+      t.equal(slCheck, { rawGlyph: false, hasCheck: true, hasStar: true, hasSonar: true }, 'Spot List badges and legend use unified inline SVGs with zero raw ★/✓/emojis');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+
+      // 2. Tackle Box weedless shield SVG & Check-in urgency warning triangle SVG (catchCard + livewellDrawer)
+      await fishAt(t, 'c-bluff');
+      await t.page.locator('#fishbar [data-act="lureMenu"]').click();
+      await waitFor(t, (q) => q.ui.modal === 'tackle', 2000, 'tackle box open');
+      const shieldRes = await checkSvgGrammar('#modal .lure-tag.weedless svg.ui-ico-shield');
+      t.expect(shieldRes.count >= 2 && shieldRes.allValid, `Tackle Box weedless lures display unified 24x24 stroke-2 shield SVG (${JSON.stringify(shieldRes)})`);
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+
+      // Trigger check-in urgency (<= 15 min slack) and verify warning triangle in Livewell Drawer and Catch Card
+      const s0 = await t.state();
+      await t.game('setState', { day: { clock: s0.day.end - 12 } });
+      await t.page.locator('#hud-well').click();
+      await waitFor(t, (q) => q.ui.modal === 'livewell', 2000, 'livewell drawer open');
+      t.equal(await checkSvgGrammar('#modal .checkin-alert svg.ui-ico-warn'), { count: 1, allValid: true }, 'Livewell Drawer check-in alert renders unified warning triangle SVG');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+
+      await hookFish(t, 'largemouth', 2.8);
+      await t.game('act', 'land');
+      await waitFor(t, (q) => q.ui.modal === 'catch', 3000, 'catch card open');
+      t.equal(await checkSvgGrammar('#modal .checkin-alert svg.ui-ico-warn'), { count: 1, allValid: true }, 'Catch Card check-in urgency banner renders unified warning triangle SVG');
+      await t.page.locator('#modal [data-act="keep"]').click();
+
+      // 3. Shop Owned checkmark SVG (initial render and in-place purchase patch) + Journal Landmarks Visited checkmark SVG
+      await t.game('setState', { profile: { money: 1000, upgrades: { whetstone: true, reel: false } } });
+      await t.game('scene', 'shop');
+      const shopCheck0 = await checkSvgGrammar('#scene-shop .owned svg.ui-ico-check');
+      t.expect(shopCheck0.count >= 1 && shopCheck0.allValid, 'Shop Owned status renders unified checkmark SVG');
+      await t.page.locator('#scene-shop [data-act="buy"][data-id="reel"]').click();
+      const shopCheck1 = await checkSvgGrammar('#scene-shop .shop-row[data-shop-id="reel"] .owned svg.ui-ico-check');
+      t.equal(shopCheck1, { count: 1, allValid: true }, 'Shop in-place purchase patches Owned checkmark SVG');
+
+      await t.game('scene', 'journal');
+      await t.page.locator('[data-act="jtab"][data-v="landmarks"]').click();
+      t.equal(await checkSvgGrammar('#scene-journal .badge.pace-ok svg.ui-ico-check'), { count: 1, allValid: true }, 'Journal Landmarks Visited badge renders unified checkmark SVG');
+    },
+  },
 ];

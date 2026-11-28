@@ -39,6 +39,12 @@ const UI_ICON_PATHS = {
   anchor: '<circle cx="12" cy="5" r="2.2"/><path d="M12 7.2V20M7.5 10.5h9M5.5 14.5a6.5 6.5 0 0 0 13 0M4.5 15l1-1.5 1.5 1M19.5 15l-1-1.5-1.5 1"/>',
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11M12 14.5v2.2"/>',
   trophy: '<path d="M8 4h8v5a4 4 0 0 1-8 0V4zM8 6H5a2 2 0 0 0 0 4h3M16 6h3a2 2 0 0 1 0 4h-3M12 13v4M8.5 20h7M10 17h4"/>',
+  check: '<path d="M5 13l4.5 4.5L19 7"/>',
+  chevron: '<path d="M7 10l5 5 5-5"/>',
+  warn: '<path d="M12 3.5L2.8 19.5h18.4L12 3.5zM12 10v4.2M12 17.2h.01"/>',
+  shield: '<path d="M12 3l7 3v5.5c0 4.6-3 7.8-7 9.5-4-1.7-7-4.9-7-9.5V6l7-3zM9.2 12.2l2 2 3.8-4"/>',
+  sonar: '<circle cx="6.5" cy="17.5" r="1.6" fill="currentColor" stroke="none"/><path d="M10.5 17.5a4 4 0 0 0-4-4M14.5 17.5a8 8 0 0 0-8-8M18.5 17.5a12 12 0 0 0-12-12"/>',
+  star: '<path d="M12 3.5l2.5 5.1 5.6.8-4.1 4 .9 5.6L12 16.3 7.1 19l.9-5.6-4.1-4 5.6-.8L12 3.5z"/>',
 };
 export const uiSvg = (kind, sz = 18) => `<svg class="ui-ico ui-ico-${kind}" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${UI_ICON_PATHS[kind] || ''}</svg>`;
 // Cover-type pictograms mirroring main.js pinIcon() 1:1 for the Spot List & Icon Legend drawer (W5-S3-11).
@@ -263,20 +269,21 @@ export function renderHUD() {
   clockEl.classList.toggle('warn', !T.free && slack <= 15 && slack > 0);
   clockEl.classList.toggle('late', !T.free && slack <= 0);
   const wellEl = $('#hud-well');
+  const wellChev = `<span class="hud-well-chev" aria-hidden="true">${uiSvg('chevron', 14)}</span>`;
   if (T.derby) {
     const cutLb = Math.round(pace.cutTarget);
-    wellEl.innerHTML = `<b>${bag.fish.length ? W(bag.big) : '—'}</b><small>top 3 ~${cutLb} lb</small>`;
+    wellEl.innerHTML = `<span class="hud-well-body"><b>${bag.fish.length ? W(bag.big) : '—'}</b><small>top 3 ~${cutLb} lb</small></span>${wellChev}`;
     wellEl.setAttribute('aria-label', `Livewell: ${bag.fish.length ? W(bag.big) : 'empty'}, derby top-3 pace about ${W(pace.cutTarget)}. Open breakdown.`);
   } else if (T.free) {
-    wellEl.innerHTML = `<b>${lm.bass} bass · ${lm.crappie} crappie</b><small>limits 10 / 30</small>`;
+    wellEl.innerHTML = `<span class="hud-well-body"><b>${lm.bass} bass · ${lm.crappie} crappie</b><small>limits 10 / 30</small></span>${wellChev}`;
     wellEl.setAttribute('aria-label', `Livewell: ${lm.bass} bass, ${lm.crappie} crappie. Open breakdown.`);
   } else if (pace && pace.isDay2) {
     const gap = pace.day1Deficit > 0 ? `−${Math.round(pace.day1Deficit * 10) / 10}lb` : `+${Math.round(pace.day1Lead * 10) / 10}lb`;
-    wellEl.innerHTML = `<b>${lm.bass} / ${T.limit} bass</b><small>${fmtWShort(bag.raw)} · D1 #${pace.day1Rank} ${gap}</small>`;
+    wellEl.innerHTML = `<span class="hud-well-body"><b>${lm.bass} / ${T.limit} bass</b><small>${fmtWShort(bag.raw)} · D1 #${pace.day1Rank} ${gap}</small></span>${wellChev}`;
     wellEl.setAttribute('aria-label', `Livewell: ${lm.bass} of ${T.limit} bass, ${W(bag.raw)}. Day 1 ${ord(pace.day1Rank)}, ${pace.day1Deficit > 0 ? W(pace.day1Deficit) + ' behind leader' : 'leading by ' + W(pace.day1Lead)}. Open breakdown.`);
   } else {
     const cutLb = pace ? Math.round(pace.cutTarget) : 0;
-    wellEl.innerHTML = `<b>${lm.bass} / ${T.limit} bass</b><small>${fmtWShort(bag.raw)} · cut ~${cutLb}lb</small>`;
+    wellEl.innerHTML = `<span class="hud-well-body"><b>${lm.bass} / ${T.limit} bass</b><small>${fmtWShort(bag.raw)} · cut ~${cutLb}lb</small></span>${wellChev}`;
     wellEl.setAttribute('aria-label', `Livewell: ${lm.bass} of ${T.limit} bass, ${W(bag.raw)}, projected top-${pace ? pace.cutRank : 5} cut about ${pace ? W(pace.cutTarget) : ''}. Open breakdown.`);
   }
   $('#hud-wx').innerHTML = `<b><span aria-hidden="true">${sky[0]}</span> ${Math.round(airTemp(D.weather, D.clock))}°F</b><small>water ${Math.round(D.weather.water)}° est.</small>`;
@@ -292,7 +299,7 @@ export function renderMapbar() {
   $('#mapbar').innerHTML = `<span class="lakename">${esc(LAKES[D.lake].name)}${E.days > 1 ? ` · day ${E.day}/${E.days}` : ''}</span>
     <div class="mapbar-btns">
       <button type="button" class="btn" data-act="spotList" aria-haspopup="dialog" title="Browse spots and map legend">Spots <small>${revealedN} open</small></button>
-      <button type="button" class="btn" data-act="scan" title="Sonar scan here (10 min)">Scan <small>10 min</small></button>
+      <button type="button" class="btn" data-act="scan" title="Sonar scan here (10 min)"><span class="btn-lbl">${uiSvg('sonar', 15)}<span>Scan</span></span> <small>10 min</small></button>
       <button type="button" class="btn ${urgent ? 'urgent' : D.clock >= D.end ? 'primary' : ''}" data-act="endDay">${T.free ? 'Call it a day' : atRamp ? 'Weigh in now' : 'Head in'} <small>${atRamp ? 'at ramp' : runHome() + ' min'}</small></button>
     </div>`;
 }
@@ -321,7 +328,7 @@ export function renderCard() {
       adjBtn = `<button type="button" class="btn primary" data-act="selectPt" data-id="${adj.id}" autofocus>View ${esc(adj.name)}</button>`;
     }
     el.innerHTML = `<h3 class="lm-head">${lmSvg(lm.kind, 18)}<span>${esc(lm.label)}</span></h3>
-      <p class="sm lm-progress"><span class="badge pace-ok">Visited</span> ${visCount}/${TOTAL_LANDMARKS} Landmarks logged in Journal</p>
+      <p class="sm lm-progress"><span class="badge pace-ok">${uiSvg('check', 13)} Visited</span> ${visCount}/${TOTAL_LANDMARKS} Landmarks logged in Journal</p>
       <p>${esc(lm.text)}</p>${tieInHtml}
       <div class="row">${adjBtn}<button class="btn ${adjBtn ? 'ghost' : ''}" data-act="closeCard" ${adjBtn ? '' : 'autofocus'}>Close</button></div>`;
     el.hidden = false; return;
@@ -354,7 +361,7 @@ export function renderCard() {
     if (st.scan && D.clock < st.scan.until) {
       const rem = Math.max(1, st.scan.until - D.clock);
       const topTxt = st.scan.top && st.scan.top.length ? st.scan.top.slice(0, 2).map((x) => x.name).join(', ') : 'mixed species';
-      extra.push(`<span class="scan-intel"><b>Live sonar intel (${rem}m left):</b> ${esc(st.scan.activity)} activity · ${st.scan.depthBand[0]}–${st.scan.depthBand[1]} ft · ${esc(topTxt)}.</span>`);
+      extra.push(`<span class="scan-intel">${uiSvg('sonar', 14)} <b>Live sonar intel (${rem}m left):</b> ${esc(st.scan.activity)} activity · ${st.scan.depthBand[0]}–${st.scan.depthBand[1]} ft · ${esc(topTxt)}.</span>`);
     }
     if (st.pressure > 0.3) extra.push('Pressured: you have worked this spot hard.');
   }
@@ -611,9 +618,9 @@ export function catchCard(fish) {
   const home = S.day ? runHome() : 0;
   const slack = S.day && T && !T.free ? S.day.end - S.day.clock - home : 999;
   const checkinBanner = slack <= 15
-    ? `<p class="checkin-alert${slack <= 0 ? ' late' : ''}" role="alert">${slack <= 0
+    ? `<p class="checkin-alert${slack <= 0 ? ' late' : ''}" role="alert">${uiSvg('warn', 18)}<span>${slack <= 0
       ? `Late for check-in (${Math.abs(slack)} min over)! Head to the ramp now — 1 lb/min penalty, >15 min is a DQ.`
-      : `Check-in alert: ${slack} min to spare after the ${home}-min run home (check-in ${fmtClock(S.day.end)}).`}</p>`
+      : `Check-in alert: ${slack} min to spare after the ${home}-min run home (check-in ${fmtClock(S.day.end)}).`}</span></p>`
     : '';
   showModal(`<div class="catch-hero"><canvas id="catch-cv" aria-hidden="true"></canvas></div><h2>${esc(sp.name)}</h2>
     <p class="weight">${W(fish.w)}<span class="len">about ${Math.round(lenIn)} in</span></p>
@@ -652,7 +659,7 @@ export function livewellDrawer() {
       ? `<p><b>Day 1 standing:</b> ${ord(pace.day1Rank)} of ${pace.fieldSize} (${W(pace.day1Total)}) — ${pace.day1Deficit > 0 ? `${W(pace.day1Deficit)} behind 1st (${W(pace.day1Leader)})` : `leading by ${W(pace.day1Lead)}`}. Live 2-day total: <b>${W(pace.liveTotal)}</b>.</p>`
       : '';
     const checkinLine = slack <= 15
-      ? `<p class="checkin-alert${slack <= 0 ? ' late' : ''}" role="alert">${slack <= 0 ? `Late for check-in (${Math.abs(slack)} min over)! Head to the ramp now.` : `Check-in alert: ${slack} min to spare after the ${home}-min run home.`}</p>`
+      ? `<p class="checkin-alert${slack <= 0 ? ' late' : ''}" role="alert">${uiSvg('warn', 18)}<span>${slack <= 0 ? `Late for check-in (${Math.abs(slack)} min over)! Head to the ramp now.` : `Check-in alert: ${slack} min to spare after the ${home}-min run home.`}</span></p>`
       : `<p class="sm">Check-in ${fmtClock(D.end)} · ${home ? `${home} min run home · ` : ''}${slack} min to spare.</p>`;
     paceHtml = `<div class="lw-pace">
       <p><b>Today's bag:</b> ${W(bag.raw)} (${T.derby ? `${bag.fish.length} / 1 derby fish` : `${lm.bass} / ${T.limit} bass`}) ${statusBadge}</p>
@@ -695,11 +702,11 @@ export function spotListDrawer() {
     const fished = !!(st.fished || st.pressure > 0);
     const pressured = st.pressure > 0.3;
     const tags = [
-      partnerPick ? '<span class="badge partner">★ Partner pick</span>' : '',
+      partnerPick ? `<span class="badge partner">${uiSvg('star', 12)} Partner pick</span>` : '',
       here ? '<span class="badge pace-ok">Here</span>' : '',
       closed ? '<span class="badge pace-need">Closed</span>' : '',
       eagle ? '<span class="badge">Eagle</span>' : '',
-      scanned ? `<span class="badge pace-ok">Scan ${st.scan.depthBand[0]}–${st.scan.depthBand[1]} ft</span>` : '',
+      scanned ? `<span class="badge pace-ok">${uiSvg('sonar', 12)} Scan ${st.scan.depthBand[0]}–${st.scan.depthBand[1]} ft</span>` : '',
       pressured ? '<span class="badge">Pressured</span>' : fished ? '<span class="sm">Fished</span>' : '',
     ].filter(Boolean).join(' ');
     const pinCls = closed ? ' closed' : sp.hidden ? ' hidden-brush' : pressured ? ' pressured' : partnerPick ? ' partner-pick' : '';
@@ -714,7 +721,7 @@ export function spotListDrawer() {
   const visMap = S.profile.journal.landmarks || {};
   const lmChips = L.def.landmarks.map((lm) => {
     const got = !!visMap[`${D.lake}:${lm.id}`];
-    return `<button type="button" class="chip sl-lm" data-act="pickSpotFromList" data-id="lm:${lm.id}">${lmSvg(lm.kind, 16)}<span>${esc(lm.label)}${got ? ' ✓' : ''}</span></button>`;
+    return `<button type="button" class="chip sl-lm" data-act="pickSpotFromList" data-id="lm:${lm.id}">${lmSvg(lm.kind, 16)}<span>${esc(lm.label)}</span>${got ? uiSvg('check', 14) : ''}</button>`;
   }).join('');
   const lakeTypes = ['ramp', ...new Set(items.map(({ sp }) => sp.type))];
   const coverKeyHtml = lakeTypes.map((t) => {
@@ -725,12 +732,12 @@ export function spotListDrawer() {
   const legend = `<div class="sl-legend"><h3>Cover pictograms</h3><ul class="sl-cover-key">${coverKeyHtml}</ul><h3>Map legend</h3><ul class="sl-state-key">
     <li><b>Ochre pin + icon:</b> Open spot (shape shows cover)</li>
     <li><b>Dashed outer ring:</b> Pressured spot</li>
-    <li><b>Top-right ✓ pip:</b> Fished today</li>
-    <li><b>Lower-right wave pip:</b> Live 45-min sonar intel</li>
+    <li><b>Top-right ${uiSvg('check', 13)} pip:</b> Fished today</li>
+    <li><b>Lower-right ${uiSvg('sonar', 13)} pip:</b> Live 45-min sonar intel</li>
     <li><b>Green pin + dashed halo &amp; diamond:</b> Revealed cedar brush pile</li>
     <li><b>Crimson pin + slash &amp; X:</b> Closed tailrace (generating)</li>
-    <li><b>Double white ring + ★:</b> Ch. 1 Partner pick</li>
-    <li><b>Framed square badge:</b> Historic landmark (✓ visited)</li>
+    <li><b>Double white ring + ${uiSvg('star', 13)}:</b> Ch. 1 Partner pick</li>
+    <li><b>Framed square badge:</b> Historic landmark (${uiSvg('check', 13)} visited)</li>
   </ul></div>`;
   const sec = D.lastScan && D.lastScan.sector && D.clock < D.lastScan.until ? D.lastScan.sector : null;
   const secHtml = sec && sec.best
@@ -785,7 +792,8 @@ export function lureMenu() {
   const ids = lureList();
   showModal(`<div class="tackle-head"><div class="tackle-top"><h2>Tackle box</h2><button type="button" class="btn primary tackle-done" data-act="closeModal" aria-label="Close tackle box (Done)">Done</button></div>${condStrip}</div><div class="lures">${ids.map((id) => {
     const L = LURES[id];
-    return `<div class="lure-row ${F.lure === id ? 'on' : ''}" data-lure-id="${id}"><div><b>${esc(L.name)}</b><p>${esc(L.tip)}</p></div><div class="chips">${L.colors.map((c) => `<button type="button" class="chip ${F.lure === id && F.color === c ? 'on' : ''}" aria-pressed="${F.lure === id && F.color === c}" data-act="pickLure" data-id="${id}" data-c="${c}">${esc(c)}</button>`).join('')}</div></div>`;
+    const wTag = L.weedless ? `<span class="lure-tag weedless">${uiSvg('shield', 14)} Weedless</span>` : '';
+    return `<div class="lure-row ${F.lure === id ? 'on' : ''}" data-lure-id="${id}"><div><div class="lure-head"><b>${esc(L.name)}</b>${wTag}</div><p>${esc(L.tip)}</p></div><div class="chips">${L.colors.map((c) => `<button type="button" class="chip ${F.lure === id && F.color === c ? 'on' : ''}" aria-pressed="${F.lure === id && F.color === c}" data-act="pickLure" data-id="${id}" data-c="${c}">${esc(c)}</button>`).join('')}</div></div>`;
   }).join('')}</div>`, 'tackle');
 }
 export function patchLureMenu() {
@@ -904,7 +912,7 @@ R.shop = () => {
     const needReq = !!(u.requires && !P.upgrades[u.requires]);
     const reqName = needReq && UPGRADES[u.requires] ? UPGRADES[u.requires].badge || UPGRADES[u.requires].name : '';
     const act = P.upgrades[id]
-      ? '<span class="owned">Owned</span>'
+      ? `<span class="owned">${uiSvg('check', 15)} Owned</span>`
       : needReq
         ? `<button class="btn" data-act="buy" data-id="${id}" disabled>Requires ${esc(reqName)}</button>`
         : `<button class="btn" data-act="buy" data-id="${id}" ${P.money < u.price ? 'disabled' : ''}>Buy ${fmtMoney(u.price)}</button>`;
@@ -914,7 +922,7 @@ R.shop = () => {
   const up2 = Object.entries(UPGRADES).filter(([, u]) => u.tier === 2 && !u.prestige).map(row).join('');
   const prestige = Object.entries(UPGRADES).filter(([, u]) => u.prestige).map(row).join('');
   const lures = Object.entries(LURE_PRICES).map(([id, pr]) => `<li class="shop-row" data-shop-id="${id}"><div><b>${esc(LURES[id].name)}</b><p>${esc(LURES[id].tip)}</p></div>
-    ${P.lures.includes(id) ? '<span class="owned">Owned</span>' : `<button class="btn" data-act="buy" data-id="${id}" ${P.money < pr ? 'disabled' : ''}>Buy ${fmtMoney(pr)}</button>`}</li>`).join('');
+    ${P.lures.includes(id) ? `<span class="owned">${uiSvg('check', 15)} Owned</span>` : `<button class="btn" data-act="buy" data-id="${id}" ${P.money < pr ? 'disabled' : ''}>Buy ${fmtMoney(pr)}</button>`}</li>`).join('');
   const t2Section = t2Open
     ? `<h3>Pro Gear (Tier 2)</h3><p class="sm">Optional late-campaign upgrades unlocked after Chapter 2. Every tournament remains winnable on Tier-1 gear.</p><ul class="shop">${up2}</ul>
        <h3>Conservation Endowment</h3><p class="sm">Optional prestige commendations supporting Arkansas reservoir conservation.</p><ul class="shop">${prestige}</ul>`
@@ -970,7 +978,7 @@ function journalBody(tab) {
       const Lk = LAKES[lid];
       const rows = Lk.landmarks.map((lm) => {
         const got = !!visMap[`${lid}:${lm.id}`];
-        return `<li class="${got ? 'got' : ''}"><div class="lm-jhead">${lmSvg(lm.kind, 18)}<b>${esc(lm.label)}</b>${got ? '<span class="badge pace-ok">Visited</span>' : '<span class="sm">Unvisited</span>'}</div><p>${got ? esc(lm.text) : `Tap this landmark badge on the ${esc(Lk.name)} map to log it.`}</p></li>`;
+        return `<li class="${got ? 'got' : ''}"><div class="lm-jhead">${lmSvg(lm.kind, 18)}<b>${esc(lm.label)}</b>${got ? `<span class="badge pace-ok">${uiSvg('check', 13)} Visited</span>` : '<span class="sm">Unvisited</span>'}</div><p>${got ? esc(lm.text) : `Tap this landmark badge on the ${esc(Lk.name)} map to log it.`}</p></li>`;
       }).join('');
       return `<h3>${esc(Lk.name)}</h3><ul class="events">${rows}</ul>`;
     }).join('');
@@ -1048,7 +1056,7 @@ export function patchShop() {
         if (ae === btn) focusMoved = true;
         const sp = document.createElement('span');
         sp.className = 'owned';
-        sp.textContent = 'Owned';
+        sp.innerHTML = `${uiSvg('check', 15)} Owned`;
         btn.replaceWith(sp);
       }
     } else if (btn) {
