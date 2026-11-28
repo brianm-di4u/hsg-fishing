@@ -189,12 +189,19 @@ R.campaign = () => {
 R.setup = () => {
   const o = UI.setup || (UI.setup = { mode: 'quick', lake: 'hamilton', month: 5, tier: 'regional' });
   const chip = (name, val, cur, label) => `<button class="chip ${val === cur ? 'on' : ''}" aria-pressed="${val === cur}" data-act="pick" data-k="${name}" data-v="${val}">${label}</button>`;
+  const tierSub = (t) => {
+    const T = TIERS[t];
+    if (T.pairs) return 'pairs, evening';
+    if (T.derby) return `1 fish, ${T.field} boats`;
+    if (T.days > 1) return `${T.days} days, ${T.field} boats`;
+    return `${T.field} boats`;
+  };
   return `<div class="page">
     <header class="page-h"><button class="btn ghost back" data-act="go" data-to="title">← Title</button><h2>${o.mode === 'free' ? 'Free Fish' : 'Quick Tournament'}</h2></header>
     <fieldset><legend>Lake</legend><div class="chips lakes">${LAKE_IDS.map((id) => chip('lake', id, o.lake, `<b>${LAKES[id].name}</b><small>${LAKES[id].acres}</small>`)).join('')}</div></fieldset>
     <fieldset><legend>Month</legend><div class="chips months">${MONTHS.map((m, i) => chip('month', i + 1, o.month, m.slice(0, 3))).join('')}</div>
       <p class="hint month-hint">${monthHint(o.lake, o.month)}</p></fieldset>
-    ${o.mode === 'quick' ? `<fieldset><legend>Tier</legend><div class="chips">${['club', 'regional', 'championship'].map((t) => chip('tier', t, o.tier, `<b>${TIERS[t].name}</b><small>${TIERS[t].pairs ? 'pairs, evening' : `${TIERS[t].field} boats`}</small>`)).join('')}</div></fieldset>` : `<p class="hint">Statewide limits apply: ${esc(LIMITS_TEXT)}</p>`}
+    ${o.mode === 'quick' ? `<fieldset><legend>Tier</legend><div class="chips">${['club', 'regional', 'finale', 'championship', 'derby'].map((t) => chip('tier', t, o.tier, `<b>${TIERS[t].name}</b><small>${tierSub(t)}</small>`)).join('')}</div></fieldset>` : `<p class="hint">Statewide limits apply: ${esc(LIMITS_TEXT)}</p>`}
     <div class="row center"><button class="btn primary" data-act="startSetup">Go fishing</button></div>
   </div>`;
 };

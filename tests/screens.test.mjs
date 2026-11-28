@@ -1236,4 +1236,44 @@ export const tests = [
       await t.game('setState', { settings: { motion: 'auto' } });
     },
   },
+  {
+    name: 'quick tournament setup exposes finale and derby tiers (W1-S2-12)',
+    async run(t) {
+      await t.page.locator('[data-act="setup"][data-mode="quick"]').click();
+      t.equal((await t.state()).scene, 'setup', 'setup scene');
+      const chips = await t.page.evaluate(() => [...document.querySelectorAll('#scene-setup [data-act="pick"][data-k="tier"]')].map((b) => ({
+        v: b.dataset.v,
+        name: b.querySelector('b')?.textContent || '',
+        sub: b.querySelector('small')?.textContent || '',
+      })));
+      t.equal(chips.map((c) => c.v), ['club', 'regional', 'finale', 'championship', 'derby'], 'all 5 tournament tiers appear in Quick Setup');
+      t.equal(chips.find((c) => c.v === 'finale'), { v: 'finale', name: 'Regional finale', sub: '2 days, 40 boats' }, 'finale chip displays 2-day format sublabel');
+      t.equal(chips.find((c) => c.v === 'derby'), { v: 'derby', name: 'Big-fish derby', sub: '1 fish, 30 boats' }, 'derby chip displays 1-fish format sublabel');
+      await t.checkLayout({ allowScrollY: true });
+
+      // Launch a 2-Day Finale on an arbitrary lake/month (Lake Ouachita, July)
+      await t.page.locator('#scene-setup [data-act="pick"][data-k="lake"][data-v="ouachita"]').click();
+      await t.page.locator('#scene-setup [data-act="pick"][data-k="month"][data-v="7"]').click();
+      await t.page.locator('#scene-setup [data-act="pick"][data-k="tier"][data-v="finale"]').click();
+      await t.shot('03b-w1-s2-12-setup-tiers');
+      await t.page.locator('[data-act="startSetup"]').click();
+      let s = await t.state();
+      t.equal([s.scene, s.event.lake, s.event.month, s.event.tier, s.event.days, s.event.field.length], ['briefing', 'ouachita', 7, 'finale', 2, 39], 'finale launches 2-day 40-boat Quick Tournament on chosen lake/month');
+      t.expect(/Day 1 of 2/.test(await t.page.locator('#scene-briefing').innerText()), 'finale briefing confirms Day 1 of 2');
+
+      // Launch a Big-Fish Derby on an arbitrary lake/month (Lake Hamilton, November)
+      await t.game('scene', 'title');
+      await t.page.locator('[data-act="setup"][data-mode="quick"]').click();
+      await t.page.locator('#scene-setup [data-act="pick"][data-k="lake"][data-v="hamilton"]').click();
+      await t.page.locator('#scene-setup [data-act="pick"][data-k="month"][data-v="11"]').click();
+      await t.page.locator('#scene-setup [data-act="pick"][data-k="tier"][data-v="derby"]').click();
+      await t.page.locator('[data-act="startSetup"]').click();
+      s = await t.state();
+      t.equal([s.scene, s.event.lake, s.event.month, s.event.tier, s.event.days, s.event.field.length], ['briefing', 'hamilton', 11, 'derby', 1, 29], 'derby launches 1-fish 30-boat Quick Tournament on chosen lake/month');
+      t.expect(/One fish wins/i.test(await t.page.locator('#scene-briefing').innerText()), 'derby briefing confirms one-fish-wins format');
+      await t.page.locator('[data-act="launch"]').click();
+      s = await t.state();
+      t.equal([s.scene, s.derived.limits.derby, s.derived.limits.limit], ['map', true, 1], 'derby rules active on launched map');
+    },
+  },
 ];
