@@ -490,20 +490,20 @@ body:not(.scene-fish) .btn-uw { display: none; }
   .chain-node .dam { flex-direction: row; gap: 8px; }
   .shop-row { flex-direction: column; align-items: stretch; }
 }
-body.reduced {
+html.reduced, body.reduced {
   --t-press: 0ms;
   --t-fast: 0ms;
   --t-panel: 0ms;
   --t-panel-exit: 0ms;
   --t-ceremony: 0ms;
 }
-body.reduced *, body.reduced *::before, body.reduced *::after {
+.reduced *, .reduced *::before, .reduced *::after {
   animation: none !important;
   transition-duration: 0ms !important;
   scroll-behavior: auto !important;
 }
-body.reduced *:not(#status):not(#toast) { transform: none !important; }
-body.reduced .btn.action.ph-bite, body.reduced .btn.action.ph-snag-pop { animation: none !important; box-shadow: 0 0 0 3px #14283A, 0 0 0 6px #F6F3EC; }
+.reduced *:not(#status):not(#toast) { transform: none !important; }
+.reduced .btn.action.ph-bite, .reduced .btn.action.ph-snag-pop { animation: none !important; box-shadow: 0 0 0 3px #14283A, 0 0 0 6px #F6F3EC; }
 @media (prefers-reduced-motion: reduce) {
   :root {
     --t-press: 0ms;

@@ -96,6 +96,7 @@ function aboutFactsCard() {
 export function syncPrefs() {
   const S = G.S; const sc = S.scene;
   document.body.className = `scene-${sc}` + (S.ui.reduced ? ' reduced' : '') + (S.settings.textScale >= 1.3 ? ' ts-large' : '') + (document.body.classList.contains('portrait') ? ' portrait' : '') + (document.body.classList.contains('short-land') ? ' short-land' : '');
+  document.documentElement.classList.toggle('reduced', !!S.ui.reduced);
   document.documentElement.dataset.theme = S.ui.theme;
   document.documentElement.style.setProperty('--ts', S.settings.textScale);
 }

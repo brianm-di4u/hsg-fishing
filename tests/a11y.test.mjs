@@ -1975,4 +1975,149 @@ export const tests = [
       await t.game('setState', { settings: { motion: 'auto' } });
     },
   },
+  {
+    name: 'unified 0ms reduced-motion via .reduced class: 0ms tokens, static 3px double-ring halo, static Canvas starburst & DANGER collar, zero 60 rad/s bite jitter (W5-S4-04)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 75, settings: { motion: 'reduced', graphics: 'auto' } });
+
+      // 1. All 4 CSS motion tokens forced to 0ms under .reduced, #status/#toast remain centered, zero running CSS animations
+      const tok = await t.page.evaluate(() => {
+        const rs = getComputedStyle(document.documentElement);
+        const bs = getComputedStyle(document.body);
+        const btn = document.querySelector('#mapbar .btn');
+        return {
+          root: [rs.getPropertyValue('--t-press').trim(), rs.getPropertyValue('--t-fast').trim(), rs.getPropertyValue('--t-panel').trim(), rs.getPropertyValue('--t-ceremony').trim()],
+          body: [bs.getPropertyValue('--t-press').trim(), bs.getPropertyValue('--t-fast').trim(), bs.getPropertyValue('--t-panel').trim(), bs.getPropertyValue('--t-ceremony').trim()],
+          btnDur: btn ? getComputedStyle(btn).transitionDuration : '',
+          runningCssAnimations: document.getAnimations().filter((a) => a.playState === 'running').length,
+        };
+      });
+      t.equal(tok.root, ['0ms', '0ms', '0ms', '0ms'], 'root CSS motion tokens all resolve to 0ms under .reduced');
+      t.equal(tok.body, ['0ms', '0ms', '0ms', '0ms'], 'body CSS motion tokens all resolve to 0ms under .reduced');
+      t.expect(/^(0s)(,\s*0s)*$/.test(tok.btnDur), `all transition durations resolve to 0s under .reduced (${tok.btnDur})`);
+      t.equal(tok.runningCssAnimations, 0, 'zero running CSS animations under .reduced on map');
+
+      // Open #card, #toast.show, and #livewell-drawer: zero running CSS animations and #toast stays centered
+      await t.game('act', 'select', 'h-docks');
+      await t.page.locator('#mapbar [data-act="scan"]').click();
+      const overlayRed = await t.page.evaluate(() => {
+        const toast = document.getElementById('toast');
+        const tr = toast.getBoundingClientRect();
+        return {
+          running: document.getAnimations().filter((a) => a.playState === 'running').length,
+          toastAnim: getComputedStyle(toast).animationName,
+          cardAnim: getComputedStyle(document.getElementById('card')).animationName,
+          toastCentered: Math.abs((tr.left + tr.right) / 2 - innerWidth / 2) <= 12,
+        };
+      });
+      t.equal(overlayRed, { running: 0, toastAnim: 'none', cardAnim: 'none', toastCentered: true }, '#card and #toast run zero animations while preserving #toast centering under .reduced');
+
+      // 2. Fishing BITE! & Snag Pop-Free: static 3px double-ring halo (#14283A inner + #F6F3EC outer), runningCssAnimations:0, static 6-point Strike Coral starburst, zero pulsing rings
+      await fishAt(t, 'h-docks');
+      await waitFor(t, (q) => q.gfx && q.gfx.spot, 15000, '3D spot ready');
+      await t.game('pause');
+      await castTo(t, 0.5, 0.36);
+      await t.game('act', 'forceBite', 'largemouth', 3.5);
+      await t.waitFrames(3);
+      const biteDom = await t.page.evaluate(() => {
+        const act = document.getElementById('action');
+        const cs = getComputedStyle(act);
+        return {
+          anim: cs.animationName,
+          shadow: cs.boxShadow,
+          running: document.getAnimations().filter((a) => a.playState === 'running').length,
+        };
+      });
+      t.equal(biteDom.anim, 'none', '#action.ph-bite disables pulse animation under .reduced');
+      t.expect(/rgb\(20,\s*40,\s*58\)[^,]*3px/.test(biteDom.shadow) && /rgb\(246,\s*243,\s*236\)[^,]*6px/.test(biteDom.shadow), `#action.ph-bite renders static 3px double-ring halo (#14283A + #F6F3EC): ${biteDom.shadow}`);
+      t.equal(biteDom.running, 0, 'runningCssAnimations === 0 during active BITE! under .reduced');
+
+      const bite3dA = (await t.game('act', 'layout')).fishHud.bite;
+      await t.waitFrames(4);
+      const bite3dB = (await t.game('act', 'layout')).fishHud.bite;
+      t.equal([bite3dA.starburstPoints, bite3dA.starburstStatic, bite3dA.ringDrawn, bite3dA.ringRad], [6, true, false, 0], `3D BITE! renders static 6-point Strike Coral starburst with zero pulsing ring (${JSON.stringify(bite3dA)})`);
+      t.equal(bite3dB.starburstOuter, bite3dA.starburstOuter, '3D BITE! starburst radius stays completely static across frames under .reduced');
+      await t.shot('11d-w5-s4-04-reduced-bite', { wait: false });
+
+      // 2D fallback BITE!: zero 60 rad/s lure jitter and zero pulsing bite rings across frames (W5-P-N05)
+      await t.game('setState', { settings: { graphics: '2d' } });
+      await t.waitFrames(2);
+      const bite2dA = (await t.game('act', 'layout')).fishHud.bite;
+      await t.waitFrames(5);
+      const bite2dB = (await t.game('act', 'layout')).fishHud.bite;
+      t.equal([bite2dA.lureJitter, bite2dA.ringDrawn, bite2dA.ringRad, bite2dA.starburstPoints, bite2dA.starburstStatic], [false, false, 0, 6, true], `2D BITE! disables 60 rad/s jitter & pulsing ring, keeping static 6-point starburst (${JSON.stringify(bite2dA)})`);
+      t.equal([bite2dB.lureX, bite2dB.lureY, bite2dB.starburstOuter], [bite2dA.lureX, bite2dA.lureY, bite2dA.starburstOuter], '2D BITE! lure coordinates and starburst stay frozen across frames under .reduced');
+      await t.game('setState', { settings: { graphics: 'auto' } });
+
+      // Snag Pop-Free: static 3px double-ring halo and zero running animations
+      await t.game('setState', { fish: { phase: 'retrieve', bite: null, lureP: { x: 0.5, y: 0.36, depth: 5 } } });
+      await t.game('act', 'forceSnag', 'brush');
+      await t.waitFrames(2);
+      const snagDom = await t.page.evaluate(() => {
+        const act = document.getElementById('action');
+        const cs = getComputedStyle(act);
+        return {
+          cls: act.classList.contains('ph-snag-pop'),
+          anim: cs.animationName,
+          shadow: cs.boxShadow,
+          running: document.getAnimations().filter((a) => a.playState === 'running').length,
+        };
+      });
+      t.equal([snagDom.cls, snagDom.anim, snagDom.running], [true, 'none', 0], 'Snag Pop-Free disables animation under .reduced (runningCssAnimations === 0)');
+      t.expect(/rgb\(20,\s*40,\s*58\)[^,]*3px/.test(snagDom.shadow) && /rgb\(246,\s*243,\s*236\)[^,]*6px/.test(snagDom.shadow), `Snag Pop-Free renders static 3px double-ring halo: ${snagDom.shadow}`);
+
+      // Fight DANGER collar: static glow and zero needle tremor
+      await t.game('setState', { fish: { phase: 'retrieve', snag: null, lureP: { x: 0.5, y: 0.36, depth: 5 } } });
+      await t.game('act', 'forceBite', 'largemouth', 4.0);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { dist: 45, stamina: 0.7, tension: 0.94, surge: 0, surgeT: 99, jumpT: 99 } } });
+      await t.waitFrames(3);
+      const gRed = (await t.game('act', 'layout')).fishHud.gauge;
+      t.equal([gRed.collar, gRed.collarStatic, gRed.tremor], ['danger', true, 0], `Canvas radial gauge renders static DANGER collar glow with zero tremor (${JSON.stringify(gRed)})`);
+      await t.game('resume');
+      await t.game('setState', { settings: { motion: 'auto' } });
+    },
+  },
+  {
+    name: 'unified 0ms reduced-motion via OS prefers-reduced-motion: reduce and instant finishWeigh (W5-S4-04)',
+    reducedMotion: true,
+    viewports: ['desktop'],
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 76 });
+      await fishAt(t, 'h-docks');
+      await t.game('pause');
+      await castTo(t, 0.5, 0.36);
+      await t.game('act', 'forceBite', 'largemouth', 3.0);
+      await t.waitFrames(2);
+      // Even if .reduced class were absent, @media (prefers-reduced-motion: reduce) alone enforces 0ms tokens, static 3px halo, and runningCssAnimations: 0
+      const mqRes = await t.page.evaluate(() => {
+        document.documentElement.classList.remove('reduced');
+        document.body.classList.remove('reduced');
+        const rs = getComputedStyle(document.documentElement);
+        const act = document.getElementById('action');
+        const cs = getComputedStyle(act);
+        const out = {
+          tokens: [rs.getPropertyValue('--t-press').trim(), rs.getPropertyValue('--t-fast').trim(), rs.getPropertyValue('--t-panel').trim(), rs.getPropertyValue('--t-ceremony').trim()],
+          anim: cs.animationName,
+          shadow: cs.boxShadow,
+          running: document.getAnimations().filter((a) => a.playState === 'running').length,
+        };
+        document.documentElement.classList.add('reduced');
+        document.body.classList.add('reduced');
+        return out;
+      });
+      t.equal(mqRes.tokens, ['0ms', '0ms', '0ms', '0ms'], '@media (prefers-reduced-motion: reduce) sets all 4 CSS motion tokens to 0ms');
+      t.equal([mqRes.anim, mqRes.running], ['none', 0], '@media (prefers-reduced-motion: reduce) enforces animation:none and runningCssAnimations:0');
+      t.expect(/rgb\(20,\s*40,\s*58\)[^,]*3px/.test(mqRes.shadow) && /rgb\(246,\s*243,\s*236\)[^,]*6px/.test(mqRes.shadow), `@media (prefers-reduced-motion: reduce) adds static 3px double-ring halo: ${mqRes.shadow}`);
+      await t.game('resume');
+      await t.game('act', 'setHook');
+      await t.game('act', 'land');
+      await waitFor(t, (q) => q.ui.modal === 'catch', 3000, 'catch card opens immediately');
+      t.equal(await t.page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').length), 0, 'catchCard opens with 0 running CSS animations under OS reduced motion');
+      await t.page.locator('#modal [data-act="keep"]').click();
+      await t.game('act', 'endDay');
+      const s = await t.state();
+      t.equal([s.scene, s.ui.wi.done], ['weighin', true], 'instant finishWeigh() preserved under OS prefers-reduced-motion: reduce');
+    },
+  },
 ];

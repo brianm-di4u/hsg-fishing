@@ -233,13 +233,14 @@ export function drawSpot(ctx, R, SR, dt, opts) {
   // lure in water
   if ((F.phase === 'retrieve' || F.phase === 'bite' || F.phase === 'snag' || F.phase === 'back') && F.lureP) {
     let lx = X(F.lureP.x), ly = Y(F.lureP.y);
-    if (F.phase === 'bite') { lx += Math.sin(FX.time * 60) * 3; ly += Math.cos(FX.time * 47) * 2; }
+    const biteJitter = F.phase === 'bite' && !opts.reduced;
+    if (biteJitter) { lx += Math.sin(FX.time * 60) * 3; ly += Math.cos(FX.time * 47) * 2; }
     lureS = { x: lx, y: ly };
     updateLine(FX.line, tip, lureS, F.reel ? 0.7 : 0.25, 0.3);
     drawLine(ctx, FX.line, 'rgba(246,243,236,0.85)', 1.3);
     drawLureDot(ctx, lx, ly, F, F.lureP.depth);
     if (F.fouled) { ctx.strokeStyle = '#5C7A3A'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(lx - 8, ly - 4); ctx.lineTo(lx + 8, ly + 5); ctx.moveTo(lx - 6, ly + 6); ctx.lineTo(lx + 7, ly - 6); ctx.stroke(); }
-    if (F.phase === 'bite') drawBiteCue(ctx, R, lx, ly, 34, 17, 24, false, opts);
+    if (F.phase === 'bite') drawBiteCue(ctx, R, lx, ly, 34, 17, 24, false, opts, biteJitter);
     if (F.phase === 'snag' && F.snag && !F.snag.missed) drawSnagCue(ctx, R, lx, ly, F.snag, opts.reduced);
   }
   // fight
@@ -422,7 +423,7 @@ function drawReleaseCue(ctx, R, x, y, font, stroke, is3D, opts) {
 }
 
 // Unified Strike Coral Canvas BITE! '!' badge with easeOutExpo snap-out ring and angular 6-point Strike Coral starburst (W5-S2-02 / W5-S4-03 / W5-P-N04).
-function drawBiteCue(ctx, R, lx, ly, offsetY, r, fontSize, is3D, opts) {
+function drawBiteCue(ctx, R, lx, ly, offsetY, r, fontSize, is3D, opts, lureJitter = false) {
   const reduced = !!(opts && opts.reduced);
   const dark = !!(G.S && G.S.ui && G.S.ui.theme === 'dark');
   const fill = dark ? '#FF7B6B' : '#F06E5B';
@@ -481,6 +482,9 @@ function drawBiteCue(ctx, R, lx, ly, offsetY, r, fontSize, is3D, opts) {
     starburstPoints: 6,
     starburstOuter: Math.round(starOut * 10) / 10,
     starburstStatic: reduced,
+    lureJitter: !!lureJitter,
+    lureX: Math.round(lx * 10) / 10,
+    lureY: Math.round(ly * 10) / 10,
   };
 }
 
