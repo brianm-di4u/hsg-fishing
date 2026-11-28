@@ -95,7 +95,7 @@ function aboutFactsCard() {
 // ---------- scene switching ----------
 export function syncPrefs() {
   const S = G.S; const sc = S.scene;
-  document.body.className = `scene-${sc}` + (S.ui.reduced ? ' reduced' : '') + (document.body.classList.contains('portrait') ? ' portrait' : '') + (document.body.classList.contains('short-land') ? ' short-land' : '');
+  document.body.className = `scene-${sc}` + (S.ui.reduced ? ' reduced' : '') + (S.settings.textScale >= 1.3 ? ' ts-large' : '') + (document.body.classList.contains('portrait') ? ' portrait' : '') + (document.body.classList.contains('short-land') ? ' short-land' : '');
   document.documentElement.dataset.theme = S.ui.theme;
   document.documentElement.style.setProperty('--ts', S.settings.textScale);
 }
@@ -116,6 +116,7 @@ export function renderScene() {
   if (sc === 'map') { renderMapbar(); renderCard(); }
   if (sc === 'fish') renderFishbar();
   if (sc === 'weighin') paintWeighFish();
+  syncMapStatusOffset();
 }
 function pickFocus(root) { return root && (root.querySelector('[autofocus]') || root.querySelector('.btn.primary') || root.querySelector('button')); }
 export function focusScene() { focusFirst('#scene-' + G.S.scene); }
@@ -259,6 +260,14 @@ R.briefing = () => {
 };
 
 // ---------- HUD ----------
+function fmtClockShort(min) {
+  min = Math.round(min); const h = Math.floor(min / 60) % 24, m = min % 60;
+  const h12 = ((h + 11) % 12) + 1; return `${h12}:${String(m).padStart(2, '0')}${h < 12 ? 'a' : 'p'}`;
+}
+function fmtClockBare(min) {
+  min = Math.round(min); const h = Math.floor(min / 60) % 24, m = min % 60;
+  const h12 = ((h + 11) % 12) + 1; return `${h12}:${String(m).padStart(2, '0')}`;
+}
 export function renderHUD() {
   const S = G.S, D = S.day, E = S.event; if (!D) return;
   const T = TIERS[E.tier];
@@ -267,8 +276,12 @@ export function renderHUD() {
   const sky = SKY[D.weather.sky];
   const left = D.end - D.clock;
   const slack = left - home;
+  const compact = window.innerWidth <= 520;
   const clockEl = $('#hud-clock');
-  clockEl.innerHTML = `<b>${fmtClock(D.clock)}</b><small>${T.free ? `until ${fmtClock(D.end)}` : `in by ${fmtClock(D.end)}`}${home ? ` · ${home}m run` : ''}</small>`;
+  clockEl.innerHTML = compact
+    ? `<b>${fmtClockShort(D.clock)}</b><small>${T.free ? `til ${fmtClockBare(D.end)}` : `in ${fmtClockBare(D.end)}`}${home ? `·${home}m` : ''}</small>`
+    : `<b>${fmtClock(D.clock)}</b><small>${T.free ? `until ${fmtClock(D.end)}` : `in by ${fmtClock(D.end)}`}${home ? ` · ${home}m run` : ''}</small>`;
+  clockEl.setAttribute('aria-label', `${fmtClock(D.clock)}, ${T.free ? 'until' : 'check-in by'} ${fmtClock(D.end)}${home ? `, ${home} minute run home` : ''}`);
   clockEl.classList.toggle('final-hour', !T.free && left <= 60 && slack > 15);
   clockEl.classList.toggle('warn', !T.free && slack <= 15 && slack > 0);
   clockEl.classList.toggle('late', !T.free && slack <= 0);
@@ -279,18 +292,27 @@ export function renderHUD() {
     wellEl.innerHTML = `<span class="hud-well-body"><b>${bag.fish.length ? W(bag.big) : '—'}</b><small>top 3 ~${cutLb} lb</small></span>${wellChev}`;
     wellEl.setAttribute('aria-label', `Livewell: ${bag.fish.length ? W(bag.big) : 'empty'}, derby top-3 pace about ${W(pace.cutTarget)}. Open breakdown.`);
   } else if (T.free) {
-    wellEl.innerHTML = `<span class="hud-well-body"><b>${lm.bass} bass · ${lm.crappie} crappie</b><small>limits 10 / 30</small></span>${wellChev}`;
+    wellEl.innerHTML = compact
+      ? `<span class="hud-well-body"><b>${lm.bass}B · ${lm.crappie}C</b><small>lim 10/30</small></span>${wellChev}`
+      : `<span class="hud-well-body"><b>${lm.bass} bass · ${lm.crappie} crappie</b><small>limits 10 / 30</small></span>${wellChev}`;
     wellEl.setAttribute('aria-label', `Livewell: ${lm.bass} bass, ${lm.crappie} crappie. Open breakdown.`);
   } else if (pace && pace.isDay2) {
     const gap = pace.day1Deficit > 0 ? `−${Math.round(pace.day1Deficit * 10) / 10}lb` : `+${Math.round(pace.day1Lead * 10) / 10}lb`;
-    wellEl.innerHTML = `<span class="hud-well-body"><b>${lm.bass} / ${T.limit} bass</b><small>${fmtWShort(bag.raw)} · D1 #${pace.day1Rank} ${gap}</small></span>${wellChev}`;
+    wellEl.innerHTML = `<span class="hud-well-body"><b>${lm.bass} / ${T.limit} bass</b><small>${fmtWShort(bag.raw)}${compact ? '·' : ' · '}D1 #${pace.day1Rank} ${gap}</small></span>${wellChev}`;
     wellEl.setAttribute('aria-label', `Livewell: ${lm.bass} of ${T.limit} bass, ${W(bag.raw)}. Day 1 ${ord(pace.day1Rank)}, ${pace.day1Deficit > 0 ? W(pace.day1Deficit) + ' behind leader' : 'leading by ' + W(pace.day1Lead)}. Open breakdown.`);
   } else {
     const cutLb = pace ? Math.round(pace.cutTarget) : 0;
-    wellEl.innerHTML = `<span class="hud-well-body"><b>${lm.bass} / ${T.limit} bass</b><small>${fmtWShort(bag.raw)} · cut ~${cutLb}lb</small></span>${wellChev}`;
+    wellEl.innerHTML = `<span class="hud-well-body"><b>${lm.bass} / ${T.limit} bass</b><small>${fmtWShort(bag.raw)}${compact ? '·' : ' · '}cut ~${cutLb}lb</small></span>${wellChev}`;
     wellEl.setAttribute('aria-label', `Livewell: ${lm.bass} of ${T.limit} bass, ${W(bag.raw)}, projected top-${pace ? pace.cutRank : 5} cut about ${pace ? W(pace.cutTarget) : ''}. Open breakdown.`);
   }
-  $('#hud-wx').innerHTML = `<b><span aria-hidden="true">${sky[0]}</span> ${Math.round(airTemp(D.weather, D.clock))}°F</b><small>water ${Math.round(D.weather.water)}° est.</small>`;
+  const wxEl = $('#hud-wx');
+  const air = Math.round(airTemp(D.weather, D.clock));
+  const wtr = Math.round(D.weather.water);
+  wxEl.innerHTML = compact
+    ? `<b><span aria-hidden="true">${sky[0]}</span> ${air}°</b><small>${wtr}° wtr</small>`
+    : `<b><span aria-hidden="true">${sky[0]}</span> ${air}°F</b><small>water ${wtr}° est.</small>`;
+  wxEl.setAttribute('aria-label', `${sky[1]}, air ${air}°F, water ${wtr}°F est.`);
+  wxEl.title = 'Water temperature is a game estimate';
 }
 
 // ---------- map bar and spot card ----------
@@ -448,6 +470,11 @@ export function renderFishbar() {
   els.leave.classList.toggle('urgent', urgent);
   if (els.leave.getAttribute('aria-label') !== mapLabel) els.leave.setAttribute('aria-label', mapLabel);
 }
+export function syncMapStatusOffset() {
+  const el = $('#status');
+  const off = G.S && G.S.scene === 'map' && el && !el.hidden ? Math.ceil(el.getBoundingClientRect().height) + 6 : 0;
+  document.documentElement.style.setProperty('--map-status-off', `${off}px`);
+}
 export function status(text, opts = {}) {
   const el = $('#status');
   const skip = !!(text && opts && opts.skip);
@@ -462,6 +489,7 @@ export function status(text, opts = {}) {
     el.classList.toggle('has-skip', skip);
   }
   el.hidden = !text;
+  syncMapStatusOffset();
 }
 let liveAssertT = 0;
 const politeQueue = [];

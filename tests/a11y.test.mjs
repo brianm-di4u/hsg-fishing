@@ -1647,4 +1647,187 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'mobile HUD compression, 320px #mapbar top-left lake pill, and shallow RELEASE/BITE! #status clamp (W5-P-N04)',
+    async run(t) {
+      const orig = t.page.viewportSize();
+      const measureHudMap = () => t.page.evaluate(() => {
+        const hud = document.getElementById('hud');
+        const hudR = hud.getBoundingClientRect();
+        const help = document.getElementById('btn-help');
+        const helpCs = getComputedStyle(help);
+        const helpR = help.getBoundingClientRect();
+        const soundR = document.getElementById('btn-sound').getBoundingClientRect();
+        const bCs = getComputedStyle(document.querySelector('#hud-well b'));
+        const mb = document.getElementById('mapbar');
+        const mbR = mb.getBoundingClientRect();
+        const ln = mb.querySelector('.lakename');
+        const lnR = ln ? ln.getBoundingClientRect() : null;
+        const st = document.getElementById('status');
+        const stR = st && !st.hidden ? st.getBoundingClientRect() : null;
+        const btns = [...mb.querySelectorAll('.mapbar-btns .btn')].map((b) => {
+          const r = b.getBoundingClientRect();
+          return { txt: b.innerText.replace(/\s+/g, ' ').trim(), x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right) };
+        });
+        return {
+          vw: innerWidth,
+          hudOverflow: hud.scrollWidth > hud.clientWidth + 1,
+          hudScrollW: hud.scrollWidth,
+          hudClientW: hud.clientWidth,
+          hudBottom: Math.round(hudR.bottom),
+          soundRight: Math.round(soundR.right),
+          helpVisible: helpCs.display !== 'none' && helpR.width > 0 && helpR.height > 0,
+          helpW: Math.round(helpR.width),
+          helpH: Math.round(helpR.height),
+          bOverflow: bCs.overflow,
+          bEllipsis: bCs.textOverflow,
+          clockTxt: document.getElementById('hud-clock').innerText.replace(/\s+/g, ' ').trim(),
+          wellTxt: document.getElementById('hud-well').innerText.replace(/\s+/g, ' ').trim(),
+          wxTxt: document.getElementById('hud-wx').innerText.replace(/\s+/g, ' ').trim(),
+          wxAria: document.getElementById('hud-wx').getAttribute('aria-label') || '',
+          mbOverflow: mb.scrollWidth > mb.clientWidth + 1,
+          mbTop: Math.round(mbR.top),
+          mbRight: Math.round(mbR.right),
+          lnR: lnR ? { x: Math.round(lnR.x), y: Math.round(lnR.y), w: Math.round(lnR.width), h: Math.round(lnR.height), right: Math.round(lnR.right), bottom: Math.round(lnR.bottom) } : null,
+          stBottom: stR ? Math.round(stR.bottom) : 0,
+          btns,
+        };
+      });
+
+      const fillFreeWell = async () => {
+        const fish = [
+          ...Array.from({ length: 10 }, () => ({ sp: 'largemouth', w: 2.5, by: 'you' })),
+          ...Array.from({ length: 30 }, () => ({ sp: 'whiteCrappie', w: 1.0, by: 'you' })),
+        ];
+        await t.game('setState', { day: { livewell: fish } });
+        await t.waitFrames(2);
+      };
+
+      try {
+        // 1. Free Fish (10 bass, 30 crappie) on desktop vs <=520px mobile viewports
+        await quick(t, { mode: 'free', lake: 'hamilton', month: 5, hour: 7 * 60 + 6, weather: { sky: 'clear', hi: 65, lo: 55, water: 73 }, seed: 54 });
+        await t.game('act', 'runTo', 'h-channel');
+        await t.game('act', 'finishAnim');
+        await fillFreeWell();
+        let m = await measureHudMap();
+
+        t.equal([m.bOverflow, m.bEllipsis], ['hidden', 'ellipsis'], '.hud-item b applies overflow: hidden and text-overflow: ellipsis');
+        if (t.viewport === 'desktop') {
+          t.expect(/10 bass · 30 crappie/.test(m.wellTxt), `desktop Free Fish keeps full livewell label (${m.wellTxt})`);
+          t.expect(/AM|PM/.test(m.clockTxt), `desktop keeps full AM/PM clock (${m.clockTxt})`);
+          t.expect(/water 73° est\./.test(m.wxTxt), `desktop keeps full water temp label (${m.wxTxt})`);
+          t.expect(m.lnR && m.lnR.y >= m.mbTop - 2, `desktop keeps .lakename inline inside #mapbar (${JSON.stringify(m.lnR)}, mbTop=${m.mbTop})`);
+        } else {
+          // 390x844 @ 100%: compressed Free Fish '10B · 30C', compact clock/weather, #btn-help visible (44x44), top-left .lakename pill below #hud, 3 >=44px #mapbar buttons
+          t.expect(/10B · 30C/.test(m.wellTxt), `390px mobile compresses Free Fish livewell to '10B · 30C' (${m.wellTxt})`);
+          t.expect(/\d:\d\d[ap]/.test(m.clockTxt) && /til \d:\d\d·\dm/.test(m.clockTxt), `390px mobile compresses clock (${m.clockTxt})`);
+          t.expect(/\d+°/.test(m.wxTxt) && !/°F/.test(m.wxTxt) && /73° wtr/.test(m.wxTxt), `390px mobile compresses weather (${m.wxTxt})`);
+          t.expect(/est\./.test(m.wxAria), `mobile #hud-wx aria-label preserves est. (${m.wxAria})`);
+          t.equal(m.helpVisible && m.helpW >= 44 && m.helpH >= 44, true, `390px @ 100% shows 44x44 #btn-help (${m.helpW}x${m.helpH})`);
+          t.expect(!m.hudOverflow && m.soundRight <= m.vw + 1, `390px Free Fish #hud fits with zero overflow (scroll=${m.hudScrollW}/${m.hudClientW}, soundRight=${m.soundRight}/${m.vw})`);
+          t.expect(!!m.lnR && m.lnR.y >= m.hudBottom && m.lnR.bottom < m.mbTop && m.lnR.right < m.vw - 56, `390px .lakename sits as top-left pill below #hud (${JSON.stringify(m.lnR)}, hudBottom=${m.hudBottom}, mbTop=${m.mbTop})`);
+          t.equal(m.btns.length, 3, 'bottom #mapbar has 3 buttons (Spots, Scan, Call it a day)');
+          t.equal(m.btns.every((b) => b.w >= 44 && b.h >= 44 && b.right <= m.vw + 1 && Math.abs(b.y - m.btns[0].y) <= 2), true, `390px #mapbar fits 3 >=44px buttons on 1 row (${JSON.stringify(m.btns)})`);
+          const layMap = await t.game('act', 'layout');
+          const lp = layMap.mapOverlay && layMap.mapOverlay.exclusions && layMap.mapOverlay.exclusions.lakePill;
+          t.expect(!!lp, 'top-left .lakename pill registered in map label exclusions');
+          const ov = lp ? (layMap.mapOverlay.labels || []).filter((l) => !(l.x1 <= lp.x0 || l.x0 >= lp.x1 || l.y1 <= lp.y0 || l.y0 >= lp.y1)) : [];
+          t.equal(ov.length, 0, `zero map labels overlap top-left .lakename pill (${JSON.stringify(ov)})`);
+          await t.shot('08b-w5-p-n04-mobile-hud-map');
+
+          // 360x740 @ 115% textScale: #btn-help still visible (>=44px) with zero HUD overflow
+          await t.page.setViewportSize({ width: 360, height: 740 });
+          await t.game('setState', { settings: { textScale: 1.15 } });
+          await t.waitFrames(3);
+          m = await measureHudMap();
+          t.equal(m.helpVisible && m.helpW >= 44 && m.helpH >= 44, true, `360px @ 115% keeps 44x44 #btn-help visible (${m.helpW}x${m.helpH})`);
+          t.expect(!m.hudOverflow && m.soundRight <= m.vw + 1, `360px @ 115% Free Fish #hud has zero overflow (scroll=${m.hudScrollW}/${m.hudClientW}, soundRight=${m.soundRight}/${m.vw})`);
+
+          // 390x844 @ 130% textScale: #btn-help folds out of #hud (CD-WF5-08) with zero HUD overflow
+          await t.page.setViewportSize({ width: 390, height: 844 });
+          await t.game('setState', { settings: { textScale: 1.3 } });
+          await t.waitFrames(3);
+          m = await measureHudMap();
+          t.equal(m.helpVisible, false, '390px @ 130% folds #btn-help into Pause menu (CD-WF5-08)');
+          t.expect(!m.hudOverflow && m.soundRight <= m.vw + 1, `390px @ 130% #hud has zero overflow (scroll=${m.hudScrollW}/${m.hudClientW}, soundRight=${m.soundRight}/${m.vw})`);
+
+          // 320x568 @ 100%: #btn-help folds out (CD-WF5-08), zero HUD overflow, 3 >=44px #mapbar buttons fit on 1 row
+          await t.page.setViewportSize({ width: 320, height: 568 });
+          await t.game('setState', { settings: { textScale: 1 } });
+          await t.waitFrames(3);
+          m = await measureHudMap();
+          t.equal(m.helpVisible, false, '320px folds #btn-help into Pause menu (CD-WF5-08)');
+          t.expect(!m.hudOverflow && m.soundRight <= m.vw + 1, `320px Free Fish #hud has zero overflow (scroll=${m.hudScrollW}/${m.hudClientW}, soundRight=${m.soundRight}/${m.vw})`);
+          t.expect(!m.mbOverflow && m.btns.every((b) => b.w >= 44 && b.h >= 44 && b.right <= m.vw + 1 && Math.abs(b.y - m.btns[0].y) <= 2), `320px #mapbar fits 3 >=44px buttons on 1 row (${JSON.stringify(m.btns)})`);
+          await t.shot('08c-w5-p-n04-320-freefish');
+
+          // 320x568 Tournament (2-day Finale): compact clock 'in 2:00·Xm', top-left 'Lake Hamilton · day 1/2' pill clears compass, 3 buttons fit on 1 row
+          await quick(t, { lake: 'hamilton', month: 9, tier: 'finale', hour: 7 * 60 + 6, weather: { sky: 'clear', hi: 65, lo: 55, water: 73 }, seed: 55 });
+          await t.game('act', 'runTo', 'h-channel');
+          await t.game('act', 'finishAnim');
+          await t.waitFrames(2);
+          m = await measureHudMap();
+          t.expect(/7:\d\da/.test(m.clockTxt) && /in 2:00·\dm/.test(m.clockTxt), `320px tournament clock uses compact '7:xxa'/'in 2:00·Xm' (${m.clockTxt})`);
+          t.expect(!m.hudOverflow && m.soundRight <= m.vw + 1, `320px tournament #hud fits cleanly (scroll=${m.hudScrollW}/${m.hudClientW})`);
+          t.expect(!!m.lnR && m.lnR.y >= m.hudBottom && m.lnR.right < m.vw - 56, `320px 2-day .lakename pill clears compass (${JSON.stringify(m.lnR)})`);
+          t.expect(m.btns.every((b) => b.w >= 44 && b.h >= 44 && b.right <= m.vw + 1 && Math.abs(b.y - m.btns[0].y) <= 2), `320px tournament #mapbar fits 3 >=44px buttons on 1 row (${JSON.stringify(m.btns)})`);
+
+          // Ch. 1 onboarding with #status visible on scene-map: top-left .lakename shifts cleanly below #status
+          await t.page.setViewportSize({ width: 390, height: 844 });
+          await t.game('setState', { profile: { onboarded: false } });
+          await t.game('newGame', { mode: 'campaign', chapter: 'ch1', seed: 56, start: true });
+          await t.waitFrames(3);
+          m = await measureHudMap();
+          t.expect(m.stBottom > m.hudBottom && m.lnR && m.lnR.y >= m.stBottom, `Ch. 1 onboarding .lakename pill clears map #status (ln.y=${m.lnR && m.lnR.y} >= stBottom=${m.stBottom})`);
+        }
+
+        // 2. Top-edge Canvas RELEASE and BITE! '!' badge clamping below #status (both 3D and 2D fallback)
+        const checkCues = async (modeLabel) => {
+          await t.game('pause');
+          // Shallow top-edge & far-left aim during sweet-spot charge (direct state so RELEASE hits top/edge clamp)
+          await t.game('setState', { fish: { phase: 'aim', lureP: null, bite: null, fight: null, charge: 0.55, aim: { x: 0.5, y: 0.05 } } });
+          await t.waitFrames(2);
+          const stBotAim = await t.page.evaluate(() => Math.ceil(document.getElementById('status').getBoundingClientRect().bottom));
+          let lay = await t.game('act', 'layout');
+          let rel = lay.fishHud && lay.fishHud.release;
+          t.expect(!!rel && rel.cx >= lay.water.x + 28 && rel.cx <= lay.water.x + lay.water.w - 28 && rel.cy >= stBotAim + 24 && rel.cy <= lay.water.y + lay.water.h - 24, `${modeLabel} shallow center RELEASE clamped below #status (${JSON.stringify(rel)}, stBot=${stBotAim}, R=${JSON.stringify(lay.water)})`);
+
+          await t.game('setState', { fish: { phase: 'aim', charge: 0.55, aim: { x: 0.01, y: 0.05 } } });
+          await t.waitFrames(2);
+          lay = await t.game('act', 'layout');
+          rel = lay.fishHud && lay.fishHud.release;
+          t.expect(!!rel && rel.cx >= lay.water.x + 28 && rel.cx <= lay.water.x + lay.water.w - 28 && rel.cy >= stBotAim + 24 && rel.cy <= lay.water.y + lay.water.h - 24, `${modeLabel} shallow edge RELEASE clamped inside X & below #status (${JSON.stringify(rel)})`);
+
+          // Shallow shoreline BITE! '!' badge (center + far-left edge)
+          await t.game('setState', { fish: { phase: 'retrieve', charge: null, lureP: { x: 0.5, y: 0.08, depth: 1.0 } } });
+          await t.game('act', 'forceBite', 'largemouth', 3.5);
+          await t.waitFrames(2);
+          const stBotBite = await t.page.evaluate(() => Math.ceil(document.getElementById('status').getBoundingClientRect().bottom));
+          lay = await t.game('act', 'layout');
+          let bt = lay.fishHud && lay.fishHud.bite;
+          t.expect(!!bt && bt.cx >= lay.water.x + 28 && bt.cx <= lay.water.x + lay.water.w - 28 && bt.cy >= stBotBite + 24 && bt.cy <= lay.water.y + lay.water.h - 24 && (bt.cy - bt.r) > stBotBite, `${modeLabel} shallow BITE! '!' badge clears #status (${JSON.stringify(bt)}, stBot=${stBotBite})`);
+          if (modeLabel === '3D') await t.shot('11b-w5-p-n04-shallow-bite-clamp', { wait: false });
+
+          await t.game('setState', { fish: { lureP: { x: 0.02, y: 0.06, depth: 1.0 } } });
+          await t.waitFrames(2);
+          lay = await t.game('act', 'layout');
+          bt = lay.fishHud && lay.fishHud.bite;
+          t.expect(!!bt && bt.cx >= lay.water.x + 28 && bt.cx <= lay.water.x + lay.water.w - 28 && bt.cy >= stBotBite + 24 && bt.cy <= lay.water.y + lay.water.h - 24, `${modeLabel} far-left shallow BITE! '!' badge stays clamped inside R & below #status (${JSON.stringify(bt)})`);
+        };
+
+        await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 57, settings: { textScale: 1, graphics: 'auto' } });
+        await fishAt(t, 'h-docks');
+        await waitFor(t, (q) => q.gfx && q.gfx.spot, 15000, '3D spot ready');
+        await checkCues('3D');
+
+        await t.game('setState', { settings: { graphics: '2d' } });
+        await t.waitFrames(2);
+        await checkCues('2D');
+      } finally {
+        await t.game('setState', { settings: { textScale: 1, graphics: 'auto' } });
+        await t.game('resume');
+        await t.page.setViewportSize(orig);
+      }
+    },
+  },
 ];

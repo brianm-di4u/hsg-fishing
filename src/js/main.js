@@ -23,7 +23,7 @@ import { shoreTexDebug } from './gfx/props.js';
 const TICK = 1 / 60;
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
-const L = { W: 0, H: 0, dpr: 1, portrait: false, wide: true, shortLand: false, hud: 56, mapBottom: 0, fishbarH: 0, safe: { t: 0, r: 0, b: 0, l: 0 }, view: null, map: null, mapKey: '', R: null, SR: null, pts: [] };
+const L = { W: 0, H: 0, dpr: 1, portrait: false, wide: true, shortLand: false, compactHud: false, hud: 56, mapBottom: 0, fishbarH: 0, safe: { t: 0, r: 0, b: 0, l: 0 }, view: null, map: null, mapKey: '', R: null, SR: null, pts: [] };
 let safeProbe = null;
 const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false, lastPtr: null, uwExpanded: false, mapLabels: [], mapExclusions: null, routePreview: null, mapPins: [], mapLandmarks: [], mapMarkers: [], boatOverlay: null };
 G.paused = false;
@@ -162,6 +162,7 @@ function syncLayout() {
   const safe = readSafeInsets();
   L.safe = safe;
   L.hud = measureBarHeight('hud', 56 + safe.t);
+  ui.syncMapStatusOffset();
   let mapBottom = safe.b;
   if (!L.wide && !L.shortLand) {
     const mbEl = document.getElementById('mapbar');
@@ -215,6 +216,8 @@ function syncLayout() {
 }
 function resize() {
   L.W = window.innerWidth; L.H = window.innerHeight; L.dpr = Math.min(2, window.devicePixelRatio || 1);
+  const prevCompactHud = L.compactHud;
+  L.compactHud = L.W <= 520;
   L.shortLand = L.H <= 460 && L.W > L.H * 1.1;
   L.portrait = !L.shortLand && L.H > L.W * 1.05;
   L.wide = !L.shortLand && L.W >= 900;
@@ -223,6 +226,7 @@ function resize() {
   cv.width = Math.round(L.W * L.dpr); cv.height = Math.round(L.H * L.dpr);
   cv.style.width = L.W + 'px'; cv.style.height = L.H + 'px';
   syncLayout();
+  if (L.compactHud !== prevCompactHud && (G.S.scene === 'map' || G.S.scene === 'fish')) ui.renderHUD();
   if (L.H >= 700) st.uwExpanded = false;
   L.mapKey = '';
 }
@@ -366,6 +370,9 @@ function drawMapScene(dt) {
     return b.width > 0 && b.height > 0 ? { x0: b.x - 4, y0: b.y - 4, x1: b.x + b.width + 4, y1: b.y + b.height + 4 } : null;
   };
   const mapbarBox = domBox('#mapbar'); if (mapbarBox) exclusions.push(mapbarBox);
+  const lakePillRaw = domBox('#mapbar .lakename');
+  const lakePillBox = lakePillRaw && (!mapbarBox || lakePillRaw.y1 < mapbarBox.y0) ? lakePillRaw : null;
+  if (lakePillBox) exclusions.push(lakePillBox);
   const cardBox = domBox('#card'); if (cardBox) exclusions.push(cardBox);
   const statusBox = domBox('#status'); if (statusBox) exclusions.push(statusBox);
   const sp = (p) => v.toS(p.x, p.y);
@@ -697,7 +704,7 @@ function drawMapScene(dt) {
   }
   st.mapPins = pinStates;
   st.mapLabels = placeLabels(labels, pts, exclusions, mapbarBox);
-  st.mapExclusions = { boat: boatBox, compass: compassBox, scale: scaleBox, mapbar: mapbarBox, card: cardBox, status: statusBox, markers: markerBoxes, routePill: routePill ? routePill.box : null };
+  st.mapExclusions = { boat: boatBox, compass: compassBox, scale: scaleBox, mapbar: mapbarBox, lakePill: lakePillBox, card: cardBox, status: statusBox, markers: markerBoxes, routePill: routePill ? routePill.box : null };
   // mid-path route preview pill (drawn on top of pins/lines)
   if (routePill) {
     ctx.save();

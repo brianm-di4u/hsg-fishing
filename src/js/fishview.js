@@ -8,7 +8,7 @@ import { makeLine, updateLine, drawLine } from './line.js';
 import { drawFish } from './art.js';
 import { genAt, isNight } from './sim.js';
 
-export const FX = { ripples: [], drops: [], line: makeLine(), lastPhase: null, time: 0, hud: { bite: null, chevron: null, gauge: null, sonar: null, underwater: null, snagPop: null } };
+export const FX = { ripples: [], drops: [], line: makeLine(), lastPhase: null, time: 0, hud: { release: null, bite: null, chevron: null, gauge: null, sonar: null, underwater: null, snagPop: null } };
 const bgCache = { key: '', cv: null };
 
 const depthCol = (d) => {
@@ -107,7 +107,7 @@ export function drawSpot(ctx, R, SR, dt, opts) {
   const L = getLake(D.lake); const spot = L.spot(F.spot); const sc = sceneFor(spot);
   const gen = genAt(D.gen, D.clock) && spot.type === 'tailrace';
   FX.time += dt;
-  FX.hud.bite = null; FX.hud.chevron = null; FX.hud.gauge = null; FX.hud.sonar = null; FX.hud.underwater = null; FX.hud.snagPop = null;
+  FX.hud.release = null; FX.hud.bite = null; FX.hud.chevron = null; FX.hud.gauge = null; FX.hud.sonar = null; FX.hud.underwater = null; FX.hud.snagPop = null;
   if (opts.overlay) { drawSpotHud(ctx, R, SR, F, sc, opts); return; }
   const X = (x) => R.x + x * R.w, Y = (y) => R.y + y * R.h;
   ctx.drawImage(background(sc, R, opts.dpr, D.month, gen, D.weather.clarity), R.x, R.y, R.w, R.h);
@@ -177,7 +177,7 @@ export function drawSpot(ctx, R, SR, dt, opts) {
     ctx.strokeStyle = F.charge != null ? (ring < sw ? '#F2A541' : '#F6F3EC') : 'rgba(246,243,236,0.8)'; ctx.lineWidth = F.charge != null ? 3 : 2;
     ctx.beginPath(); ctx.arc(ax, ay, rr, 0, 7); ctx.stroke();
     ctx.lineWidth = 2; ctx.strokeStyle = '#F6F3EC'; ctx.beginPath(); ctx.moveTo(ax - 8, ay); ctx.lineTo(ax + 8, ay); ctx.moveTo(ax, ay - 8); ctx.lineTo(ax, ay + 8); ctx.stroke();
-    if (F.charge != null && ring < sw) { ctx.fillStyle = '#F2A541'; ctx.font = '700 13px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('RELEASE', ax, ay - rr - 6); }
+    if (F.charge != null && ring < sw) drawReleaseCue(ctx, R, ax, ay - rr - 6, '700 13px system-ui, sans-serif', false, false, opts);
     FX.line.init = false;
   }
   // flight
@@ -200,7 +200,7 @@ export function drawSpot(ctx, R, SR, dt, opts) {
     drawLine(ctx, FX.line, 'rgba(246,243,236,0.85)', 1.3);
     drawLureDot(ctx, lx, ly, F, F.lureP.depth);
     if (F.fouled) { ctx.strokeStyle = '#5C7A3A'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(lx - 8, ly - 4); ctx.lineTo(lx + 8, ly + 5); ctx.moveTo(lx - 6, ly + 6); ctx.lineTo(lx + 7, ly - 6); ctx.stroke(); }
-    if (F.phase === 'bite') drawBiteCue(ctx, lx, ly, 34, 17, 24, false, opts.reduced);
+    if (F.phase === 'bite') drawBiteCue(ctx, R, lx, ly, 34, 17, 24, false, opts);
     if (F.phase === 'snag' && F.snag && !F.snag.missed) drawSnagCue(ctx, R, lx, ly, F.snag, opts.reduced);
   }
   // fight
@@ -326,13 +326,43 @@ function drawSnagCue(ctx, R, lx, ly, sg, reduced) {
   FX.hud.snagPop = { cx: Math.round(cx), cy: Math.round(cy), frac: Math.round(frac * 100) / 100 };
 }
 
-// Unified Strike Coral Canvas BITE! '!' badge matching #action.ph-bite (#F06E5B light / #FF7B6B dark, #14283A ink, #E85D4A non-text ring/starburst, W5-S2-02 / CD-WF5-03).
-function drawBiteCue(ctx, lx, ly, offsetY, r, fontSize, is3D, reduced) {
+// Live bottom edge of #status pill so shallow shoreline RELEASE / BITE! cues never collide with #status (W5-P-N04).
+function statusFloor(R, opts) {
+  if (opts && typeof opts.statusBottom === 'number') return Math.max(R.y, opts.statusBottom);
+  const el = typeof document !== 'undefined' ? document.getElementById('status') : null;
+  if (!el || el.hidden) return R.y;
+  const b = el.getBoundingClientRect();
+  return b.height > 0 ? Math.max(R.y, Math.ceil(b.bottom)) : R.y;
+}
+function drawReleaseCue(ctx, R, x, y, font, stroke, is3D, opts) {
+  const sBot = statusFloor(R, opts);
+  const maxY = R.y + R.h - 24;
+  const minY = Math.min(maxY, sBot + 24);
+  ctx.save();
+  ctx.font = font;
+  ctx.textAlign = 'center';
+  const padX = Math.max(28, Math.ceil(ctx.measureText('RELEASE').width / 2) + 4);
+  const rx = clamp(x, R.x + padX, R.x + R.w - padX);
+  const ry = clamp(y, minY, maxY);
+  if (stroke) { ctx.strokeStyle = 'rgba(14,34,51,0.8)'; ctx.lineWidth = 3; ctx.strokeText('RELEASE', rx, ry); }
+  ctx.fillStyle = '#F2A541';
+  ctx.fillText('RELEASE', rx, ry);
+  ctx.restore();
+  FX.hud.release = { cx: Math.round(rx), cy: Math.round(ry), statusBottom: Math.round(sBot), is3D };
+}
+
+// Unified Strike Coral Canvas BITE! '!' badge matching #action.ph-bite (#F06E5B light / #FF7B6B dark, #14283A ink, #E85D4A non-text ring/starburst, W5-S2-02 / CD-WF5-03 / W5-P-N04).
+function drawBiteCue(ctx, R, lx, ly, offsetY, r, fontSize, is3D, opts) {
+  const reduced = !!(opts && opts.reduced);
   const dark = !!(G.S && G.S.ui && G.S.ui.theme === 'dark');
   const fill = dark ? '#FF7B6B' : '#F06E5B';
   const ink = '#14283A';
   const stroke = '#E85D4A';
-  const cy = ly - offsetY;
+  const sBot = statusFloor(R, opts);
+  const maxY = R.y + R.h - 24;
+  const minY = Math.min(maxY, sBot + 24);
+  const cx = clamp(lx, R.x + 28, R.x + R.w - 28);
+  const cy = clamp(ly - offsetY, minY, maxY);
   ctx.save();
   // Non-text Strike Coral starburst & ring (#E85D4A strictly for non-text geometry)
   ctx.strokeStyle = stroke;
@@ -350,17 +380,17 @@ function drawBiteCue(ctx, lx, ly, offsetY, r, fontSize, is3D, reduced) {
   ctx.strokeStyle = ink;
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.arc(lx, cy, r, 0, 7);
+  ctx.arc(cx, cy, r, 0, 7);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = ink;
   ctx.font = `900 ${fontSize}px system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('!', lx, cy + 1);
+  ctx.fillText('!', cx, cy + 1);
   ctx.textBaseline = 'alphabetic';
   ctx.restore();
-  FX.hud.bite = { cx: Math.round(lx), cy: Math.round(cy), fill, ink, stroke, is3D };
+  FX.hud.bite = { cx: Math.round(cx), cy: Math.round(cy), r, statusBottom: Math.round(sBot), fill, ink, stroke, is3D };
 }
 
 // The HUD layer over the 3D spot: aim hint, bite cue, snag pop cue, fight arrow, gauge, sonar.
@@ -368,11 +398,12 @@ function drawSpotHud(ctx, R, SR, F, sc, opts) {
   const pr = opts.overlay.project;
   for (const rp of FX.ripples) rp.t += 1; FX.ripples = []; FX.drops = [];
   if (F.phase === 'aim' && F.charge != null && ringAt(F.charge) < sweetSpot()) {
-    const p = pr(F.aim.x, F.aim.y); if (p) { ctx.fillStyle = '#F2A541'; ctx.strokeStyle = 'rgba(14,34,51,0.8)'; ctx.lineWidth = 3; ctx.font = '800 15px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.strokeText('RELEASE', p[0], p[1] - 42); ctx.fillText('RELEASE', p[0], p[1] - 42); }
+    const p = pr(F.aim.x, F.aim.y);
+    if (p) drawReleaseCue(ctx, R, p[0], p[1] - 42, '800 15px system-ui, sans-serif', true, true, opts);
   }
   if (F.phase === 'bite' && F.lureP) {
     const p = pr(F.lureP.x, F.lureP.y, 0);
-    if (p) drawBiteCue(ctx, p[0], p[1], 46, 19, 26, true, opts.reduced);
+    if (p) drawBiteCue(ctx, R, p[0], p[1], 46, 19, 26, true, opts);
   }
   if (F.phase === 'snag' && F.snag && !F.snag.missed && F.lureP) {
     const p = pr(F.lureP.x, F.lureP.y, 0);

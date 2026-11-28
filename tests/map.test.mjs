@@ -56,11 +56,20 @@ export const tests = [
       await t.game('act', 'runTo', 'h-channel');
       await t.game('act', 'finishAnim');
       const hud = await t.page.locator('#hud').innerText();
-      t.expect(/AM|PM/.test(hud), 'clock shown');
-      t.expect(/in by 2:00 PM/.test(hud), 'check-in shown');
-      t.expect(/\dm run/.test(hud), 'run time home shown');
-      t.expect(/0 \/ 5 bass/.test(hud), 'livewell shown');
-      t.expect(/water \d+° est\./.test(hud), 'water temperature labeled as an estimate');
+      if (t.viewport === 'mobile') {
+        t.expect(/\d:\d\d[ap]/.test(hud), `mobile compact clock shown (${hud})`);
+        t.expect(/in 2:00·\dm/.test(hud), `mobile compact check-in & run time shown (${hud})`);
+        t.expect(/0 \/ 5 bass/.test(hud), 'livewell shown');
+        t.expect(/\d+° wtr/.test(hud), `mobile compact water temp shown (${hud})`);
+        const wxAria = await t.page.locator('#hud-wx').getAttribute('aria-label');
+        t.expect(/water \d+°F est\./.test(wxAria || ''), `mobile water temperature aria-label keeps est. (${wxAria})`);
+      } else {
+        t.expect(/AM|PM/.test(hud), 'clock shown');
+        t.expect(/in by 2:00 PM/.test(hud), 'check-in shown');
+        t.expect(/\dm run/.test(hud), 'run time home shown');
+        t.expect(/0 \/ 5 bass/.test(hud), 'livewell shown');
+        t.expect(/water \d+° est\./.test(hud), 'water temperature labeled as an estimate');
+      }
       await t.shot('08-hud');
       await t.checkLayout();
     },

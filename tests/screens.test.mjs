@@ -333,7 +333,13 @@ export const tests = [
       t.expect(!/fictional/i.test(briefTxt) && !/in our sources/i.test(briefTxt), 'Ch. 1 Briefing & Lake Facts omit inline fictional / in our sources footnotes');
       await t.page.locator('#scene-briefing [data-act="launch"]').click();
       await waitFor(t, (q) => q.scene === 'map', 2000, 'Ch. 1 map');
-      t.expect(/water \d+° est\./.test(await t.page.locator('#hud-wx').innerText()), 'HUD keeps clean est. water-temp chip');
+      const wxTxt = await t.page.locator('#hud-wx').innerText();
+      const wxAria = await t.page.locator('#hud-wx').getAttribute('aria-label');
+      if (t.viewport === 'mobile') {
+        t.expect(/\d+° wtr/.test(wxTxt) && /est\./.test(wxAria || ''), `mobile HUD keeps compact water-temp chip & est. aria-label (${wxTxt} / ${wxAria})`);
+      } else {
+        t.expect(/water \d+° est\./.test(wxTxt), 'HUD keeps clean est. water-temp chip');
+      }
       await t.game('act', 'select', 'ramp');
       const rampTxt = await t.page.locator('#card').innerText();
       t.expect(!/fictional/i.test(rampTxt), `Ramp card omits "(fictional ramp)" (${rampTxt})`);
