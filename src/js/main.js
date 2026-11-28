@@ -264,7 +264,7 @@ function tick(dt) {
   if (S.day && S.day.jellyRem > 0 && (S.scene === 'fish' || S.scene === 'map') && !S.ui.modal) {
     S.day.jellyRem = Math.max(0, S.day.jellyRem - dt);
   }
-  if (S.scene === 'map' && S.day && S.day.run) {
+  if (S.scene === 'map' && S.day && S.day.run && !S.ui.modal) {
     const r = S.day.run; r.t += dt / (S.ui.reduced ? 0.15 : r.dur);
     if (r.t >= 1) { r.t = 1; game.finishRun(); stopMotor(); afterAction(); }
   }
@@ -997,6 +997,7 @@ function newGame(o = {}) {
   const S = G.S;
   if (o.seed != null) G.rng.state = o.seed;
   clearCatchTimer();
+  flushInputs();
   dropSpot();
   ui.resetNoteCache();
   ui.clearToast(true);
@@ -1055,7 +1056,7 @@ game.bus.on((type, d) => {
     case 'landed':
       if (S.scene !== 'fish' || !S.fish || S.fish.phase !== 'landed') break;
       sfx.catch(); clearCatchTimer();
-      st.catchT = setTimeout(() => { st.catchT = 0; if (G.S.scene === 'fish' && G.S.fish && G.S.fish.phase === 'landed') ui.catchCard(d); }, S.ui.reduced ? 0 : 350);
+      st.catchT = setTimeout(() => { st.catchT = 0; if (G.S.scene === 'fish' && !G.S.ui.modal && G.S.fish && G.S.fish.phase === 'landed') ui.catchCard(d); }, S.ui.reduced ? 0 : 350);
       ui.announcePolite(`Landed a ${SPECIES[d.sp].name}, ${fmtW(d.w)}.`);
       break;
     case 'snag': sfx.hook(); ui.announce('Snagged! Tap or press Space to pop free.'); if (navigator.vibrate) try { navigator.vibrate(35); } catch (e) { /* ignore */ } break;
@@ -1262,9 +1263,9 @@ function doAct(a, ds = {}) {
     case 'snowDelay': game.journalEvent('snow'); game.snowDelay(); ui.resetNoteCache(); goScene('briefing'); break;
     case 'quit':
       if (!catchLocked() && game.needsQuitConfirm()) { ui.confirmQuitModal(); break; }
-      clearCatchTimer(); dropSpot(); dropMap(); st.glDrawn = ''; S.event = null; S.day = null; S.fish = null; stopAllContinuous(); save(); goScene('title'); break;
+      clearCatchTimer(); flushInputs(); dropSpot(); dropMap(); st.glDrawn = ''; S.event = null; S.day = null; S.fish = null; stopAllContinuous(); save(); goScene('title'); break;
     case 'confirmQuit':
-      clearCatchTimer(); dropSpot(); dropMap(); st.glDrawn = ''; S.event = null; S.day = null; S.fish = null; stopAllContinuous(); ui.closeModal(false); save(); goScene('title'); break;
+      clearCatchTimer(); flushInputs(); dropSpot(); dropMap(); st.glDrawn = ''; S.event = null; S.day = null; S.fish = null; stopAllContinuous(); ui.closeModal(false); save(); goScene('title'); break;
     case 'runTo': if (game.beginRun(ds.id)) { startMotor(); ui.UI.cardFor = null; ui.renderCard(); kick(); } break;
     case 'fishHere': { if (S.scene !== 'map' || !S.day || S.day.done) break; const sp = getLake(S.day.lake).spot(S.day.boat.at); const c = game.canFish(sp.id); if (!c.ok) { ui.toast(c.why); break; } fishing.enterSpot(sp); FX.line.init = false; ui.UI.cardFor = null; st.sel = null; goScene('fish'); break; }
     case 'closeCard': selectPoint(null, false); try { cv.focus({ preventScroll: true }); } catch (e) { /* ignore */ } break;
@@ -1308,7 +1309,7 @@ function doAct(a, ds = {}) {
     case 'lureMenu': if (catchLocked() || !fishing.canSwapLure()) break; ui.lureMenu(); break;
     case 'livewell': if (catchLocked()) break; ui.livewellDrawer(); break;
     case 'pickLure': if (fishing.setLure(ds.id, ds.c)) { ui.patchLureMenu(); ui.renderFishbar(); } break;
-    case 'closeModal': if (S.ui.modal === 'catch' || S.ui.modal === 'stock') break; ui.closeModal(); statusHint(); kick(); break;
+    case 'closeModal': if (S.ui.modal === 'catch' || S.ui.modal === 'stock') break; ui.closeModal(); if (S.scene === 'map' && S.day && S.day.run) startMotor(); statusHint(); kick(); break;
     case 'keep': case 'release': {
       clearCatchTimer();
       const wasOnboarding = onboardingActive();
@@ -1403,6 +1404,7 @@ function rodFrom(px) { const c = L.R.x + L.R.w / 2; fishing.setRod((px - c) / (L
 
 cv.addEventListener('pointerdown', (e) => {
   const S = G.S;
+  if (S.ui.modal) return;
   try { cv.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointers */ }
   if (S.scene === 'map') { mapPick(e.clientX, e.clientY); return; }
   if (S.scene === 'fish') { e.preventDefault(); st.ptr = e.pointerId; pDown(e.clientX, e.clientY, false, e.timeStamp); }
@@ -1426,6 +1428,7 @@ cv.addEventListener('pointerleave', (e) => {
 const up = (e) => {
   if (G.S.scene === 'fish' && st.ptr === e.pointerId) {
     st.ptr = null;
+    if (G.S.ui.modal) return;
     const keepMouse = e.type === 'pointerup' && e.pointerType !== 'touch';
     if (keepMouse && G.S.fish && G.S.fish.phase === 'fight') rodFrom(e.clientX);
     pUp(e.timeStamp, keepMouse);
@@ -1435,6 +1438,7 @@ cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 // Fight Control Bar & action button (multi-touch steering pads + horizontal drag on #action)
 const fishbar = document.getElementById('fishbar');
 fishbar.addEventListener('pointerdown', (e) => {
+  if (G.S.ui.modal) return;
   const pad = e.target.closest('.btn.steer');
   if (pad) {
     e.preventDefault();
@@ -1472,6 +1476,7 @@ const fishbarUp = (e) => {
   if (st.steerPtr === e.pointerId) {
     st.steerPtr = null;
     st.steerDir = 0;
+    if (G.S.ui.modal) return;
     if (G.S.scene === 'fish' && G.S.fish && G.S.fish.phase === 'fight' && !applyNonMouseRod()) fishing.setRod(0);
     ui.renderFishbar();
     return;
@@ -1479,6 +1484,7 @@ const fishbarUp = (e) => {
   if (st.btnPtr === e.pointerId) {
     st.btnPtr = null;
     st.btnDrag = false;
+    if (G.S.ui.modal) return;
     pUp(e.type === 'pointerup' ? e.timeStamp : performance.now(), false);
   }
 };
@@ -1527,7 +1533,7 @@ function buttonDeferSpace() {
 window.addEventListener('keydown', (e) => {
   const S = G.S; const k = e.key;
   if (k === 'Escape') {
-    if (S.ui.modal) { if (S.ui.modal !== 'catch' && S.ui.modal !== 'stock') { ui.closeModal(); statusHint(); kick(); } return; }
+    if (S.ui.modal) { if (S.ui.modal !== 'catch' && S.ui.modal !== 'stock') { ui.closeModal(); if (S.scene === 'map' && S.day && S.day.run) startMotor(); statusHint(); kick(); } return; }
     if (catchLocked()) return;
     if (S.scene === 'map' && ui.UI.cardFor) { selectPoint(null, false); return; }
     if (S.scene === 'fish' && S.fish && ['aim', 'back'].includes(S.fish.phase)) { doAct('leave'); return; }
@@ -1619,6 +1625,7 @@ function snapshot() {
   s.gfx = { mode: GFX.mode, ready: GFX.ready, loading: GFX.loading, plates: PLATE_STATE.ready, scenesReady: PLATE_STATE.scenesReady, fishReady: PLATE_STATE.fishReady, tier: GFX.tier, gpu: GFX.gpu, error: GFX.error, contextLost: !!GFX.contextLost, restores: GFX.restores || 0, map3d: !!(S.day && gl3d()), dbg: mapDebug(), spot: spotDebug(), fish3d: fishDebug(), mem: glMemory(), gpuStats: { ...GPU_STATS }, shared: { models: modelsDebug(), fishTex: fishTexDebug(), lakeRes: lakeResDebug(), shoreTex: shoreTexDebug() } };
   s.audio = audioDebug();
   s.ui.card = ui.UI.cardFor; s.ui.sel = st.sel; s.ui.wi = ui.UI.wi; s.ui.catchPending = !!st.catchT;
+  s.ui.inputs = { ptr: st.ptr != null, btnPtr: st.btnPtr != null, steerPtr: st.steerPtr != null, keysLeft: !!st.keys.left, keysRight: !!st.keys.right, chargeStart: fishing.CHARGE.start != null };
   if (S.day && S.event) {
     const bag = game.playerBag();
     const home = game.runHome();

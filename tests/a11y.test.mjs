@@ -2120,4 +2120,108 @@ export const tests = [
       t.equal([s.scene, s.ui.wi.done], ['weighin', true], 'instant finishWeigh() preserved under OS prefers-reduced-motion: reduce');
     },
   },
+  {
+    name: 'interrupt hygiene: modal pauses boat-run & weigh-in, flushes CHARGE.start/holds, and guards st.catchT (W4-P-N03)',
+    async run(t) {
+      // 1. Opening Pause during an active boat run pauses D.run completely across stepped ticks and resumes cleanly on close
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 84, settings: { motion: 'full' } });
+      await t.game('pause');
+      await t.game('act', 'runTo', 'h-upper');
+      await t.game('step', 10);
+      let s = await t.state();
+      t.expect(!!s.day.run && s.day.run.t > 0 && s.day.run.t < 0.9, `boat run started (t=${s.day.run && s.day.run.t.toFixed(3)})`);
+      await t.page.locator('#btn-menu').click();
+      s = await t.state();
+      t.equal(s.ui.modal, 'pause', 'Pause modal opened mid-boat-run');
+      const runT0 = s.day.run.t;
+      await t.game('step', 120);
+      s = await t.state();
+      t.expect(!!s.day.run && Math.abs(s.day.run.t - runT0) < 1e-6, `D.run stays frozen while Pause modal is open (${runT0.toFixed(3)} -> ${s.day.run && s.day.run.t.toFixed(3)})`);
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+      await t.game('step', 15);
+      s = await t.state();
+      t.expect(!s.day.run || s.day.run.t > runT0 + 0.05, 'D.run advances again after closing Pause');
+      await t.game('act', 'finishAnim');
+
+      // 2. Opening Pause/Tackle Box while charging cast flushes CHARGE.start, F.charge, st.ptr and blocks background pointerup cast
+      await fishAt(t, 'h-upper');
+      const [wx, wy] = await t.game('act', 'toScreen', 0.5, 0.42);
+      await t.page.evaluate(([x, y]) => {
+        document.getElementById('cv').dispatchEvent(new PointerEvent('pointerdown', { pointerId: 77, pointerType: 'mouse', clientX: x, clientY: y, bubbles: true, cancelable: true }));
+      }, [wx, wy]);
+      s = await t.state();
+      t.equal([s.fish.phase, s.fish.charge != null, s.ui.inputs.ptr, s.ui.inputs.chargeStart], ['aim', true, true, true], 'pointerdown on water arms charge, ptr, and CHARGE.start');
+      await t.page.locator('#btn-menu').click();
+      s = await t.state();
+      t.equal([s.ui.modal, s.fish.charge, s.ui.inputs.ptr, s.ui.inputs.chargeStart], ['pause', null, false, false], 'opening Pause flushes F.charge, st.ptr, and CHARGE.start');
+      // Dispatching pointerup behind open Pause must NOT cast
+      await t.page.evaluate(([x, y]) => {
+        document.getElementById('cv').dispatchEvent(new PointerEvent('pointerup', { pointerId: 77, pointerType: 'mouse', clientX: x, clientY: y, bubbles: true, cancelable: true }));
+      }, [wx, wy]);
+      s = await t.state();
+      t.equal([s.fish.phase, s.fish.charge], ['aim', null], 'pointerup while Pause is open does not cast behind modal');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+
+      // Same check with Tackle Box modal while holding Space charge
+      await t.page.focus('#cv');
+      await t.page.keyboard.down(' ');
+      s = await t.state();
+      t.equal([s.fish.charge != null, s.ui.inputs.chargeStart], [true, true], 'Space hold arms CHARGE.start');
+      await t.page.locator('#fishbar [data-act="lureMenu"]').click();
+      s = await t.state();
+      t.equal([s.ui.modal, s.fish.charge, s.ui.inputs.chargeStart], ['tackle', null, false], 'Tackle Box flushes F.charge and CHARGE.start');
+      await t.page.keyboard.up(' ');
+      s = await t.state();
+      t.equal(s.fish.phase, 'aim', 'Space keyup behind Tackle Box does not cast');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+
+      // 3. Keyup while modal is open still clears st.keys so steering never stays latched after closing Pause
+      await hookFish(t, 'largemouth', 3.2);
+      await t.page.focus('#cv');
+      await t.page.keyboard.down('ArrowLeft');
+      s = await t.state();
+      t.equal([s.fish.rod, s.ui.inputs.keysLeft], [-1, true], 'ArrowLeft held in fight');
+      await t.page.locator('#btn-menu').click();
+      s = await t.state();
+      t.equal([s.ui.modal, s.fish.rod, s.ui.inputs.keysLeft], ['pause', 0, false], 'Pause flushes rod and st.keys.left');
+      await t.page.keyboard.up('ArrowLeft');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+      await t.game('step', 3);
+      s = await t.state();
+      t.equal([s.fish.rod, s.ui.inputs.keysLeft], [0, false], 'closing Pause after keyup keeps rod centered with zero latched key');
+
+      // 4. st.catchT callback checks !G.S.ui.modal so a pending landed timer never overwrites an open modal
+      await t.game('resume');
+      await t.page.evaluate(() => {
+        window.__game.act('land');
+        window.__game.setState({ fish: { phase: 'aim' } });
+        document.getElementById('btn-menu').click();
+        window.__game.setState({ fish: { phase: 'landed' } });
+      });
+      await t.page.waitForTimeout(420);
+      s = await t.state();
+      t.equal([s.ui.modal, s.ui.catchPending], ['pause', false], 'st.catchT guards !G.S.ui.modal and refuses to overwrite an open modal');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+      await t.game('act', 'keep');
+
+      // 5. Opening Pause during weigh-in pauses ui.UI.wi LED step ticks until Pause closes
+      await t.game('pause');
+      await t.game('act', 'endDay');
+      s = await t.state();
+      t.equal([s.scene, s.ui.wi && s.ui.wi.done], ['weighin', false], 'weigh-in counting active');
+      await t.page.evaluate(() => { document.getElementById('btn-menu').click(); });
+      s = await t.state();
+      t.equal(s.ui.modal, 'pause', 'Pause modal opened during weigh-in');
+      const wiStep0 = s.ui.wi.step;
+      const wiT0 = s.ui.wi.t;
+      await t.game('step', 90);
+      s = await t.state();
+      t.equal([s.ui.wi.step, s.ui.wi.t, s.ui.wi.done], [wiStep0, wiT0, false], 'weigh-in ui.UI.wi ticks stay frozen while modal is open');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+      await t.game('step', 45);
+      s = await t.state();
+      t.expect(s.ui.wi.step > wiStep0 || s.ui.wi.t > wiT0, `weigh-in resumes ticking after modal closes (step ${wiStep0} -> ${s.ui.wi.step})`);
+      await t.game('resume');
+    },
+  },
 ];
