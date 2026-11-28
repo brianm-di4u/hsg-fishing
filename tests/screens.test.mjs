@@ -857,6 +857,40 @@ export const tests = [
     },
   },
   {
+    name: 'resting badges, decorative borders and the map compass stay off pure Alert Gold #F2A541 (W5-S2-02 follow-up)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 81, settings: { theme: 'light' } });
+      const GOLD = 'rgb(242, 165, 65)', OCHRE = 'rgb(216, 154, 72)';
+      // computed colours of the real classes (rendered off-screen, removed again)
+      const css = await t.page.evaluate(() => {
+        const host = document.createElement('div');
+        host.style.cssText = 'position:fixed;left:-9999px;top:0';
+        host.innerHTML = '<span class="badge r-claim">claim</span><span class="badge new r-new">New species</span><span class="badge cull-tag r-cull">cull</span>'
+          + '<div class="banner r-banner">b</div><div class="endow-card r-endow">e</div><div class="brief-cards"><p class="hook-line r-hook">h</p></div>';
+        document.body.appendChild(host);
+        const g = (c, prop) => getComputedStyle(host.querySelector(c))[prop];
+        const out = { badge: g('.r-claim', 'backgroundColor'), badgeInk: g('.r-claim', 'color'), badgeNew: g('.r-new', 'backgroundColor'), cull: g('.r-cull', 'backgroundColor'),
+          banner: g('.r-banner', 'borderLeftColor'), endow: g('.r-endow', 'borderLeftColor'), hook: g('.r-hook', 'borderLeftColor') };
+        host.remove();
+        return out;
+      });
+      t.equal([css.badge, css.badgeInk, css.badgeNew], [OCHRE, 'rgb(20, 40, 58)', OCHRE], 'resting .badge (claim, Eagle, ribbons) uses muted ochre #D89A48 with #14283A ink (6.2:1), not Alert Gold');
+      t.equal([css.banner, css.endow, css.hook], [OCHRE, OCHRE, OCHRE], 'decorative banner, endowment-card and briefing hook-line rails use ochre, not Alert Gold');
+      t.equal(css.cull, GOLD, 'the cull-warning tag keeps Alert Gold (an active warning)');
+      // the map compass arrow, read back from the canvas pixels
+      const lay = await t.game('act', 'layout');
+      const px = await t.page.evaluate((o) => {
+        const cv = document.getElementById('cv');
+        const k = cv.width / cv.getBoundingClientRect().width;
+        const x = innerWidth - 34 - o.safeR, y = o.hud + 34;
+        const [sx, sy] = o.portrait ? [x + 6, y] : [x, y - 6];
+        const d = cv.getContext('2d').getImageData(Math.round(sx * k), Math.round(sy * k), 1, 1).data;
+        return `rgb(${d[0]}, ${d[1]}, ${d[2]})`;
+      }, { safeR: lay.safe.r || 0, hud: lay.hud, portrait: !!lay.portrait });
+      t.equal(px, OCHRE, `map compass arrow is drawn in resting ochre (${px})`);
+    },
+  },
+  {
     name: 'Results .page.res pavilion reveal and portrait Title angler framing with compact expandable Dock Note (W5-S3-05)',
     async run(t) {
       // 1. Title screen framing

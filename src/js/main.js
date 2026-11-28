@@ -1092,7 +1092,7 @@ function label(text, x, y, fg, bg, fontSz = 12) {
 function compass(x, y, portrait) {
   ctx.save(); ctx.translate(x, y); if (portrait) ctx.rotate(Math.PI / 2);
   ctx.fillStyle = 'rgba(14,34,51,0.75)'; ctx.beginPath(); ctx.arc(0, 0, 20, 0, 7); ctx.fill();
-  ctx.fillStyle = '#F2A541'; ctx.beginPath(); ctx.moveTo(0, -15); ctx.lineTo(6, 2); ctx.lineTo(-6, 2); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#D89A48'; ctx.beginPath(); ctx.moveTo(0, -15); ctx.lineTo(6, 2); ctx.lineTo(-6, 2); ctx.closePath(); ctx.fill(); // resting ochre (CD-WF2-03)
   ctx.restore();
   // the letter stays upright, placed behind the arrow (so a rotated map doesn't turn "N" into "z")
   ctx.fillStyle = '#F6F3EC'; ctx.font = '800 11px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
