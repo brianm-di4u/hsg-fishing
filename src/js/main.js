@@ -1198,10 +1198,12 @@ function doEndDay() {
 }
 function advanceWeigh() {
   const S = G.S, wi = ui.UI.wi, res = S.event.results[S.event.day - 1];
+  const isFree = !!TIERS[S.event.tier].free;
+  const st2 = isFree ? null : game.standings();
   wi.step++;
   if (wi.step <= res.player.fish.length) sfx.tick({ step: wi.step });
-  else if (wi.step === res.player.fish.length + 1) sfx.fanfare();
-  else { wi.done = true; wi.step = 99; const st2 = TIERS[S.event.tier].free ? null : game.standings(); if (st2 && st2.me.rank <= 3) sfx.cheer(); }
+  else if (wi.step === res.player.fish.length + 1) sfx.fanfare({ rank: st2 ? st2.me.rank : null, free: isFree, dq: !!(res.player && res.player.dq) });
+  else { wi.done = true; wi.step = 99; if (st2 && st2.me.rank <= 3) sfx.cheer(); }
   ui.patchWeighin(false); if (wi.done) ui.focusScene();
 }
 function finishWeigh() {
@@ -1563,8 +1565,8 @@ function stockModal() {
 }
 function updateSoundBtn() { const b = document.getElementById('btn-sound'); if (b) { b.setAttribute('aria-label', G.S.settings.sound ? 'Mute sound (M)' : 'Unmute sound (M)'); b.setAttribute('aria-pressed', String(!G.S.settings.sound)); b.classList.toggle('off', !G.S.settings.sound); } }
 updateSoundBtn();
-document.getElementById('btn-menu').addEventListener('click', () => { if (catchLocked()) return; doAct('pause'); });
-document.getElementById('btn-help').addEventListener('click', () => { if (catchLocked()) return; doAct('go', { to: 'help' }); });
+document.getElementById('btn-menu').addEventListener('click', () => { if (catchLocked()) return; sfx.uiBrush(); doAct('pause'); });
+document.getElementById('btn-help').addEventListener('click', () => { if (catchLocked()) return; sfx.uiBrush(); doAct('go', { to: 'help' }); });
 document.getElementById('btn-sound').addEventListener('click', (e) => {
   doAct('mute');
   if (G.S.scene === 'fish' && !G.S.ui.modal && e.detail > 0) {
@@ -1769,9 +1771,9 @@ function buttonDeferSpace() {
 window.addEventListener('keydown', (e) => {
   const S = G.S; const k = e.key;
   if (k === 'Escape') {
-    if (S.ui.modal) { if (S.ui.modal !== 'catch' && S.ui.modal !== 'stock') { ui.closeModal(); syncAmbience(0.50); if (S.scene === 'map' && S.day && S.day.run) startMotor(game.mph()); statusHint(); kick(); } return; }
+    if (S.ui.modal) { if (S.ui.modal !== 'catch' && S.ui.modal !== 'stock') { sfx.uiBrush(); ui.closeModal(); syncAmbience(0.50); if (S.scene === 'map' && S.day && S.day.run) startMotor(game.mph()); statusHint(); kick(); } return; }
     if (catchLocked()) return;
-    if (S.scene === 'map' && ui.UI.cardFor) { selectPoint(null, false); return; }
+    if (S.scene === 'map' && ui.UI.cardFor) { sfx.uiDeny(); selectPoint(null, false); return; }
     if (S.scene === 'fish' && S.fish && ['aim', 'back'].includes(S.fish.phase)) { doAct('leave'); return; }
     if (S.scene === 'map' || S.scene === 'fish') { ui.pauseMenu(); return; }
     if (['help', 'settings', 'journal'].includes(S.scene)) { back(); return; }
@@ -1792,6 +1794,7 @@ window.addEventListener('keydown', (e) => {
         const nextIdx = k === 'Home' ? 0 : k === 'End' ? tabs.length - 1 : (idx + (k === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length;
         const nextTab = tabs[nextIdx];
         ui.UI.journalTab = nextTab.dataset.v;
+        sfx.uiBrush();
         ui.patchJournal();
         try { nextTab.focus({ preventScroll: true }); } catch (err) { /* ignore */ }
         return;
@@ -1807,6 +1810,7 @@ window.addEventListener('keydown', (e) => {
       const i = ids.indexOf(st.sel); const n = (i + (dir === 'left' || dir === 'up' ? -1 : 1) + ids.length) % ids.length;
       const nextId = ids[n];
       if (nextId && nextId.startsWith('lm:') && S.day) game.visitLandmark(S.day.lake, nextId.slice(3));
+      sfx.uiCeramic();
       st.sel = nextId; ui.UI.cardFor = nextId; ui.renderCard(); ui.announcePolite(describeMapPoint(nextId)); kick();
       return;
     }

@@ -829,4 +829,114 @@ export const tests = [
       }
     },
   },
+  {
+    name: 'Weathered Cedar & Brass UI motif, tiered Karplus-Strong acoustic-folk stingers (PB/new-species/podium), solenoid tick, and layered applause (W4-S5-02)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', exact: true }, seed: 131 });
+      // 1. UI material motif coverage: #btn-menu (uiBrush), Escape close (uiBrush), keyboard map arrows (uiCeramic), Escape card close (uiDeny)
+      await t.page.locator('#btn-menu').click();
+      let s = await waitFor(t, (q) => q.audio && q.audio.created && q.audio.state === 'running' && q.ui.modal === 'pause', 3000, 'pause opened via #btn-menu');
+      const expectedInitBuffers = s.audio.convolverActive ? 4 : 3;
+      const brush0 = s.audio.uiCueCounts.uiBrush || 0;
+      t.expect(brush0 >= 1, `#btn-menu fires Field-Guide Page Brush (uiBrush=${brush0})`);
+      await t.page.keyboard.press('Escape');
+      s = await waitFor(t, (q) => q.ui.modal === null, 2000, 'pause closed via Escape');
+      t.expect((s.audio.uiCueCounts.uiBrush || 0) > brush0, 'Escape closing modal fires uiBrush');
+
+      await t.page.focus('#cv');
+      const cer0 = s.audio.uiCueCounts.uiCeramic || 0;
+      await t.page.keyboard.press('ArrowRight');
+      s = await waitFor(t, (q) => !!q.ui.sel, 2000, 'keyboard selected map pin');
+      t.expect((s.audio.uiCueCounts.uiCeramic || 0) > cer0, 'keyboard map pin navigation fires Ceramic Guide Detent (uiCeramic)');
+      const deny0 = s.audio.uiCueCounts.uiDeny || 0;
+      await t.page.keyboard.press('Escape');
+      s = await waitFor(t, (q) => !q.ui.card, 2000, 'Escape closed map card');
+      t.expect((s.audio.uiCueCounts.uiDeny || 0) > deny0, 'Escape closing map card fires Damped Cedar Thud (uiDeny)');
+
+      // 2. Live sfx.catch tiering: New Journal Species -> kicker, repeat small -> panfish, PB -> kicker, repeat solid -> normal, >= 4 lb -> kicker
+      await fishAt(t, 'h-docks');
+      await t.game('pause');
+      const landFish = async (sp, w) => {
+        await castTo(t, 0.5, 0.35);
+        await t.game('act', 'forceBite', sp, w);
+        await t.game('act', 'setHook');
+        await t.game('act', 'land');
+        const stNow = await t.state();
+        await t.game('act', 'release');
+        return stNow;
+      };
+      // First-ever bluegill (0.8 lb) -> new species => kicker celebratory tier
+      s = await landFish('bluegill', 0.8);
+      t.equal(s.audio.stingerInfo.lastCatchTier, 'kicker', 'new Journal species (0.8 lb bluegill) elevates sfx.catch to kicker tier');
+      // Second smaller bluegill (0.6 lb) -> panfish tier
+      s = await landFish('bluegill', 0.6);
+      t.equal(s.audio.stingerInfo.lastCatchTier, 'panfish', 'repeat sub-1.5 lb non-PB fish plays panfish tier');
+      // Third bigger bluegill (1.2 lb) -> Personal Best => kicker tier
+      s = await landFish('bluegill', 1.2);
+      t.equal(s.audio.stingerInfo.lastCatchTier, 'kicker', 'Personal Best (1.2 lb bluegill) elevates sfx.catch to kicker tier');
+      // Pre-log a 3.2 lb largemouth, then catch a 2.4 lb normal bass -> normal tier, then a 5.2 lb kicker -> kicker tier
+      await t.game('setState', { profile: { journal: { species: { largemouth: { n: 2, best: 3.2, lakes: ['hamilton'] } } } } });
+      s = await landFish('largemouth', 2.4);
+      t.equal(s.audio.stingerInfo.lastCatchTier, 'normal', 'repeat 2.4 lb non-PB largemouth plays normal tier');
+      s = await landFish('largemouth', 5.2);
+      t.equal(s.audio.stingerInfo.lastCatchTier, 'kicker', '>= 4 lb kicker bass plays kicker tier');
+
+      // 3. Live podium-rank tiering on weigh-in fanfare + zero per-trigger createBuffer GC
+      await t.game('act', 'keepFish', { sp: 'largemouth', w: 9.5 });
+      await t.game('act', 'keepFish', { sp: 'largemouth', w: 9.2 });
+      await t.game('act', 'keepFish', { sp: 'largemouth', w: 8.8 });
+      await t.game('act', 'endDay');
+      await t.game('step', 60 * 3); // ticks through 3 fish + fanfare + cheer
+      s = await t.state();
+      t.equal(s.audio.stingerInfo.lastFanfareTier, 'champion', '1st-place weigh-in fires champion Karplus-Strong fanfare tier');
+      t.equal(s.audio.bufferAllocs, expectedInitBuffers, 'Karplus-Strong stingers allocate ZERO AudioBuffers after init');
+      await t.game('resume');
+
+      // 4. Offline PCM verification: 3-4 randomized D-major/G-Mixolydian voicings, podium tiers, KS progressive darkening, solenoid tick, layered applause
+      const seenCatchNorm = new Set(), seenCatchKick = new Set(), seenChamp = new Set(), seenPod = new Set(), seenLost = new Set();
+      for (let seed = 1; seed <= 36; seed++) {
+        const cn = await t.game('audioRender', 'catch', 0.85, false, { vol: 0.8, w: 2.4, seed });
+        const ck = await t.game('audioRender', 'catch', 1.0, false, { vol: 0.8, w: 5.5, seed });
+        const fc = await t.game('audioRender', 'fanfare', 1.4, false, { vol: 0.8, rank: 1, seed });
+        const fp = await t.game('audioRender', 'fanfare', 1.4, false, { vol: 0.8, rank: 2, seed });
+        const ls = await t.game('audioRender', 'lost', 0.8, false, { vol: 0.8, seed });
+        seenCatchNorm.add(cn.built.stinger.voicing);
+        seenCatchKick.add(ck.built.stinger.voicing);
+        seenChamp.add(fc.built.stinger.voicing);
+        seenPod.add(fp.built.stinger.voicing);
+        seenLost.add(ls.built.stinger.voicing);
+      }
+      t.expect(seenCatchNorm.size >= 3 && seenCatchKick.size >= 3 && seenChamp.size >= 3 && seenPod.size >= 3 && seenLost.size >= 3,
+        `randomized D-major/G-Mixolydian voicing banks cycle >= 3 voicings (norm=${seenCatchNorm.size}, kick=${seenCatchKick.size}, champ=${seenChamp.size}, pod=${seenPod.size}, lost=${seenLost.size})`);
+
+      // Podium rank tiering: champion (6 notes) > podium (5 notes) > field (4 notes) > dq (2 notes)
+      const f1 = await t.game('audioRender', 'fanfare', 1.5, false, { vol: 1.0, rank: 1, seed: 5 });
+      const f2 = await t.game('audioRender', 'fanfare', 1.5, false, { vol: 1.0, rank: 3, seed: 5 });
+      const f8 = await t.game('audioRender', 'fanfare', 1.5, false, { vol: 1.0, rank: 8, seed: 5 });
+      const fdq = await t.game('audioRender', 'fanfare', 1.2, false, { vol: 1.0, rank: 20, dq: true, seed: 5 });
+      t.equal([f1.built.stinger.tier, f1.built.stinger.notes.length, f2.built.stinger.tier, f2.built.stinger.notes.length, f8.built.stinger.tier, f8.built.stinger.notes.length, fdq.built.stinger.tier, fdq.built.stinger.notes.length],
+        ['champion', 6, 'podium', 5, 'field', 4, 'dq', 2],
+        'fanfare tiers cleanly by podium rank (champion 6 -> podium 5 -> field 4 -> dq 2)');
+
+      // Karplus-Strong progressive high-to-low spectral darkening over plucked string decay
+      const ksLost = await t.game('audioRender', 'lost', 0.7, true, { vol: 0.8, seed: 11 });
+      const ksPcm = decodeWavMono(ksLost.wav);
+      const hfEarly = windowHfRatio(ksPcm.samples, ksPcm.rate, 0.02, 0.09);
+      const hfLate = windowHfRatio(ksPcm.samples, ksPcm.rate, 0.25, 0.50);
+      t.expect(hfEarly > hfLate * 1.15, `Karplus-Strong plucked string shows crisp pick attack darkening into warm tail (hfEarly=${hfEarly.toFixed(4)} -> hfLate=${hfLate.toFixed(4)})`);
+
+      // Two-stage mechanical solenoid tick escalates cleanly & layered applause cheer never clips at full volume
+      const tk1 = await t.game('audioRender', 'tick', 0.25, true, { vol: 0.8, step: 1, seed: 19 });
+      const tk5 = await t.game('audioRender', 'tick', 0.25, true, { vol: 0.8, step: 5, seed: 19 });
+      const hz1 = windowZcrHz(decodeWavMono(tk1.wav).samples, 44100, 0.02, 0.055);
+      const hz5 = windowZcrHz(decodeWavMono(tk5.wav).samples, 44100, 0.02, 0.055);
+      t.expect(hz5 > hz1 * 1.15, `two-stage mechanical solenoid tick escalates pitch per fish (${Math.round(hz1)} Hz -> ${Math.round(hz5)} Hz)`);
+
+      for (const [nm, opt] of [['catch', { w: 6.0 }], ['fanfare', { rank: 1 }], ['lost', {}], ['tick', { step: 5 }], ['cheer', {}]]) {
+        const r = await t.game('audioRender', nm, 1.5, false, { vol: 1.0, ambVol: 1.0, seed: 71, ...opt });
+        t.expect(r && r.clippedSamples === 0 && r.peak > 0.02 && r.peak < 0.90,
+          `${nm} renders cleanly with zero clipping at vol=1.0 (peak=${r && r.peak}, clipped=${r && r.clippedSamples})`);
+      }
+    },
+  },
 ];

@@ -277,7 +277,11 @@ export function keepFish(fish, auto = false) {
 // ---------- journal ----------
 export function logCatch(fish) {
   const S = G.S, J = S.profile.journal;
-  const e = J.species[fish.sp] || (J.species[fish.sp] = { n: 0, best: 0, lakes: [] });
+  const prev = J.species[fish.sp];
+  fish.isNewSpecies = !prev || prev.n === 0;
+  fish.isPB = !fish.isNewSpecies && fish.w > prev.best;
+  fish.isKicker = fish.w >= 4.0;
+  const e = prev || (J.species[fish.sp] = { n: 0, best: 0, lakes: [] });
   e.n++; if (fish.w > e.best) e.best = fish.w; if (!e.lakes.includes(S.day.lake)) e.lakes.push(S.day.lake);
   S.day.caught++;
 }

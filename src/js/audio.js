@@ -48,6 +48,7 @@ let spatialStats = { cueCount: 0, lastCue: null, lastPan: 0, lastDFt: 0, lastLow
 let reelClicks = 0, lastReelPitch = 1, lastReelGain = 1;
 let motorMph = 50, motorTargetHz = 88;
 let dragStats = { pawlCount: 0, pawlQ: 7.0, pawlHz: 0, dangerCount: 0, slackCount: 0, spoolTickCount: 0, lineSingHz: 0, pan: 0 };
+let stingerInfo = { synthesis: 'karplus_strong_modal', lastCatchTier: null, lastCatchVoicing: -1, lastFanfareTier: null, lastFanfareVoicing: -1, lastLostVoicing: -1 };
 let lastUiCue = null, lastCue = null;
 const uiCueCounts = {};
 const cueCounts = {};
@@ -1062,6 +1063,7 @@ export function audioDebug() {
     motorMph,
     motorTargetHz,
     dragInfo: { ...dragStats },
+    stingerInfo: { ...stingerInfo },
     convolverActive: !!(graph && graph.convolver),
     spatial: {
       tier: audioTier,
@@ -1241,6 +1243,107 @@ function buildUiDeny(g, dst, t0, rnd) {
   toneOn(g.ac, dst, t0, 155 * j, 0.07, 'triangle', 0.185, 0.65, 0, 0.003);
   toneOn(g.ac, dst, t0, 128 * j, 0.09, 'triangle', 0.17, 0.62, 0.065, 0.003);
 }
+
+// ---------- Karplus-Strong Plucked Acoustic-Folk String Synth (W4-S5-02, zero createBuffer GC, zero raw square/sawtooth) ----------
+// Models plectrum noise excitation + progressive high-harmonic loop damping + cedar acoustic guitar body resonance.
+function makeCedarBody(a, dst, t0, lpfHz = 4200) {
+  const body = a.createBiquadFilter();
+  body.type = 'peaking';
+  body.frequency.setValueAtTime(215, t0);
+  body.Q.setValueAtTime(1.4, t0);
+  body.gain.setValueAtTime(3.0, t0);
+  const damp = a.createBiquadFilter();
+  damp.type = 'lowpass';
+  damp.frequency.setValueAtTime(lpfHz, t0);
+  damp.Q.setValueAtTime(0.707, t0);
+  body.connect(damp);
+  damp.connect(dst);
+  return body;
+}
+
+function pluckString(g, dst, t0, freq, dur = 0.55, gain = 0.16, bright = 1.0, rnd = Math.random) {
+  const a = g.ac;
+  const f0 = Math.max(80, freq * jit(rnd, 0.004));
+  // Dynamic KS loop-filter lowpass darkening from bright pluck onset -> warm mellow tail
+  const ksLpf = a.createBiquadFilter();
+  ksLpf.type = 'lowpass';
+  ksLpf.frequency.setValueAtTime(clamp(f0 * (5.2 + bright * 2.2), 950, 5800), t0);
+  ksLpf.frequency.exponentialRampToValueAtTime(clamp(f0 * 1.85, 320, 2200), t0 + dur * 0.78);
+  ksLpf.Q.setValueAtTime(0.75, t0);
+  ksLpf.connect(dst);
+
+  // Crisp plectrum / finger-pluck noise excitation burst from shared noise buffer (zero createBuffer GC)
+  const pickFc = clamp(f0 * 4.2, 1600, 4200);
+  noiseOn(g, ksLpf, t0, 0.011, pickFc, gain * 0.52 * bright, 1.9, 0.78, 0, rnd, 'pink', 'bandpass', 0.001);
+
+  // Progressive-damping plucked string partials (k=1..4): higher harmonics damp faster per KS H(z)=0.5(1+z^-1)
+  const harmonics = [
+    [1, 1.00, 1.00],
+    [2, 0.52 * bright, 0.62],
+    [3, 0.27 * bright, 0.38],
+    [4, 0.13 * bright, 0.22],
+  ];
+  for (const [k, amp, dMul] of harmonics) {
+    if (amp < 0.01 || f0 * k > 9000) continue;
+    const o = a.createOscillator();
+    const gn = a.createGain();
+    const pDur = Math.max(0.05, dur * dMul);
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f0 * k * 1.006, t0);
+    o.frequency.exponentialRampToValueAtTime(f0 * k, t0 + 0.016);
+    applyAdsr(gn.gain, t0, gain * amp * 0.72, 0.0025, pDur, 0, 0.012);
+    o.connect(gn);
+    gn.connect(ksLpf);
+    o.start(t0);
+    o.stop(t0 + pDur + 0.03);
+  }
+}
+
+// Randomized D-major / G-Mixolydian acoustic-folk voicing banks (3-4 voicings per tier)
+const CATCH_VOICINGS = Object.freeze({
+  panfish: [
+    [587.33, 739.99],
+    [587.33, 880.0],
+    [392.0, 493.88],
+  ],
+  normal: [
+    [293.66, 369.99, 440.0],
+    [392.0, 493.88, 587.33],
+    [440.0, 587.33, 739.99],
+    [392.0, 523.25, 587.33],
+  ],
+  kicker: [
+    [293.66, 369.99, 440.0, 587.33, 659.25],
+    [196.0, 293.66, 392.0, 493.88, 587.33],
+    [293.66, 440.0, 554.37, 587.33, 739.99],
+    [293.66, 392.0, 493.88, 587.33, 659.25],
+  ],
+});
+const FANFARE_VOICINGS = Object.freeze({
+  champion: [
+    [293.66, 369.99, 440.0, 587.33, 659.25, 739.99],
+    [196.0, 293.66, 392.0, 493.88, 587.33, 783.99],
+    [293.66, 440.0, 493.88, 587.33, 739.99, 880.0],
+  ],
+  podium: [
+    [293.66, 369.99, 440.0, 587.33, 739.99],
+    [392.0, 493.88, 587.33, 659.25, 783.99],
+    [293.66, 392.0, 440.0, 587.33, 659.25],
+  ],
+  field: [
+    [293.66, 369.99, 440.0, 587.33],
+    [392.0, 440.0, 493.88, 587.33],
+    [293.66, 392.0, 440.0, 587.33],
+  ],
+  dq: [
+    [293.66, 220.0],
+  ],
+});
+const LOST_VOICINGS = Object.freeze([
+  [329.63, 220.0],
+  [293.66, 196.0],
+  [392.0, 293.66],
+]);
 
 // Single Baitcaster slipping-drag metallic pawl impulse (2.8-4.4 kHz BPF, Q 7 standard / Q 4.5 Smooth-Drag, +-4% pitch jitter)
 function triggerDragPawl(g, dst, t0, tension, smoothDrag, rnd) {
@@ -1444,15 +1547,15 @@ const CUE_BUILDERS = {
     noiseOn(g, dst, t0, 0.085, 5400 * j, 0.78, 4.2, 0.78, 0, rnd, 'white', 'bandpass', 0.001);
     toneOn(g.ac, dst, t0, 240 * j, 0.16, 'triangle', 0.48, 0.5, 0.004, 0.002);
   },
-  // 13. Lost (thrown / pulled): slack line drop-out + warm muted acoustic downward fifth (330 -> 220 Hz)
+  // 13. Lost (thrown / pulled): slack drop-out + warm muted Karplus-Strong plucked acoustic downward resolve (3 D/G voicings)
   lost: (g, dst, t0, rnd) => {
-    const j = jit(rnd, 0.03);
-    const a = g.ac;
-    const f = a.createBiquadFilter();
-    f.type = 'lowpass'; f.frequency.setValueAtTime(800, t0);
-    f.connect(dst);
-    toneOn(a, f, t0, 330 * j, 0.18, 'triangle', 0.20, 0.98, 0, 0.008);
-    toneOn(a, f, t0, 220 * j, 0.32, 'triangle', 0.22, 0.96, 0.14, 0.01);
+    const idx = Math.floor(rnd() * LOST_VOICINGS.length) % LOST_VOICINGS.length;
+    const notes = LOST_VOICINGS[idx];
+    const body = makeCedarBody(g.ac, dst, t0, 950);
+    pluckString(g, body, t0, notes[0], 0.24, 0.16, 0.55, rnd);
+    pluckString(g, body, t0 + 0.15, notes[1], 0.42, 0.17, 0.45, rnd);
+    if (g.isLive) stingerInfo.lastLostVoicing = idx;
+    return { tier: 'lost', voicing: idx, notes };
   },
   // 14. Snag: dead-stop wood/rock clunk + crisp 0.9 s Pop-Free cue pulse
   snag: (g, dst, t0, rnd) => {
@@ -1487,19 +1590,31 @@ const CUE_BUILDERS = {
     toneOn(g.ac, dst, t0, 480 * j, 0.065, 'sine', 0.25, 1.9, 0, 0.003);
     noiseOn(g, dst, t0, 0.03, 1450 * j, 0.20, 2.6, 0.85, 0.025, rnd, 'white', 'bandpass', 0.002);
   },
-  // 19. Catch: landing net water-slosh + size-scaled warm acoustic plucked triad (D-major / major-9th for >= 4 lb)
+  // 19. Catch: landing net water-slosh + tiered Karplus-Strong acoustic-folk pluck (panfish / normal / kicker-PB-newSpecies, 3-4 D-major/G-Mixolydian voicings)
   catch: (g, dst, t0, rnd, opt = {}) => {
-    const w = (opt && opt.w) || 2.5;
-    noiseOn(g, dst, t0, 0.22, 850, 0.18, 1.0, 0.5, 0, rnd, 'pink', 'bandpass', 0.012);
-    const notes = w >= 4.0
-      ? [293.66, 369.99, 440.0, 587.33, 659.25] // D major-9th swell for kickers/trophies
-      : w < 1.5
-        ? [587.33, 739.99]                      // light 2-note pluck for panfish
-        : [440.0, 554.37, 659.25];              // warm triad for solid bass
+    const o = opt && typeof opt === 'object' ? opt : {};
+    const w = typeof o.w === 'number' && Number.isFinite(o.w) ? o.w : 2.5;
+    const isKicker = !!(w >= 4.0 || o.isKicker || o.isPB || o.isNewSpecies);
+    const tier = isKicker ? 'kicker' : (w < 1.5 ? 'panfish' : 'normal');
+    const bank = CATCH_VOICINGS[tier];
+    const idx = Math.floor(rnd() * bank.length) % bank.length;
+    const notes = bank[idx];
+    noiseOn(g, dst, t0, 0.22, 850, 0.16, 1.0, 0.5, 0, rnd, 'pink', 'bandpass', 0.012);
+    const body = makeCedarBody(g.ac, dst, t0, isKicker ? 4800 : 3800);
+    const step = isKicker ? 0.072 : tier === 'panfish' ? 0.082 : 0.078;
     notes.forEach((f, i) => {
-      toneOn(g.ac, dst, t0, f, 0.28 + i * 0.04, 'triangle', 0.16, 1.0, 0.04 + i * 0.085, 0.005);
-      toneOn(g.ac, dst, t0, f * 2, 0.14, 'sine', 0.045, 1.0, 0.04 + i * 0.085, 0.004);
+      const dtNote = 0.038 + i * step * jit(rnd, 0.05);
+      pluckString(g, body, t0 + dtNote, f, 0.42 + i * 0.055, isKicker ? 0.155 : 0.145, isKicker ? 1.05 : 0.88, rnd);
     });
+    if (isKicker) {
+      // Restrained acoustic harmonic chime on kicker / PB / new Journal species
+      toneOn(g.ac, dst, t0 + 0.038 + (notes.length - 1) * step, notes[notes.length - 1] * 2, 0.34, 'sine', 0.045, 1.0, 0, 0.008);
+    }
+    if (g.isLive) {
+      stingerInfo.lastCatchTier = tier;
+      stingerInfo.lastCatchVoicing = idx;
+    }
+    return { tier, voicing: idx, notes };
   },
   // 20a. Livewell keep: lid wood-thump + interior water plop
   livewellKeep: (g, dst, t0, rnd) => {
@@ -1581,26 +1696,57 @@ const CUE_BUILDERS = {
       toneOn(a, f, t0 + 0.54, 780 * det, 0.68, 'triangle', 0.125, 0.654, 0, 0.04);
     }
   },
-  // 28a. Weigh-in LED relay tick: escalating mechanical solenoid clack (1100 -> 1480 Hz per fish)
+  // 28a. Weigh-in LED relay tick: two-stage mechanical solenoid clack (coil pull + flap drop +14 ms, escalating 1100 -> 1575 Hz)
   tick: (g, dst, t0, rnd, opt = {}) => {
+    const j = jit(rnd, 0.02);
     const step = clamp((opt && opt.step) || 1, 1, 6);
-    const hz = 1100 + (step - 1) * 95;
-    toneOn(g.ac, dst, t0, hz, 0.032, 'triangle', 0.24, 0.92, 0, 0.0015);
-    noiseOn(g, dst, t0, 0.018, hz * 1.4, 0.18, 3.8, 0.85, 0, rnd, 'white', 'bandpass', 0.001);
+    const hz = (1100 + (step - 1) * 95) * j;
+    // Stage 1: solenoid armature pull
+    toneOn(g.ac, dst, t0, hz, 0.026, 'triangle', 0.22, 0.92, 0, 0.0012);
+    noiseOn(g, dst, t0, 0.014, hz * 1.45, 0.18, 4.0, 0.85, 0, rnd, 'white', 'bandpass', 0.001);
+    // Stage 2: brass flap settle click (+14 ms)
+    toneOn(g.ac, dst, t0 + 0.014, hz * 0.78, 0.022, 'triangle', 0.14, 0.88, 0, 0.0012);
+    noiseOn(g, dst, t0 + 0.014, 0.012, hz * 1.15, 0.11, 3.2, 0.82, 0, rnd, 'pink', 'bandpass', 0.001);
   },
-  // 28b. Weigh-in fanfare: warm acoustic/brass 5-note reveal fanfare
-  fanfare: (g, dst, t0, rnd) => {
-    [392, 523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
-      toneOn(g.ac, dst, t0, f, 0.34 + i * 0.03, 'triangle', 0.18, 1.0, i * 0.115, 0.006);
-      toneOn(g.ac, dst, t0, f * 0.5, 0.28, 'sine', 0.09, 1.0, i * 0.115, 0.008);
+  // 28b. Weigh-in fanfare: podium-rank-tiered Karplus-Strong acoustic-folk stinger (3 D-major/G-Mixolydian voicings per tier)
+  fanfare: (g, dst, t0, rnd, opt = {}) => {
+    const o = opt && typeof opt === 'object' ? opt : {};
+    const rank = typeof o.rank === 'number' && Number.isFinite(o.rank) ? o.rank : null;
+    const tier = o.dq ? 'dq' : rank === 1 ? 'champion' : (rank === 2 || rank === 3) ? 'podium' : (rank == null && !o.free ? 'podium' : 'field');
+    const bank = FANFARE_VOICINGS[tier];
+    const idx = Math.floor(rnd() * bank.length) % bank.length;
+    const notes = bank[idx];
+    const body = makeCedarBody(g.ac, dst, t0, tier === 'dq' ? 1200 : 4800);
+    const spacing = tier === 'champion' ? 0.095 : tier === 'podium' ? 0.10 : 0.105;
+    notes.forEach((f, i) => {
+      const at = t0 + i * spacing * jit(rnd, 0.04);
+      pluckString(g, body, at, f, 0.52 + i * 0.05, tier === 'dq' ? 0.14 : 0.165, tier === 'champion' ? 1.1 : 0.95, rnd);
+      // Warm low acoustic bass/brass pad root on champion & podium milestones
+      if ((tier === 'champion' || tier === 'podium') && (i === 0 || i === notes.length - 1)) {
+        toneOn(g.ac, body, at, f * 0.5, 0.56, 'sine', tier === 'champion' ? 0.12 : 0.085, 1.0, 0, 0.025);
+      }
     });
-    noiseOn(g, dst, t0, 1.1, 1650, 0.12, 0.6, 0.7, 0.48, rnd, 'pink', 'bandpass', 0.05);
+    if (tier === 'champion' || tier === 'podium') {
+      noiseOn(g, dst, t0, 1.05, 1550, tier === 'champion' ? 0.13 : 0.09, 0.65, 0.78, 0.45, rnd, 'pink', 'bandpass', 0.08);
+    }
+    if (g.isLive) {
+      stingerInfo.lastFanfareTier = tier;
+      stingerInfo.lastFanfareVoicing = idx;
+    }
+    return { tier, voicing: idx, notes };
   },
-  // 28c. Weigh-in applause/cheer: multi-band layered warm crowd swell
+  // 28c. Weigh-in applause/cheer: multi-band layered warm dusk pavilion crowd swell + staggered organic handclap bursts
   cheer: (g, dst, t0, rnd) => {
-    noiseOn(g, dst, t0, 1.35, 720, 0.16, 0.6, 0.85, 0, rnd, 'pink', 'bandpass', 0.06);
-    noiseOn(g, dst, t0, 1.40, 1550, 0.18, 0.55, 0.82, 0.04, rnd, 'pink', 'bandpass', 0.07);
-    noiseOn(g, dst, t0, 1.25, 2750, 0.11, 0.7, 0.78, 0.08, rnd, 'white', 'bandpass', 0.08);
+    noiseOn(g, dst, t0, 1.35, 720, 0.15, 0.6, 0.85, 0, rnd, 'pink', 'bandpass', 0.07);
+    noiseOn(g, dst, t0, 1.40, 1550, 0.16, 0.55, 0.82, 0.04, rnd, 'pink', 'bandpass', 0.08);
+    noiseOn(g, dst, t0, 1.25, 2650, 0.10, 0.7, 0.78, 0.08, rnd, 'white', 'bandpass', 0.09);
+    // Layered staggered handclap transients across stereo field
+    for (let i = 0; i < 10; i++) {
+      const dly = 0.06 + i * 0.095 + rnd() * 0.04;
+      const env = Math.sin(((i + 0.5) / 10) * Math.PI);
+      const fc = 1150 + rnd() * 1350;
+      noiseOn(g, dst, t0 + dly, 0.032, fc, 0.095 * (0.45 + 0.55 * env), 2.1, 0.85, 0, rnd, 'pink', 'bandpass', 0.002);
+    }
   },
   // 29a. Regional sighting — Winter bald eagle: distant airy downward raptor cry (3100 -> 2150 Hz FM sine)
   eagle: (g, dst, t0, rnd) => {
@@ -2109,6 +2255,7 @@ export async function audioRender(name, seconds = 2, wantWav = false, opt = {}) 
   const t0 = 0.02;
   let spUsed = null;
   let ambBuilt = null;
+  let stingerMeta = null;
   if (cueName === 'mix') {
     const list = Array.isArray(opt.cues) && opt.cues.length ? opt.cues : ['fanfare', 'cheer', 'bite', 'splash'];
     if (opt.ambience && AMBIENCE_PRESETS[opt.ambience]) {
@@ -2162,7 +2309,8 @@ export async function audioRender(name, seconds = 2, wantWav = false, opt = {}) 
   } else {
     const routed = spatializeDst(offGraph, busFor(offGraph, cueName), t0, cueName, opt);
     spUsed = routed.sp;
-    CUE_BUILDERS[cueName](offGraph, routed.dst, t0, rnd, opt);
+    const meta = CUE_BUILDERS[cueName](offGraph, routed.dst, t0, rnd, opt);
+    if (meta && typeof meta === 'object') stingerMeta = meta;
   }
   const buf = await oc.startRendering();
   const L = buf.getChannelData(0), R = buf.getChannelData(1), n = L.length;
@@ -2218,6 +2366,7 @@ export async function audioRender(name, seconds = 2, wantWav = false, opt = {}) 
       rate,
       limiter: true,
       sharedBuffers: 3,
+      ...(stingerMeta ? { stinger: stingerMeta } : {}),
       ...(ambBuilt ? {
         ambience: {
           mode: ambBuilt.mode,
