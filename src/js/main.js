@@ -41,7 +41,7 @@ setContextHooks({
 });
 applySettings();
 resize();
-window.addEventListener('resize', () => { resize(); resizeGL(); ui.renderScene(); kick(); });
+window.addEventListener('resize', () => { resize(); resizeGL(); kick(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) onBackground(false, true); else onForeground(); });
 window.addEventListener('pagehide', () => onBackground(true, true));
 window.addEventListener('pageshow', () => onForeground());
@@ -49,8 +49,8 @@ window.addEventListener('blur', () => onBackground(false, false));
 window.addEventListener('focus', () => onForeground());
 document.addEventListener('pointerdown', (e) => { st.kbdFocus = false; if (e.pointerType) st.lastPtr = e.pointerType; if (!document.hidden) { if (st.hidden) onForeground(); else resumeAudio(); } }, true);
 window.addEventListener('keydown', (e) => { if (e.key === 'Tab') st.kbdFocus = true; if (!document.hidden) { if (st.hidden) onForeground(); else resumeAudio(); } }, true);
-mq && mq.addEventListener && mq.addEventListener('change', () => { applySettings(); ui.renderScene(); kick(); });
-mqDark && mqDark.addEventListener && mqDark.addEventListener('change', () => { applySettings(); ui.renderScene(); });
+mq && mq.addEventListener && mq.addEventListener('change', () => { applySettings(); if (G.S.scene === 'settings') ui.patchSettings(); else ui.syncPrefs(); kick(); });
+mqDark && mqDark.addEventListener && mqDark.addEventListener('change', () => { applySettings(); if (G.S.scene === 'settings') ui.patchSettings(); else ui.syncPrefs(); });
 ui.renderScene();
 kick();
 // three.js and scene backdrops load after first paint; the 1.38 MB species plate pack defers until leaving Title or idle settle (W3-S4-03)
@@ -59,10 +59,7 @@ function ensureFishPlates() {
   if (fishIdleTimer) { clearTimeout(fishIdleTimer); fishIdleTimer = 0; }
   if (PLATE_STATE.fishReady || PLATE_STATE.fishLoading) return;
   loadFishPlates().then(() => {
-    if (['journal', 'weighin', 'results', 'campaign'].includes(G.S.scene)) {
-      ui.renderScene();
-      if (G.S.scene === 'journal') ui.paintJournal();
-    }
+    if (G.S.scene === 'journal' || G.S.scene === 'weighin') ui.paintJournal();
     kick();
   });
 }
@@ -872,6 +869,7 @@ function newGame(o = {}) {
   if (o.seed != null) G.rng.state = o.seed;
   clearCatchTimer();
   dropSpot();
+  ui.resetNoteCache();
   ui.clearToast(true);
   ui.closeModal(false); S.fish = null; st.sel = null; ui.UI.cardFor = null; ui.UI.wi = null; S.resume = null;
   game.startEvent({ mode: o.mode, chapter: o.mode === 'campaign' ? (o.chapter || 'ch1') : o.chapter, lake: o.lake, month: o.month, tier: o.tier, seed: o.seed, weather: o.weather, hour: o.hour });
@@ -1105,7 +1103,7 @@ function doAct(a, ds = {}) {
     case 'go': if (catchLocked()) break; goScene(ds.to); break;
     case 'back': back(); break;
     case 'setup': ui.UI.setup = { mode: ds.mode, lake: 'hamilton', month: 5, tier: 'regional', ...(ui.UI.setup && ui.UI.setup.mode === ds.mode ? ui.UI.setup : {}) }; ui.UI.setup.mode = ds.mode; goScene('setup'); break;
-    case 'pick': ui.UI.setup[ds.k] = ds.k === 'month' ? +ds.v : ds.v; ui.renderScene(); break;
+    case 'pick': ui.UI.setup[ds.k] = ds.k === 'month' ? +ds.v : ds.v; ui.patchSetup(); break;
     case 'startSetup': { const o = ui.UI.setup; newGame({ mode: o.mode, lake: o.lake, month: o.month, tier: o.tier }); break; }
     case 'play': newGame({ mode: 'campaign', chapter: ds.ch }); break;
     case 'resume': {
@@ -1119,7 +1117,7 @@ function doAct(a, ds = {}) {
       break;
     }
     case 'launch': launch(); break;
-    case 'snowDelay': game.journalEvent('snow'); game.snowDelay(); goScene('briefing'); break;
+    case 'snowDelay': game.journalEvent('snow'); game.snowDelay(); ui.resetNoteCache(); goScene('briefing'); break;
     case 'quit': clearCatchTimer(); dropSpot(); dropMap(); st.glDrawn = ''; S.event = null; S.day = null; S.fish = null; stopAllContinuous(); save(); goScene('title'); break;
     case 'runTo': if (game.beginRun(ds.id)) { startMotor(); ui.UI.cardFor = null; ui.renderCard(); kick(); } break;
     case 'fishHere': { if (S.scene !== 'map' || !S.day || S.day.done) break; const sp = getLake(S.day.lake).spot(S.day.boat.at); const c = game.canFish(sp.id); if (!c.ok) { ui.toast(c.why); break; } fishing.enterSpot(sp); FX.line.init = false; ui.UI.cardFor = null; st.sel = null; goScene('fish'); break; }
@@ -1173,13 +1171,13 @@ function doAct(a, ds = {}) {
     case 'nextDay': game.nextDay(); ui.UI.wi = null; goScene('briefing'); break;
     case 'finish': { const o = game.finishEvent(); goScene('results'); if (o.champion || o.rank === 1) sfx.cheer(); if (o.stockChoice) stockModal(); break; }
     case 'again': { const E = S.event; newGame({ mode: E.kind, lake: E.lake, month: E.month, tier: E.tier }); break; }
-    case 'buy': if (game.buy(ds.id)) ui.toast('Bought!'); ui.renderScene(); break;
+    case 'buy': if (game.buy(ds.id)) ui.toast('Bought!'); ui.patchShop(); break;
     case 'stock': game.stock(ds.v === 'yes'); ui.closeModal(false); ui.renderScene(); ui.focusScene(); ui.toast(ds.v === 'yes' ? 'Thanks: more stripers for Lake Ouachita.' : 'You kept the money.'); break;
-    case 'jtab': ui.UI.journalTab = ds.v; ui.renderScene(); ui.paintJournal(); break;
+    case 'jtab': ui.UI.journalTab = ds.v; ui.patchJournal(); break;
     case 'set': {
       const s = S.settings; const k = ds.k;
       if (ds.v == null) s[k] = !s[k]; else s[k] = k === 'textScale' ? +ds.v : ds.v;
-      applySettings(); save(); ui.renderScene(); L.mapKey = ''; kick(); break;
+      applySettings(); save(); ui.patchSettings(); updateSoundBtn(); L.mapKey = ''; kick(); break;
     }
     case 'pause': if (catchLocked()) break; ui.pauseMenu(); break;
     case 'mute': S.settings.sound = !S.settings.sound; applySettings(); save(); ui.toast(S.settings.sound ? 'Sound on' : 'Sound off'); updateSoundBtn(); break;
@@ -1624,7 +1622,7 @@ window.__game = {
         return !!PLATES[spId];
       }
       case 'revealAll': for (const id in S.day.spots) S.day.spots[id].revealed = true; return true;
-      case 'clear': if (st._heldPlates) { for (const k in st._heldPlates) { PLATES[k] = st._heldPlates[k]; delete st._heldPlates[k]; } } clearCatchTimer(); dropSpot(); dropMap(); st.glDrawn = ''; st.hidden = false; st.hiddenAt = 0; try { localStorage.clear(); } catch (e) { /* ignore */ } G.newerSave = false; G.S = freshState(); applySettings(); goScene('title'); return true;
+      case 'clear': if (st._heldPlates) { for (const k in st._heldPlates) { PLATES[k] = st._heldPlates[k]; delete st._heldPlates[k]; } } clearCatchTimer(); dropSpot(); dropMap(); st.glDrawn = ''; st.hidden = false; st.hiddenAt = 0; try { localStorage.clear(); } catch (e) { /* ignore */ } G.newerSave = false; G.S = freshState(); ui.resetNoteCache(); applySettings(); goScene('title'); return true;
       default: throw new Error('unknown act ' + name);
     }
   },

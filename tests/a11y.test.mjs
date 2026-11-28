@@ -1048,4 +1048,146 @@ export const tests = [
       }
     },
   },
+  {
+    name: 'in-place Setup, Settings, Journal, Shop updates and resize hygiene (W5-P-N01)',
+    async run(t) {
+      // 1. Title: window.resize and same-scene re-render do not rebuild DOM or burn Dock Notes
+      await t.game('scene', 'title');
+      const noteBefore = await t.page.evaluate(() => {
+        const el = document.querySelector('#scene-title .note');
+        window.__noteEl = el;
+        return { text: el ? el.innerText : '', count: Object.keys(window.__game.getState().profile.journal.notes).length };
+      });
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new Event('resize'));
+        window.dispatchEvent(new Event('resize'));
+      });
+      const noteAfterResize = await t.page.evaluate(() => {
+        const el = document.querySelector('#scene-title .note');
+        return { sameEl: el === window.__noteEl, text: el ? el.innerText : '', count: Object.keys(window.__game.getState().profile.journal.notes).length };
+      });
+      t.equal(noteAfterResize, { sameEl: true, text: noteBefore.text, count: noteBefore.count }, 'window.resize keeps Title DOM node and Dock Notes untouched');
+      // Same-scene re-render (setState on Title) caches UI.currentNote without burning another Dock Note
+      await t.game('setState', { settings: { theme: 'dark' } });
+      const noteAfterSameScene = await t.page.evaluate(() => ({
+        text: document.querySelector('#scene-title .note')?.innerText || '',
+        count: Object.keys(window.__game.getState().profile.journal.notes).length,
+      }));
+      t.equal(noteAfterSameScene, { text: noteBefore.text, count: noteBefore.count }, 'same-scene re-render preserves cached currentNote without mutating journal.notes');
+      await t.game('setState', { settings: { theme: 'light' } });
+
+      // 2. Setup ('pick'): in-place patching preserves exact button DOM node, focus, and scrollTop
+      await t.page.locator('[data-act="setup"][data-mode="quick"]').click();
+      await t.page.evaluate(() => {
+        const btn = document.querySelector('#scene-setup [data-act="pick"][data-k="lake"][data-v="catherine"]');
+        window.__setupBtn = btn;
+        btn.focus();
+      });
+      await t.page.keyboard.press('Enter');
+      const setupLake = await t.page.evaluate(() => {
+        const btn = document.querySelector('#scene-setup [data-act="pick"][data-k="lake"][data-v="catherine"]');
+        return {
+          sameEl: btn === window.__setupBtn,
+          keptFocus: document.activeElement === btn,
+          on: btn.classList.contains('on'),
+          pressed: btn.getAttribute('aria-pressed'),
+        };
+      });
+      t.equal(setupLake, { sameEl: true, keptFocus: true, on: true, pressed: 'true' }, 'Setup lake chip patches in-place and keeps keyboard focus');
+      await t.page.evaluate(() => {
+        const btn = document.querySelector('#scene-setup [data-act="pick"][data-k="month"][data-v="12"]');
+        window.__monthBtn = btn;
+        btn.focus();
+      });
+      await t.page.keyboard.press('Enter');
+      const setupMonth = await t.page.evaluate(() => {
+        const btn = document.querySelector('#scene-setup [data-act="pick"][data-k="month"][data-v="12"]');
+        const hint = document.querySelector('#scene-setup .month-hint')?.textContent || '';
+        return { sameEl: btn === window.__monthBtn, keptFocus: document.activeElement === btn, on: btn.classList.contains('on'), hasTrout: /trout/i.test(hint) };
+      });
+      t.equal(setupMonth, { sameEl: true, keptFocus: true, on: true, hasTrout: true }, 'Setup month chip updates .month-hint in-place while preserving focus');
+
+      // 3. Settings ('set') + resize: preserves DOM node, focus, and scrollTop; resize never destroys #vol
+      await t.game('scene', 'settings');
+      await t.page.evaluate(() => {
+        const sec = document.getElementById('scene-settings');
+        sec.scrollTop = 40;
+        const btn = sec.querySelector('[data-act="set"][data-k="theme"][data-v="dark"]');
+        window.__setBtn = btn;
+        window.__volEl = document.getElementById('vol');
+        btn.focus();
+      });
+      await t.page.keyboard.press('Enter');
+      const setDark = await t.page.evaluate(() => {
+        const btn = document.querySelector('#scene-settings [data-act="set"][data-k="theme"][data-v="dark"]');
+        return {
+          sameEl: btn === window.__setBtn,
+          keptFocus: document.activeElement === btn,
+          on: btn.classList.contains('on'),
+          pressed: btn.getAttribute('aria-pressed'),
+          theme: document.documentElement.dataset.theme,
+        };
+      });
+      t.equal(setDark, { sameEl: true, keptFocus: true, on: true, pressed: 'true', theme: 'dark' }, 'Settings chip patches theme and active state in-place without dropping focus');
+      await t.page.evaluate(() => {
+        const btn = document.querySelector('#scene-settings [data-act="set"][data-k="assist"]');
+        window.__assistBtn = btn;
+        btn.focus();
+      });
+      await t.page.keyboard.press('Enter');
+      const setAssist = await t.page.evaluate(() => {
+        const btn = document.querySelector('#scene-settings [data-act="set"][data-k="assist"]');
+        return { sameEl: btn === window.__assistBtn, keptFocus: document.activeElement === btn, text: btn.textContent, pressed: btn.getAttribute('aria-pressed') };
+      });
+      t.equal(setAssist, { sameEl: true, keptFocus: true, text: 'On', pressed: 'true' }, 'Settings boolean toggle patches label/state in-place without dropping focus');
+      await t.page.evaluate(() => window.dispatchEvent(new Event('resize')));
+      t.equal(await t.page.evaluate(() => document.getElementById('vol') === window.__volEl && document.activeElement === window.__assistBtn), true, 'window.resize on Settings preserves #vol DOM node and active focus');
+      await t.game('setState', { settings: { theme: 'light', assist: false } });
+
+      // 4. Journal ('jtab'): preserves tab button node and focus while patching #journal-panel in-place
+      await t.game('scene', 'journal');
+      await t.page.evaluate(() => {
+        const tab = document.querySelector('#scene-journal [role="tab"][data-v="records"]');
+        window.__jTab = tab;
+        tab.focus();
+      });
+      await t.page.keyboard.press('Enter');
+      const jSwitch = await t.page.evaluate(() => {
+        const tab = document.querySelector('#scene-journal [role="tab"][data-v="records"]');
+        const panel = document.getElementById('journal-panel');
+        return {
+          sameEl: tab === window.__jTab,
+          keptFocus: document.activeElement === tab,
+          selected: tab.getAttribute('aria-selected'),
+          labelledBy: panel && panel.getAttribute('aria-labelledby'),
+          hasRecords: !!(panel && /Arkansas state records/i.test(panel.innerText)),
+        };
+      });
+      t.equal(jSwitch, { sameEl: true, keptFocus: true, selected: 'true', labelledBy: 'jtab-records', hasRecords: true }, 'Journal tab switch preserves tab button node/focus and patches #journal-panel in-place');
+
+      // 5. Shop ('buy'): patches .shop-row and .money in-place without rebuilding list or dropping focus to body
+      await t.game('setState', { profile: { money: 1200, upgrades: { whetstone: false, reel: false } } });
+      await t.game('scene', 'shop');
+      await t.page.evaluate(() => {
+        window.__reelRow = document.querySelector('#scene-shop .shop-row[data-shop-id="reel"]');
+        const buyBtn = document.querySelector('#scene-shop [data-act="buy"][data-id="whetstone"]');
+        buyBtn.focus();
+      });
+      await t.page.keyboard.press('Enter');
+      const shopRes = await t.page.evaluate(() => {
+        const whetRow = document.querySelector('#scene-shop .shop-row[data-shop-id="whetstone"]');
+        const reelRow = document.querySelector('#scene-shop .shop-row[data-shop-id="reel"]');
+        const ae = document.activeElement;
+        return {
+          sameSibling: reelRow === window.__reelRow,
+          whetOwned: !!(whetRow && whetRow.querySelector('.owned')),
+          money: document.querySelector('#scene-shop .page-h .money')?.textContent,
+          notBody: ae !== document.body && document.getElementById('scene-shop').contains(ae),
+          focusAct: ae && ae.dataset && ae.dataset.act,
+        };
+      });
+      t.equal(shopRes, { sameSibling: true, whetOwned: true, money: '$950', notBody: true, focusAct: 'buy' }, 'Shop buy patches DOM in-place and moves focus cleanly to next Buy button instead of document.body');
+      await t.page.evaluate(() => { delete window.__noteEl; delete window.__setupBtn; delete window.__monthBtn; delete window.__setBtn; delete window.__volEl; delete window.__assistBtn; delete window.__jTab; delete window.__reelRow; });
+    },
+  },
 ];

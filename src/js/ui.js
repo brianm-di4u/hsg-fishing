@@ -9,10 +9,17 @@ import { drawFish, SCENES as ART_SCENES } from './art.js';
 import { stopAllContinuous } from './audio.js';
 
 const $ = (s) => document.querySelector(s);
-export const UI = { wi: null, cardFor: null, noteIdx: 0, journalTab: 'species', lastScene: null };
+export const UI = { wi: null, cardFor: null, noteIdx: 0, journalTab: 'species', lastScene: null, currentNote: null, noteKey: null };
 let NOTES = [];
 export function setNotes(n) { NOTES = n; }
 export function nextNote() { const n = NOTES[UI.noteIdx % NOTES.length]; UI.noteIdx++; if (n && G.S) G.S.profile.journal.notes[n.id] = 1; return n; }
+export function resetNoteCache() { UI.noteKey = null; UI.currentNote = null; }
+function sceneNote(key) {
+  if (UI.noteKey === key && UI.currentNote) return UI.currentNote;
+  UI.noteKey = key;
+  UI.currentNote = nextNote();
+  return UI.currentNote;
+}
 
 const I_SUN = '<circle cx="12" cy="12" r="4.5" fill="#F2A541"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" stroke="#F2A541" stroke-width="2" stroke-linecap="round"/>';
 const I_CLOUD = '<path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.1 9.2 4.4 4.4 0 0 0 7 18z" fill="#C3D3DF" stroke="#14283A" stroke-width="1.2"/>';
@@ -59,11 +66,15 @@ function aboutFactsCard() {
 }
 
 // ---------- scene switching ----------
-export function renderScene() {
+export function syncPrefs() {
   const S = G.S; const sc = S.scene;
-  document.body.className = `scene-${sc}` + (G.S.ui.reduced ? ' reduced' : '') + (document.body.classList.contains('portrait') ? ' portrait' : '');
+  document.body.className = `scene-${sc}` + (S.ui.reduced ? ' reduced' : '') + (document.body.classList.contains('portrait') ? ' portrait' : '');
   document.documentElement.dataset.theme = S.ui.theme;
   document.documentElement.style.setProperty('--ts', S.settings.textScale);
+}
+export function renderScene() {
+  const S = G.S; const sc = S.scene;
+  syncPrefs();
   for (const id of SCENES) { const el = $('#scene-' + id); if (el) el.hidden = id !== sc; }
   const play = sc === 'map' || sc === 'fish';
   $('#hud').hidden = !play;
@@ -71,6 +82,7 @@ export function renderScene() {
   $('#fishbar').hidden = sc !== 'fish';
   if (sc !== 'map') { $('#card').hidden = true; }
   const fresh = UI.lastScene !== sc; UI.lastScene = sc;
+  if (fresh) resetNoteCache();
   const fn = R[sc]; if (fn) { $('#scene-' + sc).innerHTML = fn(); if (fresh) focusFirst('#scene-' + sc); }
   if (play) renderHUD();
   if (sc === 'map') { renderMapbar(); renderCard(); }
@@ -83,7 +95,7 @@ function focusFirst(sel) { const el = pickFocus($(sel)); if (el) try { el.focus(
 
 const R = {};
 R.title = () => {
-  const S = G.S; const n = nextNote();
+  const S = G.S; const n = sceneNote('title');
   const saveNotice = G.newerSave
     ? 'Saved by a newer version — leaving your save untouched; this visit will not save.'
     : !G.storage
@@ -142,7 +154,7 @@ R.setup = () => {
     <header class="page-h"><button class="btn ghost back" data-act="go" data-to="title">← Title</button><h2>${o.mode === 'free' ? 'Free Fish' : 'Quick Tournament'}</h2></header>
     <fieldset><legend>Lake</legend><div class="chips lakes">${LAKE_IDS.map((id) => chip('lake', id, o.lake, `<b>${LAKES[id].name}</b><small>${LAKES[id].acres}</small>`)).join('')}</div></fieldset>
     <fieldset><legend>Month</legend><div class="chips months">${MONTHS.map((m, i) => chip('month', i + 1, o.month, m.slice(0, 3))).join('')}</div>
-      <p class="hint">${monthHint(o.lake, o.month)}</p></fieldset>
+      <p class="hint month-hint">${monthHint(o.lake, o.month)}</p></fieldset>
     ${o.mode === 'quick' ? `<fieldset><legend>Tier</legend><div class="chips">${['club', 'regional', 'championship'].map((t) => chip('tier', t, o.tier, `<b>${TIERS[t].name}</b><small>${TIERS[t].pairs ? 'pairs, evening' : `${TIERS[t].field} boats`}</small>`)).join('')}</div></fieldset>` : `<p class="hint">Statewide limits apply: ${esc(LIMITS_TEXT)}</p>`}
     <div class="row center"><button class="btn primary" data-act="startSetup">Go fishing</button></div>
   </div>`;
@@ -197,7 +209,7 @@ R.briefing = () => {
     const ph = phaseOf('largemouth', w.water, E.month);
     hooks.push(['season', `Bass pattern: ${ph} (${Math.round(w.water)}°F est.). Sunrise ${fmtClock(D.sun.rise)}, sunset ${fmtClock(D.sun.set)}.`]);
   }
-  const n = nextNote();
+  const n = sceneNote('briefing');
   return `<div class="page brief">
     <header class="page-h"><button class="btn ghost back" data-act="quit">← Quit</button><h2>${esc(E.name)}</h2></header>
     ${(() => { const art = ART_SCENES['dam-' + { catherine: 'remmel', hamilton: 'carpenter', ouachita: 'blakely', degray: 'degray' }[E.lake]]; return art ? `<div class="hero-banner" style="background-image:url('${art.src}')" role="img" aria-label="${esc(L.dam)}, painted"><span class="cap">${esc(L.name)} · ${esc(L.dam)} (${L.damYear}) · ${esc(L.acres)}</span></div>` : ''; })()}
@@ -782,7 +794,7 @@ R.results = () => {
     if (o.champion) body += `<div class="trophy" aria-hidden="true">${CHAMPION_CUP_SVG}</div><p class="banner win">You won the Ouachita Classic Championship. The whole river chain, from Remmel Dam to Blakely Mountain, is yours.</p>`;
     if (ch && ch.side && o.rank <= 3 && !o.dq) body += '<p>Side-trip money in the bank. The eagles say hello.</p>';
   }
-  const n = o.champion ? null : nextNote();
+  const n = o.champion ? null : sceneNote('results');
   return `<div class="page res"><h2>${head}</h2>${body}
     <div class="row center">
       ${E.kind === 'campaign' ? `${!o.passed && ch && !ch.side ? `<button class="btn primary" data-act="play" data-ch="${ch.id}" autofocus>Try again</button>` : ''}
@@ -803,12 +815,12 @@ R.shop = () => {
       : needReq
         ? `<button class="btn" data-act="buy" data-id="${id}" disabled>Requires ${esc(reqName)}</button>`
         : `<button class="btn" data-act="buy" data-id="${id}" ${P.money < u.price ? 'disabled' : ''}>Buy ${fmtMoney(u.price)}</button>`;
-    return `<li class="shop-row"><div><b>${esc(u.name)}</b><p>${esc(u.effect)}</p>${u.fact ? `<p class="sm">${esc(u.fact)}</p>` : ''}</div>${act}</li>`;
+    return `<li class="shop-row" data-shop-id="${id}"><div><b>${esc(u.name)}</b><p>${esc(u.effect)}</p>${u.fact ? `<p class="sm">${esc(u.fact)}</p>` : ''}</div>${act}</li>`;
   };
   const up1 = Object.entries(UPGRADES).filter(([, u]) => u.tier !== 2).map(row).join('');
   const up2 = Object.entries(UPGRADES).filter(([, u]) => u.tier === 2 && !u.prestige).map(row).join('');
   const prestige = Object.entries(UPGRADES).filter(([, u]) => u.prestige).map(row).join('');
-  const lures = Object.entries(LURE_PRICES).map(([id, pr]) => `<li class="shop-row"><div><b>${esc(LURES[id].name)}</b><p>${esc(LURES[id].tip)}</p></div>
+  const lures = Object.entries(LURE_PRICES).map(([id, pr]) => `<li class="shop-row" data-shop-id="${id}"><div><b>${esc(LURES[id].name)}</b><p>${esc(LURES[id].tip)}</p></div>
     ${P.lures.includes(id) ? '<span class="owned">Owned</span>' : `<button class="btn" data-act="buy" data-id="${id}" ${P.money < pr ? 'disabled' : ''}>Buy ${fmtMoney(pr)}</button>`}</li>`).join('');
   const t2Section = t2Open
     ? `<h3>Pro Gear (Tier 2)</h3><p class="sm">Optional late-campaign upgrades unlocked after Chapter 2. Every tournament remains winnable on Tier-1 gear.</p><ul class="shop">${up2}</ul>
@@ -842,11 +854,10 @@ function speciesHint(id, sp) {
   return parts.join(' · ') || 'not caught yet';
 }
 
-R.journal = () => {
-  const J = G.S.profile.journal; const tab = UI.journalTab;
+function journalBody(tab) {
+  const J = G.S.profile.journal;
   const visMap = J.landmarks || {};
   const visCount = Object.keys(visMap).length;
-  const tabs = [['species', 'Species'], ['records', 'Records & rules'], ['events', 'Sightings'], ['landmarks', `Landmarks (${visCount}/${TOTAL_LANDMARKS})`], ['notes', 'Dock Notes'], ['history', 'History']];
   let body = '';
   if (tab === 'species') body = `<ul class="species">${Object.entries(SPECIES).map(([id, sp]) => { const e = J.species[id]; return `<li class="${e ? 'got' : ''}"><canvas data-fish="${id}" width="96" height="44" aria-hidden="true"></canvas><div><b>${e ? esc(sp.name) : '???'}</b><small>${e ? `${e.n} caught · best ${W(e.best)} · ${e.lakes.map((l) => LAKES[l].short).join(', ')}` : esc(speciesHint(id, sp))}</small></div></li>`; }).join('')}</ul><p class="sm">Weights are game estimates; only species documented for each lake appear there. See Records &amp; rules for details.</p>`;
   if (tab === 'records') body = `<table class="board"><caption>Arkansas state records (AGFC)</caption><thead><tr><th>Species</th><th>Weight</th><th>Water</th><th>Date</th></tr></thead><tbody>${STATE_RECORDS.map((r) => `<tr><td>${esc(r.sp)}</td><td>${esc(r.w)}</td><td>${esc(r.water)}</td><td>${esc(r.date)}</td></tr>`).join('')}</tbody></table>
@@ -884,10 +895,104 @@ R.journal = () => {
       : '';
     body = endowCard + (G.S.profile.history.length ? `<table class="board"><thead><tr><th>Event</th><th>Place</th><th>Bag</th></tr></thead><tbody>${G.S.profile.history.map((h) => `<tr><td>${esc(h.name)}<small>${MONTHS[h.month - 1]}</small></td><td>${h.rank ? `${ord(h.rank)} / ${h.of}` : '—'}</td><td>${fmtWShort(h.total)}</td></tr>`).join('')}</tbody></table>` : '<p>No events yet.</p>');
   }
+  return body;
+}
+R.journal = () => {
+  const J = G.S.profile.journal; const tab = UI.journalTab;
+  const visCount = Object.keys(J.landmarks || {}).length;
+  const tabs = [['species', 'Species'], ['records', 'Records & rules'], ['events', 'Sightings'], ['landmarks', `Landmarks (${visCount}/${TOTAL_LANDMARKS})`], ['notes', 'Dock Notes'], ['history', 'History']];
   return `<div class="page"><header class="page-h"><button class="btn ghost back" data-act="back">← Back</button><h2>Journal</h2></header>
-    <div class="tabs" role="tablist">${tabs.map(([k, n]) => `<button role="tab" class="chip ${tab === k ? 'on' : ''}" aria-selected="${tab === k}" data-act="jtab" data-v="${k}">${n}</button>`).join('')}</div>${body}</div>`;
+    <div class="tabs" role="tablist">${tabs.map(([k, n]) => `<button id="jtab-${k}" role="tab" class="chip ${tab === k ? 'on' : ''}" aria-selected="${tab === k}" aria-controls="journal-panel" data-act="jtab" data-v="${k}">${n}</button>`).join('')}</div><div id="journal-panel" role="tabpanel" aria-labelledby="jtab-${tab}">${journalBody(tab)}</div></div>`;
 };
 export function paintJournal() { paintWeighFish(); }
+export function patchSetup() {
+  const root = $('#scene-setup');
+  if (!root || root.hidden || !UI.setup) { renderScene(); return; }
+  const o = UI.setup;
+  root.querySelectorAll('[data-act="pick"]').forEach((b) => {
+    const on = b.dataset.v === String(o[b.dataset.k]);
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  const hint = root.querySelector('.month-hint');
+  if (hint) hint.innerHTML = monthHint(o.lake, o.month);
+}
+export function patchJournal() {
+  const root = $('#scene-journal');
+  if (!root || root.hidden) { renderScene(); paintJournal(); return; }
+  const tab = UI.journalTab;
+  root.querySelectorAll('[role="tab"][data-act="jtab"]').forEach((b) => {
+    const on = b.dataset.v === tab;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  const panel = root.querySelector('#journal-panel');
+  if (panel) {
+    panel.setAttribute('aria-labelledby', `jtab-${tab}`);
+    panel.innerHTML = journalBody(tab);
+  } else {
+    renderScene();
+  }
+  paintJournal();
+}
+export function patchShop() {
+  const root = $('#scene-shop');
+  if (!root || root.hidden) { renderScene(); return; }
+  const P = G.S.profile;
+  const moneyEl = root.querySelector('.page-h .money');
+  if (moneyEl) moneyEl.textContent = fmtMoney(P.money);
+  const ae = document.activeElement;
+  let focusMoved = false;
+  for (const row of root.querySelectorAll('.shop-row[data-shop-id]')) {
+    const id = row.dataset.shopId;
+    const u = UPGRADES[id];
+    const lurePr = LURE_PRICES[id];
+    const owned = u ? !!P.upgrades[id] : P.lures.includes(id);
+    const btn = row.querySelector('button[data-act="buy"]');
+    if (owned) {
+      if (btn) {
+        if (ae === btn) focusMoved = true;
+        const sp = document.createElement('span');
+        sp.className = 'owned';
+        sp.textContent = 'Owned';
+        btn.replaceWith(sp);
+      }
+    } else if (btn) {
+      const needReq = !!(u && u.requires && !P.upgrades[u.requires]);
+      const reqName = needReq && UPGRADES[u.requires] ? (UPGRADES[u.requires].badge || UPGRADES[u.requires].name) : '';
+      const price = u ? u.price : lurePr;
+      btn.disabled = needReq || P.money < price;
+      const lbl = needReq ? `Requires ${reqName}` : `Buy ${fmtMoney(price)}`;
+      if (btn.textContent !== lbl) btn.textContent = lbl;
+    }
+  }
+  if (focusMoved) {
+    const next = root.querySelector('button[data-act="buy"]:not([disabled])') || root.querySelector('.page-h .back');
+    if (next) try { next.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+  }
+}
+export function patchSettings() {
+  syncPrefs();
+  const root = $('#scene-settings');
+  if (!root || root.hidden) return;
+  const s = G.S.settings;
+  root.querySelectorAll('[data-act="set"]').forEach((b) => {
+    const k = b.dataset.k;
+    if (b.dataset.v == null) {
+      const on = k === 'uwcam' ? s.uwcam !== false : !!s[k];
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+      const lbl = on ? 'On' : 'Off';
+      if (b.textContent !== lbl) b.textContent = lbl;
+    } else {
+      const on = b.dataset.v === String(s[k]);
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+  });
+  const vol = root.querySelector('#vol');
+  if (vol) vol.value = String(s.volume);
+}
 
 R.help = () => `<div class="page help"><header class="page-h"><button class="btn ghost back" data-act="back">← Back</button><h2>How to Play</h2></header>
   <section class="card"><h3>The day</h3><p>Pick a spot on the lake map and run there (running costs time). Fish it: choose a lure, color and retrieve speed, cast, work the bait and fight what bites. Keep your best five bass and get back to the ramp before check-in. The weigh-in ranks you against a field of fictional anglers.</p></section>
