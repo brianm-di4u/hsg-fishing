@@ -1402,13 +1402,13 @@ const CUE_BUILDERS = {
   uiCeramic: buildUiCeramic,
   uiBrush: buildUiBrush,
   uiDeny: buildUiDeny,
-  // Shop purchase / stocking confirm: cedar counter knock + brass latch + warm acoustic confirm chime
+  // Shop purchase / stocking confirm: cedar counter knock + brass latch + warm acoustic plucked confirm chime
   shopBuy: (g, dst, t0, rnd) => {
-    const j = jit(rnd, 0.03);
     buildUiCedar(g, dst, t0, rnd);
     buildUiBrass(g, dst, t0 + 0.04, rnd);
-    toneOn(g.ac, dst, t0 + 0.085, 587 * j, 0.14, 'triangle', 0.14, 1.0, 0, 0.004);
-    toneOn(g.ac, dst, t0 + 0.155, 880 * j, 0.22, 'triangle', 0.15, 1.0, 0, 0.004);
+    const body = makeCedarBody(g.ac, dst, t0 + 0.08, 4200);
+    pluckString(g, body, t0 + 0.085, 587.33, 0.20, 0.14, 0.92, rnd);
+    pluckString(g, body, t0 + 0.155, 880.0, 0.28, 0.15, 0.96, rnd);
   },
   // 1. Cast accuracy sweet-spot alignment (< 0.15): soft ceramic guide harmonic ping
   castSweetSpot: (g, dst, t0, rnd) => {
@@ -1643,11 +1643,14 @@ const CUE_BUILDERS = {
     toneOn(g.ac, dst, t0, 1680 * j, 0.18, 'sine', 0.18, 1.0, 0, 0.004);
     toneOn(g.ac, dst, t0 + 0.17, 1680 * j, 0.24, 'sine', 0.08, 0.99, 0, 0.006);
   },
-  // 22. Reveal: warm rising 2-note harmonic chime (1320 -> 1760 Hz)
-  reveal: (g, dst, t0) => {
-    toneOn(g.ac, dst, t0, 1320, 0.16, 'sine', 0.16, 1.0, 0, 0.004);
-    toneOn(g.ac, dst, t0 + 0.11, 1760, 0.26, 'sine', 0.18, 1.0, 0, 0.004);
-    toneOn(g.ac, dst, t0 + 0.11, 880, 0.24, 'triangle', 0.07, 1.0, 0, 0.005);
+  // 22. Reveal: warm rising 2-note harmonic echo confirm (1320 -> 1760 Hz; supports post-scan delay so sonar ping doesn't collide)
+  reveal: (g, dst, t0, _rnd, opt = {}) => {
+    const dly = clamp((opt && typeof opt.delay === 'number' && Number.isFinite(opt.delay)) ? opt.delay : 0, 0, 0.5);
+    const t = t0 + dly;
+    if (g.isLive) stingerInfo.lastRevealDelayMs = Math.round(dly * 1000);
+    toneOn(g.ac, dst, t, 1320, 0.16, 'sine', 0.16, 1.0, 0, 0.004);
+    toneOn(g.ac, dst, t + 0.11, 1760, 0.26, 'sine', 0.18, 1.0, 0, 0.004);
+    toneOn(g.ac, dst, t + 0.11, 880, 0.24, 'triangle', 0.07, 1.0, 0, 0.005);
   },
   // 23. Partner catch: distant soft splash + warm two-tone dock bell
   partner: (g, dst, t0, rnd) => {

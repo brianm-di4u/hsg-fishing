@@ -1253,7 +1253,7 @@ game.bus.on((type, d) => {
     case 'snagMiss': sfx.snagMiss(S.fish && S.fish.lureP ? { where: d, x: S.fish.lureP.x, y: S.fish.lureP.y, depth: S.fish.lureP.depth } : d); ui.announcePolite('Untangled snag. 4 minutes.'); break;
     case 'say': ui.status(d); break;
     case 'partner': { sfx.partner(d); const msg = `${S.event.partner.name} boated a ${fmtW(d.fish.w, S.settings.units)} ${SPECIES[d.fish.sp].name.toLowerCase()}${d.res.ok ? '' : ' (released: yours are bigger)'}.`; ui.toast(msg); ui.announcePolite(msg); break; }
-    case 'scan': sfx.scan(d); if (d && d.found && d.found.length) sfx.reveal(d.found); break;
+    case 'scan': sfx.scan(d); if (d && d.found && d.found.length) sfx.reveal({ found: d.found, delay: 0.22 }); break;
     case 'reveal': { sfx.reveal(d); const msg = `Sonar: ${d.length === 1 ? 'a brush pile' : d.length + ' brush piles'} marked on your map.`; ui.toast(msg); ui.announcePolite(msg); break; }
     case 'midday': {
       if (!d) break;

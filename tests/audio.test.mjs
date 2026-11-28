@@ -939,4 +939,98 @@ export const tests = [
       }
     },
   },
+  {
+    name: 'all 12 world sighting, discovery, shop, and livewell interactions fire distinct first-pass contact audio live (W4-S5-04)',
+    async run(t) {
+      // 1. Scan + Brush Reveal (with 220 ms echo delay so sonar ping doesn't collide) + zero double-fired uiCedar
+      await quick(t, { lake: 'ouachita', month: 7, hour: 10 * 60, weather: { sky: 'clear', exact: true }, seed: 141 });
+      // Move boat near hidden cedar brush pile o-p31 (580, 320) so Scan discovers it
+      await t.game('setState', { day: { boat: { x: 580, y: 320, at: 'o-geo' }, jelly: 10 * 60 + 5 } });
+      const cedarBeforeScan = (await t.state()).audio.uiCueCounts.uiCedar || 0;
+      await t.page.locator('#mapbar [data-act="scan"]').click();
+      let s = await waitFor(t, (q) => q.audio && q.audio.created && q.audio.state === 'running' && (q.audio.cueCounts.scan || 0) >= 1, 3000, 'scan fired');
+      t.expect((s.audio.cueCounts.reveal || 0) >= 1 && s.audio.stingerInfo.lastRevealDelayMs === 220,
+        `Scan brush discovery fires scan + 220 ms delayed 2-note reveal confirm (reveal=${s.audio.cueCounts.reveal}, delayMs=${s.audio.stingerInfo.lastRevealDelayMs})`);
+      t.equal(s.audio.uiCueCounts.uiCedar || 0, cedarBeforeScan, 'Scan does not double-fire generic uiCedar click');
+
+      // 2. Freshwater jellyfish sighting (jelly -> shimmer) triggered cleanly during the 10-min scan clock advance
+      t.expect((s.audio.cueCounts.shimmer || 0) >= 1, `Ouachita jellyfish sighting fires delicate shimmer harmonic (shimmer=${s.audio.cueCounts.shimmer})`);
+
+      // 3. Garvan Holiday Lights sighting (Hamilton Dec after sunset -> shimmer)
+      const shimBeforeLights = s.audio.cueCounts.shimmer || 0;
+      await quick(t, { lake: 'hamilton', month: 12, hour: 17 * 60 + 20, weather: { sky: 'clear', exact: true }, seed: 142 });
+      await t.game('act', 'spend', 40, 'test');
+      s = await t.state();
+      t.expect((s.audio.cueCounts.shimmer || 0) > shimBeforeLights, `Garvan Holiday Lights sighting fires shimmer harmonic (${shimBeforeLights} -> ${s.audio.cueCounts.shimmer})`);
+
+      // 4. Circling bald eagle arrival (Ouachita Jan -> eagle whistle)
+      await quick(t, { lake: 'ouachita', month: 1, hour: 10 * 60, weather: { sky: 'clear', exact: true }, seed: 143 });
+      s = await t.state();
+      const eagleSpot = s.day.eagle && s.day.eagle.spot;
+      t.expect(!!eagleSpot, `winter Ouachita spawns circling bald eagle at ${eagleSpot}`);
+      const eagleBefore = s.audio.cueCounts.eagle || 0;
+      await t.game('act', 'runTo', eagleSpot);
+      await t.game('act', 'finishAnim');
+      s = await t.state();
+      t.expect((s.audio.cueCounts.eagle || 0) > eagleBefore, `arriving at eagle spot fires distant eagle whistle (${eagleBefore} -> ${s.audio.cueCounts.eagle})`);
+
+      // 5. Pairs partner catch (Ch. 1 Lake Catherine -> partner dock-bell double-tap)
+      const partBefore = (await t.state()).audio.cueCounts.partner || 0;
+      for (const sd of [144, 145, 146, 147, 148]) {
+        await t.game('newGame', { mode: 'campaign', chapter: 'ch1', start: true, seed: sd, weather: { sky: 'clear', exact: true } });
+        await fishAt(t, 'c-bluff');
+        for (let i = 0; i < 3; i++) {
+          await t.game('act', 'spend', 45, 'cast');
+          if (((await t.state()).audio.cueCounts.partner || 0) > partBefore) break;
+        }
+        if (((await t.state()).audio.cueCounts.partner || 0) > partBefore) break;
+      }
+      s = await t.state();
+      t.expect((s.audio.cueCounts.partner || 0) > partBefore, `pairs partner catch fires quiet dock-bell double-tap (${partBefore} -> ${s.audio.cueCounts.partner})`);
+
+      // 6. Livewell keep, release, and cull (zero double-fired generic click)
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', exact: true }, seed: 149 });
+      await fishAt(t, 'h-docks');
+      await t.game('pause');
+      const keepBefore = s.audio.cueCounts.livewellKeep || 0;
+      const relBefore = s.audio.cueCounts.livewellRelease || 0;
+      const cullBefore = s.audio.cueCounts.livewellCull || 0;
+      await castTo(t, 0.5, 0.35);
+      await t.game('act', 'forceBite', 'largemouth', 2.0);
+      await t.game('act', 'setHook');
+      await t.game('act', 'land');
+      await t.game('act', 'keep');
+      await castTo(t, 0.5, 0.35);
+      await t.game('act', 'forceBite', 'largemouth', 1.5);
+      await t.game('act', 'setHook');
+      await t.game('act', 'land');
+      await t.game('act', 'release');
+      for (const w of [1.2, 1.4, 1.6, 1.8]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+      await castTo(t, 0.5, 0.35);
+      await t.game('act', 'forceBite', 'largemouth', 5.0);
+      await t.game('act', 'setHook');
+      await t.game('act', 'land');
+      await t.game('act', 'keep');
+      await t.game('resume');
+      s = await t.state();
+      t.expect((s.audio.cueCounts.livewellKeep || 0) > keepBefore
+        && (s.audio.cueCounts.livewellRelease || 0) > relBefore
+        && (s.audio.cueCounts.livewellCull || 0) > cullBefore,
+        `livewell keep/release/cull all fire bespoke contact cues (${JSON.stringify({ keep: s.audio.cueCounts.livewellKeep, release: s.audio.cueCounts.livewellRelease, cull: s.audio.cueCounts.livewellCull })})`);
+
+      // 7. Razorstone Tackle shop buy (shopBuy) & striper stocking (shopBuy / uiCedar) with zero double-fired generic click
+      await t.game('scene', 'shop');
+      await t.game('setState', { profile: { money: 2500 } });
+      const buyBefore = (await t.state()).audio.cueCounts.shopBuy || 0;
+      const cedarBeforeBuy = (await t.state()).audio.uiCueCounts.uiCedar || 0;
+      await t.page.locator('#scene-shop button[data-act="buy"]:not([disabled])').first().click();
+      s = await waitFor(t, (q) => (q.audio.cueCounts.shopBuy || 0) > buyBefore, 2000, 'shopBuy fired');
+      t.equal(s.audio.uiCueCounts.uiCedar || 0, cedarBeforeBuy, 'shop buy fires shopBuy without double-firing generic uiCedar');
+
+      const stockBefore = s.audio.cueCounts.shopBuy || 0;
+      await t.game('act', 'stock', true);
+      s = await t.state();
+      t.expect((s.audio.cueCounts.shopBuy || 0) > stockBefore, `funding striper stocking fires wooden counter + acoustic chime (${stockBefore} -> ${s.audio.cueCounts.shopBuy})`);
+    },
+  },
 ];
