@@ -490,6 +490,7 @@ body:not(.scene-fish) .btn-uw { display: none; }
   .chain-node .dam { flex-direction: row; gap: 8px; }
   .shop-row { flex-direction: column; align-items: stretch; }
 }
+html.theme-snap *, html.theme-snap *::before, html.theme-snap *::after { transition: none !important; }
 html.reduced, body.reduced {
   --t-press: 0ms;
   --t-fast: 0ms;

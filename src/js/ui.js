@@ -95,10 +95,19 @@ function aboutFactsCard() {
 // ---------- scene switching ----------
 export function syncPrefs() {
   const S = G.S; const sc = S.scene;
+  const html = document.documentElement;
+  const themeChanged = !!(html.dataset.theme && html.dataset.theme !== S.ui.theme);
   document.body.className = `scene-${sc}` + (S.ui.reduced ? ' reduced' : '') + (S.settings.textScale >= 1.3 ? ' ts-large' : '') + (document.body.classList.contains('portrait') ? ' portrait' : '') + (document.body.classList.contains('short-land') ? ' short-land' : '');
-  document.documentElement.classList.toggle('reduced', !!S.ui.reduced);
-  document.documentElement.dataset.theme = S.ui.theme;
-  document.documentElement.style.setProperty('--ts', S.settings.textScale);
+  html.classList.toggle('reduced', !!S.ui.reduced);
+  if (themeChanged) {
+    html.classList.add('theme-snap');
+    html.dataset.theme = S.ui.theme;
+    void html.offsetWidth;
+    html.classList.remove('theme-snap');
+  } else {
+    html.dataset.theme = S.ui.theme;
+  }
+  html.style.setProperty('--ts', S.settings.textScale);
 }
 export function renderScene() {
   const S = G.S; const sc = S.scene;
