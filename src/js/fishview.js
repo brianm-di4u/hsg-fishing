@@ -171,14 +171,17 @@ export function drawSpot(ctx, R, SR, dt, opts) {
   // ripples: decelerating easeOutExpo snap-out curves + 180 ms bright foam-crest collar (W4-S3-02)
   for (const rp of FX.ripples) { rp.t += dt; }
   FX.ripples = FX.ripples.filter((rp) => rp.t < (rp.big ? 1.2 : 0.9));
+  const ripHud = [];
   for (const rp of FX.ripples) {
     const dur = rp.big ? 1.2 : 0.9;
     const k = clamp(rp.t / dur, 0, 1);
-    const ease = 1 - Math.exp(-k * 4.5);
-    const crest = clamp(1 - rp.t / 0.18, 0, 1);
+    // reduced motion: a static collar that only fades (no expansion, no crest pulse), per CD-WF4-03 / CD-WF5-06
+    const ease = opts.reduced ? 0.35 : 1 - Math.exp(-k * 4.5);
+    const crest = opts.reduced ? 0 : clamp(1 - rp.t / 0.18, 0, 1);
     const alpha = clamp((0.72 + crest * 0.28) * (1 - k), 0, 1);
     const rgb = rp.style === 'coral' ? '232,93,74' : rp.style === 'gold' ? '242,165,65' : '246,243,236';
     const rx = 6 + ease * (rp.big ? 52 : 30), ry = 3 + ease * (rp.big ? 22 : 13);
+    ripHud.push({ style: rp.style, t: Math.round(rp.t * 1000) / 1000, rx: Math.round(rx * 100) / 100, ry: Math.round(ry * 100) / 100, alpha: Math.round(alpha * 1000) / 1000 });
     ctx.strokeStyle = `rgba(${rgb},${alpha.toFixed(3)})`;
     ctx.lineWidth = 1.8 + crest * 1.4;
     ctx.beginPath(); ctx.ellipse(X(rp.x), Y(rp.y), rx, ry, 0, 0, 7); ctx.stroke();
@@ -187,6 +190,7 @@ export function drawSpot(ctx, R, SR, dt, opts) {
     }
   }
   FX.hud.ripCurve = 'easeOutExpo';
+  FX.hud.ripples = ripHud;
   for (const d of FX.drops) { d.t += dt; d.x += d.vx * dt; d.y += d.vy * dt; d.vy += 600 * dt; }
   FX.drops = FX.drops.filter((d) => d.t < 0.6);
   ctx.fillStyle = 'rgba(246,243,236,0.85)'; for (const d of FX.drops) { ctx.beginPath(); ctx.arc(d.x, d.y, 2.2, 0, 7); ctx.fill(); }

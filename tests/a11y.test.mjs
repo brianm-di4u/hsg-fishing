@@ -53,6 +53,27 @@ async function reducedSvgGeometry(t, label) {
   await t.shot(label.startsWith('OS') ? '40e-os-reduced-weighin-seg7' : '40d-reduced-weighin-seg7', { wait: false });
 }
 
+// Follow the newest 2D ripple of one style (fishHud.ripples) until it has aged minT seconds; waits on frames, not time.
+async function rippleTrack(t, style, minT) {
+  let first = null;
+  for (let i = 0; i < 240; i++) {
+    const rs = (((await t.game('act', 'layout')).fishHud || {}).ripples || []).filter((r) => r.style === style);
+    const r = rs.length ? rs.reduce((x, y) => (y.t < x.t ? y : x)) : null;
+    if (r && !first) first = r;
+    if (r && first && r.t >= minT) return [first, r];
+    await t.waitFrames(1);
+  }
+  return [first, null];
+}
+async function waitRipplesGone(t, style) {
+  for (let i = 0; i < 240; i++) {
+    const rs = (((await t.game('act', 'layout')).fishHud || {}).ripples || []).filter((r) => r.style === style);
+    if (!rs.length) return;
+    await t.waitFrames(1);
+  }
+  t.fail(`${style} ripples never faded out`);
+}
+
 export const tests = [
   {
     name: 'keyboard-only day',
@@ -2167,6 +2188,40 @@ export const tests = [
       // the @media (prefers-reduced-motion) block alone must also leave SVG geometry intact
       await t.page.evaluate(() => { document.documentElement.classList.remove('reduced'); document.body.classList.remove('reduced'); });
       await reducedSvgGeometry(t, 'OS reduced motion (media query only)');
+    },
+  },
+  {
+    name: '2D fallback bite and snag ripples hold a static fading collar under reduced motion (W5-S4-04 / W4-S3-02 follow-up)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 80, settings: { motion: 'full', graphics: '2d' } });
+      await fishAt(t, 'h-docks');
+      await t.game('pause');
+      // control: with motion on, the 2D bite ripple expands (so the measurement can see growth)
+      await castTo(t, 0.5, 0.36);
+      await t.game('act', 'forceBite', 'largemouth', 3.0);
+      let [a, b] = await rippleTrack(t, 'coral', 0.3);
+      t.expect(!!(a && b) && a.t < 0.2 && b.rx > a.rx + 3, `motion on: 2D bite ripple expands (${JSON.stringify([a, b])})`);
+      await waitRipplesGone(t, 'coral');
+
+      // reduced motion: bite ripple keeps one size and only fades
+      await t.game('setState', { settings: { motion: 'reduced' }, fish: { phase: 'retrieve', bite: null, lureP: { x: 0.5, y: 0.36, depth: 5 } } });
+      t.equal((await t.state()).ui.reduced, true, 'reduced motion active');
+      await t.game('act', 'forceBite', 'largemouth', 3.0);
+      [a, b] = await rippleTrack(t, 'coral', 0.3);
+      t.expect(!!(a && b) && b.t - a.t >= 0.15, `reduced: bite ripple sampled twice at least 150 ms apart (${JSON.stringify([a, b])})`);
+      t.equal(b && [b.rx, b.ry], a && [a.rx, a.ry], 'reduced: 2D bite ripple does not expand');
+      t.expect(!!(a && b) && b.alpha < a.alpha, `reduced: 2D bite ripple fades instead (${a && a.alpha} -> ${b && b.alpha})`);
+      await waitRipplesGone(t, 'coral');
+
+      // reduced motion: snag ripple keeps one size and only fades
+      await t.game('setState', { fish: { phase: 'retrieve', bite: null, lureP: { x: 0.5, y: 0.36, depth: 5 } } });
+      await t.game('act', 'forceSnag', 'brush');
+      [a, b] = await rippleTrack(t, 'coral', 0.3);
+      t.expect(!!(a && b) && b.t - a.t >= 0.15, `reduced: snag ripple sampled twice at least 150 ms apart (${JSON.stringify([a, b])})`);
+      t.equal(b && [b.rx, b.ry], a && [a.rx, a.ry], 'reduced: 2D snag ripple does not expand');
+      t.expect(!!(a && b) && b.alpha < a.alpha, `reduced: 2D snag ripple fades instead (${a && a.alpha} -> ${b && b.alpha})`);
+      await t.game('resume');
+      await t.game('setState', { settings: { motion: 'auto', graphics: 'auto' } });
     },
   },
   {
