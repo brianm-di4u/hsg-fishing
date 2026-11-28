@@ -1490,4 +1490,85 @@ export const tests = [
       }
     },
   },
+  {
+    name: 'live HUD/bar measurement, horizontal & vertical safe-area subtraction across portrait and landscape rail, and resize hygiene (W5-S3-02)',
+    viewports: ['mobile'],
+    async run(t) {
+      const orig = t.page.viewportSize();
+      const setSafe = (vals) => t.page.evaluate((v) => {
+        const s = document.documentElement.style;
+        if (!v) { s.removeProperty('--sat'); s.removeProperty('--sar'); s.removeProperty('--sab'); s.removeProperty('--sal'); return; }
+        s.setProperty('--sat', v.t + 'px'); s.setProperty('--sar', v.r + 'px'); s.setProperty('--sab', v.b + 'px'); s.setProperty('--sal', v.l + 'px');
+      }, vals);
+      try {
+        // 1. Portrait 390x844 with simulated notch/home-bar insets: L.hud, L.mapBottom, L.fishbarH, L.R, and L.SR reflect live measured rects & --sal/--sar
+        await t.page.setViewportSize({ width: 390, height: 844 });
+        await setSafe({ t: 24, r: 16, b: 28, l: 16 });
+        await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+        await t.page.evaluate(() => window.dispatchEvent(new Event('resize')));
+        await t.waitFrames(2);
+        let lay = await t.game('act', 'layout');
+        const mapDom = await t.page.evaluate(() => ({
+          hudH: Math.ceil(document.getElementById('hud').getBoundingClientRect().height),
+          mbTop: document.getElementById('mapbar').getBoundingClientRect().top,
+        }));
+        t.equal(lay.safe, { t: 24, r: 16, b: 28, l: 16 }, 'portrait reads live --sat/--sar/--sab/--sal pixels');
+        t.equal(lay.hud, mapDom.hudH, `L.hud matches live measured #hud height (${lay.hud} === ${mapDom.hudH})`);
+        t.expect(lay.hud >= 80, `L.hud includes top safe-area inset (${lay.hud}px)`);
+        t.expect(lay.mapBottom >= Math.ceil(844 - mapDom.mbTop), `L.mapBottom matches live measured #mapbar (${lay.mapBottom}px)`);
+
+        // Verify #modal applies safe-area insets
+        await t.page.locator('#btn-menu').click();
+        await waitFor(t, (q) => q.ui.modal === 'pause', 2000, 'pause modal open');
+        const modPad = await t.page.evaluate(() => {
+          const cs = getComputedStyle(document.getElementById('modal'));
+          return [parseFloat(cs.paddingTop), parseFloat(cs.paddingRight), parseFloat(cs.paddingBottom), parseFloat(cs.paddingLeft)];
+        });
+        t.equal(modPad, [40, 32, 44, 32], '#modal applies --sat/--sar/--sab/--sal safe-area padding');
+        await t.page.keyboard.press('Escape');
+
+        // Portrait fishing: L.R & L.SR subtract --sal/--sar and live measured #fishbar height
+        await fishAt(t, 'h-docks');
+        await t.waitFrames(2);
+        lay = await t.game('act', 'layout');
+        const fbDomH = await t.page.evaluate(() => Math.ceil(document.getElementById('fishbar').getBoundingClientRect().height));
+        t.equal(lay.fishbarH, fbDomH, `portrait L.fishbarH matches live measured #fishbar (${lay.fishbarH} === ${fbDomH})`);
+        t.equal([lay.water.x, lay.water.y, lay.water.w], [16, lay.hud, 390 - 32], 'portrait water rect subtracts --sal/--sar and starts at live L.hud');
+        t.equal(lay.sonar.x, 16 + 8, 'portrait SONAR shifts inward by --sal');
+        t.equal(lay.sonar.w, 390 - 32 - 16, 'portrait SONAR width subtracts --sal + --sar');
+        t.expect(lay.sonar.y + lay.sonar.h <= 844 - fbDomH, `portrait SONAR sits cleanly above live #fishbar (${lay.sonar.y + lay.sonar.h} <= ${844 - fbDomH})`);
+
+        // 2. Short-landscape 844x390 with iPhone horizontal notch insets (--sal/--sar 44px, --sab 21px)
+        await t.page.setViewportSize({ width: 844, height: 390 });
+        await setSafe({ t: 0, r: 44, b: 21, l: 44 });
+        await t.page.evaluate(() => window.dispatchEvent(new Event('resize')));
+        await t.waitFrames(2);
+        lay = await t.game('act', 'layout');
+        t.equal(lay.shortLand, true, '844x390 with safe-area stays in shortLand mode');
+        t.equal(lay.water.x, 44, 'short-landscape water rect starts at --sal (44px)');
+        t.expect(lay.water.h >= 300, `short-landscape water preserves >= 300px even with 21px home bar (${lay.water.h}px)`);
+        t.equal(lay.sonar.x + lay.sonar.w, 844 - 8 - 44, 'short-landscape right-rail SONAR shifts inward by --sar');
+        t.expect(lay.water.x + lay.water.w <= lay.sonar.x, `short-landscape water stops cleanly left of right-rail SONAR (${lay.water.x + lay.water.w} <= ${lay.sonar.x})`);
+        t.expect(lay.fishbar && Math.round(lay.fishbar.x + lay.fishbar.w) <= 844 - 44, `short-landscape #fishbar shifts inward by --sar (right=${lay.fishbar && Math.round(lay.fishbar.x + lay.fishbar.w)})`);
+
+        // 3. window.resize updates canvas/layout metrics without calling ui.renderScene() or burning Dock Notes
+        await t.game('scene', 'title');
+        const beforeResize = await t.page.evaluate(() => {
+          window.__w5TitleWrap = document.querySelector('#scene-title .title-wrap');
+          return Object.keys(window.__game.getState().profile.journal.notes).length;
+        });
+        await t.page.setViewportSize({ width: 390, height: 844 });
+        await t.waitFrames(2);
+        const afterResize = await t.page.evaluate(() => {
+          const same = document.querySelector('#scene-title .title-wrap') === window.__w5TitleWrap;
+          delete window.__w5TitleWrap;
+          return { same, notes: Object.keys(window.__game.getState().profile.journal.notes).length };
+        });
+        t.equal(afterResize, { same: true, notes: beforeResize }, 'window.resize preserves Title DOM and burns zero Dock Notes');
+      } finally {
+        await setSafe(null);
+        await t.page.setViewportSize(orig);
+      }
+    },
+  },
 ];

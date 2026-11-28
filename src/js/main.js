@@ -23,7 +23,8 @@ import { shoreTexDebug } from './gfx/props.js';
 const TICK = 1 / 60;
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
-const L = { W: 0, H: 0, dpr: 1, portrait: false, wide: true, shortLand: false, hud: 56, view: null, map: null, mapKey: '', R: null, SR: null, pts: [] };
+const L = { W: 0, H: 0, dpr: 1, portrait: false, wide: true, shortLand: false, hud: 56, mapBottom: 0, fishbarH: 0, safe: { t: 0, r: 0, b: 0, l: 0 }, view: null, map: null, mapKey: '', R: null, SR: null, pts: [] };
+let safeProbe = null;
 const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false, lastPtr: null, uwExpanded: false, mapLabels: [], mapExclusions: null, routePreview: null, mapPins: [], mapLandmarks: [], mapMarkers: [], boatOverlay: null };
 G.paused = false;
 
@@ -135,6 +136,83 @@ function applySettings() {
   if (gRes.needInit) { initGL().then(() => { resize(); kick(); }); }
 }
 
+function readSafeInsets() {
+  if (!safeProbe) {
+    safeProbe = document.createElement('div');
+    safeProbe.setAttribute('aria-hidden', 'true');
+    safeProbe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:var(--sat) var(--sar) var(--sab) var(--sal);';
+    document.body.appendChild(safeProbe);
+  }
+  const cs = getComputedStyle(safeProbe);
+  return {
+    t: Math.max(0, Math.round(parseFloat(cs.paddingTop) || 0)),
+    r: Math.max(0, Math.round(parseFloat(cs.paddingRight) || 0)),
+    b: Math.max(0, Math.round(parseFloat(cs.paddingBottom) || 0)),
+    l: Math.max(0, Math.round(parseFloat(cs.paddingLeft) || 0)),
+  };
+}
+function measureBarHeight(id, fallback) {
+  const el = document.getElementById(id);
+  if (!el || el.hidden) return fallback;
+  const r = el.getBoundingClientRect();
+  return r.height > 0 ? Math.ceil(r.height) : fallback;
+}
+function syncLayout() {
+  if (!L.W || !L.H) return;
+  const safe = readSafeInsets();
+  L.safe = safe;
+  L.hud = measureBarHeight('hud', 56 + safe.t);
+  let mapBottom = safe.b;
+  if (!L.wide && !L.shortLand) {
+    const mbEl = document.getElementById('mapbar');
+    if (mbEl && !mbEl.hidden) {
+      const b = mbEl.getBoundingClientRect();
+      mapBottom = b.height > 0 ? Math.max(safe.b, Math.ceil(L.H - b.top) + 2) : (76 + safe.b);
+    } else {
+      mapBottom = 76 + safe.b;
+    }
+  }
+  L.mapBottom = mapBottom;
+  const viewRect = {
+    x: 6 + safe.l,
+    y: L.hud + 4,
+    w: Math.max(120, L.W - 12 - safe.l - safe.r),
+    h: Math.max(120, L.H - L.hud - mapBottom - 10),
+  };
+  const prevV = L.view && L.view.rect;
+  if (!prevV || prevV.x !== viewRect.x || prevV.y !== viewRect.y || prevV.w !== viewRect.w || prevV.h !== viewRect.h || L.view.portrait !== L.portrait) {
+    L.view = makeView(viewRect, L.portrait);
+    L.mapKey = '';
+  }
+  if (L.wide) {
+    const fbEl = document.getElementById('fishbar');
+    const fbRect = fbEl && !fbEl.hidden ? fbEl.getBoundingClientRect() : null;
+    const railW = fbRect && fbRect.width > 0 ? Math.ceil(fbRect.width) : 310;
+    const rightW = railW + 20 + safe.r;
+    L.fishbarH = fbRect && fbRect.height > 0 ? Math.ceil(fbRect.height) : 260;
+    L.R = { x: safe.l, y: L.hud, w: Math.max(200, L.W - safe.l - rightW), h: Math.max(160, L.H - L.hud - safe.b) };
+    L.SR = { x: L.W - railW - 10 - safe.r, y: L.hud + 10, w: railW, h: 200 };
+  } else if (L.shortLand) {
+    const fbEl = document.getElementById('fishbar');
+    const fbRect = fbEl && !fbEl.hidden ? fbEl.getBoundingClientRect() : null;
+    const railW = fbRect && fbRect.width > 0 ? Math.ceil(fbRect.width) : 220;
+    const rightW = railW + 16 + safe.r;
+    L.fishbarH = fbRect && fbRect.height > 0 ? Math.ceil(fbRect.height) : 211;
+    L.R = { x: safe.l, y: L.hud, w: Math.max(200, L.W - safe.l - rightW), h: Math.max(160, L.H - L.hud - safe.b) };
+    L.SR = { x: L.W - railW - 8 - safe.r, y: L.hud + 6, w: railW, h: 88 };
+  } else {
+    const fbEl = document.getElementById('fishbar');
+    const measuredFb = measureBarHeight('fishbar', 130 + safe.b);
+    const fbH = fbEl && !fbEl.hidden && fbEl.classList.contains('in-fight')
+      ? Math.max(measuredFb, L.fishbarH || (130 + safe.b))
+      : measuredFb;
+    L.fishbarH = fbH;
+    const sonarH = 90;
+    const bottom = fbH + sonarH + 8;
+    L.R = { x: safe.l, y: L.hud, w: Math.max(200, L.W - safe.l - safe.r), h: Math.max(120, L.H - L.hud - bottom) };
+    L.SR = { x: safe.l + 8, y: L.H - bottom + 4, w: Math.max(180, L.W - safe.l - safe.r - 16), h: sonarH };
+  }
+}
 function resize() {
   L.W = window.innerWidth; L.H = window.innerHeight; L.dpr = Math.min(2, window.devicePixelRatio || 1);
   L.shortLand = L.H <= 460 && L.W > L.H * 1.1;
@@ -144,21 +222,7 @@ function resize() {
   document.body.classList.toggle('short-land', L.shortLand);
   cv.width = Math.round(L.W * L.dpr); cv.height = Math.round(L.H * L.dpr);
   cv.style.width = L.W + 'px'; cv.style.height = L.H + 'px';
-  L.hud = 56;
-  const mapBottom = (L.wide || L.shortLand) ? 0 : 64;
-  L.view = makeView({ x: 6, y: L.hud + 4, w: L.W - 12, h: L.H - L.hud - mapBottom - 10 }, L.portrait);
-  if (L.wide) {
-    L.R = { x: 0, y: L.hud, w: L.W - 330, h: L.H - L.hud };
-    L.SR = { x: L.W - 320, y: L.hud + 10, w: 310, h: 200 };
-  } else if (L.shortLand) {
-    const railW = 220;
-    L.R = { x: 0, y: L.hud, w: L.W - railW - 16, h: L.H - L.hud };
-    L.SR = { x: L.W - railW - 8, y: L.hud + 6, w: railW, h: 88 };
-  } else {
-    const bottom = 228;
-    L.R = { x: 0, y: L.hud, w: L.W, h: L.H - L.hud - bottom };
-    L.SR = { x: 8, y: L.H - bottom + 4, w: L.W - 16, h: 90 };
-  }
+  syncLayout();
   if (L.H >= 700) st.uwExpanded = false;
   L.mapKey = '';
 }
@@ -311,7 +375,7 @@ function drawMapScene(dt) {
     const t = S.ui.reduced ? D.run.t : easeIO(D.run.t); const p = pathPoint(D.run.path, t); bx = p.x; by = p.y; ang = p.ang; D.boat.ang = ang;
   }
   const [boatSx, boatSy] = v.toS(bx, by);
-  const mapMinX = 16, mapMaxX = L.W - 16, mapMinY = L.hud + 16, mapMaxY = L.H - (L.wide ? 16 : 76);
+  const mapMinX = 16 + L.safe.l, mapMaxX = L.W - 16 - L.safe.r, mapMinY = L.hud + 16, mapMaxY = L.H - Math.max(L.wide || L.shortLand ? 16 : 76, L.mapBottom + 12);
   const visible = Lk.allPoints().filter((p) => p.id === 'ramp' || D.spots[p.id].revealed);
   const spotProj = visible.map((p) => { const [x, y] = sp(p); return { p, x, y }; });
   let boatDrawX = boatSx, boatDrawY = boatSy, boatDrawAng = null, boatOffUx = 0, boatOffUy = 0, boatOffsetPx = 0;
@@ -350,10 +414,10 @@ function drawMapScene(dt) {
   }
   const boatBox = { x0: boatDrawX - 20, y0: boatDrawY - 20, x1: boatDrawX + 20, y1: boatDrawY + 20 };
   exclusions.push(boatBox);
-  const compassBox = { x0: L.W - 58, y0: L.hud + 10, x1: L.W - 10, y1: L.hud + 58 };
+  const compassBox = { x0: L.W - 58 - L.safe.r, y0: L.hud + 10, x1: L.W - 10 - L.safe.r, y1: L.hud + 58 };
   exclusions.push(compassBox);
   const mi = 1000 / Lk.miles * v.s;
-  const scaleSx = 16, scaleSy = !L.wide && mapbarBox ? Math.min(L.H - 78, Math.round(mapbarBox.y0 - 12)) : L.H - (L.wide ? 76 : 78);
+  const scaleSx = 16 + L.safe.l, scaleSy = !L.wide && !L.shortLand && mapbarBox ? Math.min(L.H - 78 - L.safe.b, Math.round(mapbarBox.y0 - 12)) : L.H - (L.wide || L.shortLand ? 76 : 78) - L.safe.b;
   const scaleBox = { x0: scaleSx - 4, y0: scaleSy - 22, x1: scaleSx + Math.max(mi, 52) + 6, y1: scaleSy + 8 };
   exclusions.push(scaleBox);
   // selection A* route preview (drawn under pins/boat; mid-path run-minute pill reserved in exclusions)
@@ -691,7 +755,7 @@ function drawMapScene(dt) {
     wakeActive: dbg3 ? !!dbg3.wakeActive : false,
   };
   // compass and scale
-  compass(L.W - 34, L.hud + 34, v.portrait);
+  compass(L.W - 34 - L.safe.r, L.hud + 34, v.portrait);
   ctx.strokeStyle = '#F6F3EC'; ctx.lineWidth = 3;
   ctx.beginPath(); ctx.moveTo(scaleSx, scaleSy); ctx.lineTo(scaleSx + mi, scaleSy); ctx.stroke(); ctx.font = '700 11px system-ui, sans-serif'; ctx.textAlign = 'left'; label('1 mile', scaleSx + mi / 2, scaleSy - 10, '#F6F3EC', 'rgba(14,34,51,0.75)');
   ctx.textAlign = 'center';
@@ -917,6 +981,7 @@ function goScene(name) {
   if (name !== 'fish') stopDrag();
   if (name !== 'map') stopMotor();
   ui.renderScene(); if (name === 'journal') ui.paintJournal();
+  if (name === 'map' || name === 'fish') syncLayout();
   statusHint(); kick();
 }
 function back() { goScene(st.back && st.back !== G.S.scene ? st.back : 'title'); }
@@ -1248,7 +1313,7 @@ function doAct(a, ds = {}) {
     case 'set': {
       const s = S.settings; const k = ds.k;
       if (ds.v == null) s[k] = !s[k]; else s[k] = k === 'textScale' ? +ds.v : ds.v;
-      applySettings(); save(); ui.patchSettings(); updateSoundBtn(); L.mapKey = ''; kick(); break;
+      applySettings(); save(); ui.patchSettings(); updateSoundBtn(); syncLayout(); L.mapKey = ''; kick(); break;
     }
     case 'pause': if (catchLocked()) break; ui.pauseMenu(); break;
     case 'mute': S.settings.sound = !S.settings.sound; applySettings(); save(); ui.toast(S.settings.sound ? 'Sound on' : 'Sound off'); ui.announcePolite(S.settings.sound ? 'Sound on' : 'Sound off'); updateSoundBtn(); break;
@@ -1556,7 +1621,7 @@ function isIdle() {
 }
 function rects() {
   const r = (sel) => { const el = document.querySelector(sel); if (!el || el.hidden) return null; const b = el.getBoundingClientRect(); return b.width ? { x: b.x, y: b.y, w: b.width, h: b.height } : null; };
-  return { water: L.R, sonar: L.SR, points: L.pts.map((p) => ({ id: p.id, x: p.x, y: p.y })), action: r('#action'), steerLeft: r('#steer-left'), steerRight: r('#steer-right'), uwBtn: r('#btn-uw'), underwater: underwaterRect(), fishHud: clone(FX.hud), card: r('#card'), mapbar: r('#mapbar'), fishbar: r('#fishbar'), portrait: L.portrait, wide: L.wide, shortLand: L.shortLand,
+  return { water: L.R, sonar: L.SR, hud: L.hud, mapBottom: L.mapBottom, fishbarH: L.fishbarH, safe: { ...L.safe }, points: L.pts.map((p) => ({ id: p.id, x: p.x, y: p.y })), action: r('#action'), steerLeft: r('#steer-left'), steerRight: r('#steer-right'), uwBtn: r('#btn-uw'), underwater: underwaterRect(), fishHud: clone(FX.hud), card: r('#card'), mapbar: r('#mapbar'), fishbar: r('#fishbar'), portrait: L.portrait, wide: L.wide, shortLand: L.shortLand,
     mapOverlay: { labels: st.mapLabels, exclusions: st.mapExclusions, routePreview: st.routePreview, pins: st.mapPins, landmarks: st.mapLandmarks, markers: st.mapMarkers, boat: st.boatOverlay },
     toScreen: G.S.fish ? null : null };
 }
@@ -1574,7 +1639,7 @@ window.__game = {
     if (p.fish && S.fish) deepMerge(S.fish, p.fish);
     if (p.event && S.event) deepMerge(S.event, p.event);
     if (p.scene) { S.scene = p.scene; if (['campaign', 'setup', 'briefing', 'map', 'fish', 'journal', 'weighin', 'results'].includes(p.scene)) ensureFishPlates(); }
-    L.mapKey = ''; ui.renderScene(); statusHint(); kick();
+    L.mapKey = ''; ui.renderScene(); syncLayout(); statusHint(); kick();
     return true;
   },
   isIdle,
@@ -1642,7 +1707,7 @@ window.__game = {
         }
         return { mean: sum / seeds, mean3rd: sum3 / seeds, over16Share: over16 / seeds, bySpecies, target: T.target };
       }
-      case 'layout': render(0); return rects(); // draw a frame first, so pins come from the current camera
+      case 'layout': syncLayout(); render(0); return rects(); // draw a frame first, so pins come from the current camera
       case 'geo': { // real-lake checks for tests: frame, water area, spots on water and routable, landmarks in lon/lat
         const Lk = getLake(a[0]); const g = Lk.geo; if (!g) return null; const [W, Sb, E, N] = g.frame.bbox;
         const ll = (p) => [W + p.x / 1000 * (E - W), N - p.y / 625 * (N - Sb)];

@@ -257,7 +257,7 @@ body:not(.scene-fish) .btn-uw { display: none; }
   #fishbar.in-fight .fight-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   #fishbar.in-fight .btn.action { grid-column: 1 / -1; order: -1; }
   #fishbar .btn.action { min-height: 72px; height: 72px; font-size: 1.15em; }
-  .scene-fish #status { left: calc((100vw - 330px) / 2); max-width: min(calc(100vw - 354px), 640px); }
+  .scene-fish #status { left: calc((100vw - 330px - var(--sar) + var(--sal)) / 2); max-width: min(calc(100vw - 354px - var(--sal) - var(--sar)), 640px); }
 }
 @media (max-width: 899px) {
   #fishbar { left: 0; right: 0; bottom: 0; padding: 6px calc(8px + var(--sar)) calc(8px + var(--sab)) calc(8px + var(--sal)); background: rgba(14, 34, 51, 0.94); border-top: 1.5px solid var(--border-brass); height: calc(130px + var(--sab)); display: grid; grid-template-columns: 1fr auto; grid-template-rows: 46px 64px; }
