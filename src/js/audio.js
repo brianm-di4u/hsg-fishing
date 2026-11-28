@@ -1,5 +1,5 @@
 // WebAudio synthesis: 0-KB 5-bus DSP graph, shared noise buffers, pre-fader limiter, and offline verification.
-const MASTER_TRIM = 0.6;
+const MASTER_TRIM = 0.78;
 const MUTE_GAIN = 0.0001;
 const GAIN_TC = 0.015;
 const FADE_CONT = 0.04;
@@ -7,6 +7,7 @@ const BG_RAMP = 0.025;
 const NOISE_SEC = 3.0;
 const LIMITER_CFG = Object.freeze({ threshold: -3.0, knee: 6.0, ratio: 12.0, attack: 0.002, release: 0.12 });
 const BUS_NAMES = Object.freeze(['ambience', 'foley', 'cue', 'ui', 'stinger']);
+const BUS_MAKEUP = Object.freeze({ ambience: 1.0, foley: 2.8, cue: 3.2, ui: 3.6, stinger: 2.4 });
 const DUCK_GAIN = 0.5; // -6 dB sidechain duck on ambienceBus
 
 let ac = null, master = null, graph = null, drag = null, motor = null;
@@ -172,7 +173,7 @@ function buildGraph(a, initMasterGain, initAmbVol, isLive = false) {
   foleyHpf.frequency.setValueAtTime(120, now);
   foleyHpf.Q.setValueAtTime(0.707, now);
   const foleyGain = a.createGain();
-  foleyGain.gain.setValueAtTime(1.0, now);
+  foleyGain.gain.setValueAtTime(BUS_MAKEUP.foley, now);
   foleyHpf.connect(foleyGain);
   foleyGain.connect(masterSum);
 
@@ -182,7 +183,7 @@ function buildGraph(a, initMasterGain, initAmbVol, isLive = false) {
   cueHpf.frequency.setValueAtTime(100, now);
   cueHpf.Q.setValueAtTime(0.707, now);
   const cueGain = a.createGain();
-  cueGain.gain.setValueAtTime(1.0, now);
+  cueGain.gain.setValueAtTime(BUS_MAKEUP.cue, now);
   cueHpf.connect(cueGain);
   cueGain.connect(masterSum);
 
@@ -196,7 +197,7 @@ function buildGraph(a, initMasterGain, initAmbVol, isLive = false) {
   uiLpf.frequency.setValueAtTime(5500, now);
   uiLpf.Q.setValueAtTime(0.707, now);
   const uiGain = a.createGain();
-  uiGain.gain.setValueAtTime(1.0, now);
+  uiGain.gain.setValueAtTime(BUS_MAKEUP.ui, now);
   uiHpf.connect(uiLpf);
   uiLpf.connect(uiGain);
   uiGain.connect(masterSum);
@@ -211,7 +212,7 @@ function buildGraph(a, initMasterGain, initAmbVol, isLive = false) {
   stingLpf.frequency.setValueAtTime(6500, now);
   stingLpf.Q.setValueAtTime(0.707, now);
   const stingGain = a.createGain();
-  stingGain.gain.setValueAtTime(1.0, now);
+  stingGain.gain.setValueAtTime(BUS_MAKEUP.stinger, now);
   stingShelf.connect(stingLpf);
   stingLpf.connect(stingGain);
   stingGain.connect(masterSum);
@@ -551,39 +552,39 @@ const CUE_BUS = {
   shimmer: 'stinger',
 };
 
-// 4-Material Lodge UI Palette (W4-S4-03 / WF-4 §4.C)
+// 4-Material Lodge UI Palette (W4-S4-03 / WF-4 §4.C, calibrated to -18..-16 dBFS @ vol=0.5)
 function buildUiCedar(g, dst, t0, rnd) {
   const j = jit(rnd, 0.06);
   // Woody cedar dock knock: warm body (240->155 Hz) + crisp 4 ms knock transient
-  toneOn(g.ac, dst, t0, 240 * j, 0.055, 'triangle', 0.16, 0.65, 0, 0.002);
-  noiseOn(g, dst, t0, 0.018, 1250 * j, 0.12, 2.2, 0.85, 0, rnd, 'pink', 'bandpass', 0.0015);
+  toneOn(g.ac, dst, t0, 240 * j, 0.055, 'triangle', 0.27, 0.65, 0, 0.002);
+  noiseOn(g, dst, t0, 0.018, 1250 * j, 0.21, 2.2, 0.85, 0, rnd, 'pink', 'bandpass', 0.0015);
 }
 function buildUiBrass(g, dst, t0, rnd) {
   const j = jit(rnd, 0.05);
   // Antique brass tackle latch: 1650 Hz + 2900 Hz double-clack (25 ms spacing, 65 ms metallic release)
-  toneOn(g.ac, dst, t0, 1650 * j, 0.038, 'triangle', 0.11, 0.94, 0, 0.0015);
-  noiseOn(g, dst, t0, 0.014, 2400 * j, 0.09, 3.2, 0.9, 0, rnd, 'white', 'bandpass', 0.001);
-  toneOn(g.ac, dst, t0, 2900 * j, 0.065, 'sine', 0.10, 0.96, 0.025, 0.0015);
-  toneOn(g.ac, dst, t0, 1450 * j, 0.045, 'triangle', 0.06, 0.92, 0.025, 0.0015);
+  toneOn(g.ac, dst, t0, 1650 * j, 0.038, 'triangle', 0.095, 0.94, 0, 0.0015);
+  noiseOn(g, dst, t0, 0.014, 2400 * j, 0.08, 3.2, 0.9, 0, rnd, 'white', 'bandpass', 0.001);
+  toneOn(g.ac, dst, t0, 2900 * j, 0.065, 'sine', 0.09, 0.96, 0.025, 0.0015);
+  toneOn(g.ac, dst, t0, 1450 * j, 0.045, 'triangle', 0.055, 0.92, 0.025, 0.0015);
 }
 function buildUiCeramic(g, dst, t0, rnd, opt = {}) {
   const j = jit(rnd, 0.05);
   const spd = typeof opt === 'string' ? opt : (opt && opt.speed);
   const baseHz = spd === 'slow' ? 1800 : spd === 'fast' ? 2550 : 2150;
   // Ceramic guide detent: 1.5 ms A / 18 ms D
-  toneOn(g.ac, dst, t0, baseHz * j, 0.026, 'sine', 0.12, 0.98, 0, 0.0015);
-  noiseOn(g, dst, t0, 0.014, baseHz * 1.15 * j, 0.07, 4.5, 0.9, 0, rnd, 'white', 'bandpass', 0.0015);
+  toneOn(g.ac, dst, t0, baseHz * j, 0.026, 'sine', 0.19, 0.98, 0, 0.0015);
+  noiseOn(g, dst, t0, 0.014, baseHz * 1.15 * j, 0.11, 4.5, 0.9, 0, rnd, 'white', 'bandpass', 0.0015);
 }
 function buildUiBrush(g, dst, t0, rnd) {
   const j = jit(rnd, 0.06);
   // Field-guide page brush: soft filtered pink-noise sweep 1300 -> 2500 Hz
-  noiseOn(g, dst, t0, 0.075, 1300 * j, 0.36, 1.3, 1.9, 0, rnd, 'pink', 'bandpass', 0.008);
+  noiseOn(g, dst, t0, 0.075, 1300 * j, 0.98, 1.3, 1.9, 0, rnd, 'pink', 'bandpass', 0.008);
 }
 function buildUiDeny(g, dst, t0, rnd) {
   const j = jit(rnd, 0.04);
   // Damped cedar denial thud: muted low double-thud 155 -> 100 Hz
-  toneOn(g.ac, dst, t0, 155 * j, 0.07, 'triangle', 0.16, 0.65, 0, 0.003);
-  toneOn(g.ac, dst, t0, 128 * j, 0.09, 'triangle', 0.15, 0.62, 0.065, 0.003);
+  toneOn(g.ac, dst, t0, 155 * j, 0.07, 'triangle', 0.185, 0.65, 0, 0.003);
+  toneOn(g.ac, dst, t0, 128 * j, 0.09, 'triangle', 0.17, 0.62, 0.065, 0.003);
 }
 
 // Single Baitcaster slipping-drag metallic pawl impulse (2.8-4.4 kHz BPF, Q 7 standard / Q 4.5 Smooth-Drag, +-4% pitch jitter)
@@ -591,8 +592,8 @@ function triggerDragPawl(g, dst, t0, tension, smoothDrag, rnd) {
   const j = jit(rnd, 0.04);
   const fc = (2800 + clamp(tension, 0, 1.1) * 1450) * j;
   const q = smoothDrag ? 4.5 : 7.0;
-  noiseOn(g, dst, t0, 0.015, fc, 0.16, q, 0.92, 0, rnd, 'white', 'bandpass', 0.0008);
-  toneOn(g.ac, dst, t0, fc * 0.62, 0.014, 'sine', 0.055, 0.88, 0, 0.0008);
+  noiseOn(g, dst, t0, 0.015, fc, 0.27, q, 0.92, 0, rnd, 'white', 'bandpass', 0.0008);
+  toneOn(g.ac, dst, t0, fc * 0.62, 0.014, 'sine', 0.095, 0.88, 0, 0.0008);
   if (g.isLive) {
     dragStats.pawlCount++;
     dragStats.pawlQ = q;
@@ -662,11 +663,11 @@ const CUE_BUILDERS = {
     const j = jit(rnd, 0.07);
     const dNorm = clamp((opt && opt.d) || 0.6, 0.25, 1.0);
     const acc = (opt && opt.acc != null) ? opt.acc : 0.7;
-    noiseOn(g, dst, t0, 0.18, 820 * j, 0.24, 1.1, 3.8, 0, rnd, 'pink', 'bandpass', 0.022);
-    noiseOn(g, dst, t0, 0.22 + dNorm * 0.22, 1650 * j, 0.14, 2.2, 0.58, 0.06, rnd, 'white', 'bandpass', 0.015);
+    noiseOn(g, dst, t0, 0.18, 820 * j, 0.92, 1.1, 3.8, 0, rnd, 'pink', 'bandpass', 0.022);
+    noiseOn(g, dst, t0, 0.22 + dNorm * 0.22, 1650 * j, 0.50, 2.2, 0.58, 0.06, rnd, 'white', 'bandpass', 0.015);
     if (acc >= 0.85) {
-      toneOn(g.ac, dst, t0 + 0.04, 2800 * j, 0.12, 'sine', 0.08, 1.04, 0, 0.003);
-      toneOn(g.ac, dst, t0 + 0.06, 4200 * j, 0.10, 'sine', 0.05, 1.02, 0, 0.003);
+      toneOn(g.ac, dst, t0 + 0.04, 2800 * j, 0.12, 'sine', 0.16, 1.04, 0, 0.003);
+      toneOn(g.ac, dst, t0 + 0.06, 4200 * j, 0.10, 'sine', 0.10, 1.02, 0, 0.003);
     }
   },
   // 3. Plop: physically accurate upward Minnaert bubble chirp (240 -> 620 Hz) + optional bank-skip tick
@@ -681,8 +682,8 @@ const CUE_BUILDERS = {
     }
     const f0 = (240 / Math.sqrt(sz)) * j;
     const f1 = (620 / Math.sqrt(sz)) * j;
-    toneOn(g.ac, dst, t0 + off, f0, 0.18, 'sine', 0.26, f1 / f0, 0, 0.003);
-    noiseOn(g, dst, t0 + off, 0.14, 1100 * j, 0.15, 1.2, 0.65, 0.002, rnd, 'pink', 'bandpass', 0.003);
+    toneOn(g.ac, dst, t0 + off, f0, 0.18, 'sine', 0.29, f1 / f0, 0, 0.003);
+    noiseOn(g, dst, t0 + off, 0.14, 1100 * j, 0.18, 1.2, 0.65, 0.002, rnd, 'pink', 'bandpass', 0.003);
   },
   // 4. Speed-synced mechanical gear-tooth pawl micro-click (+-9% pitch, +-15% gain) + 600 Hz bearing whisper
   reel: (g, dst, t0, rnd) => {
@@ -693,9 +694,9 @@ const CUE_BUILDERS = {
       lastReelPitch = pj;
       lastReelGain = gj;
     }
-    noiseOn(g, dst, t0, 0.015, 1750 * pj, 0.13 * gj, 3.2, 0.85, 0, rnd, 'white', 'bandpass', 0.0015);
-    toneOn(g.ac, dst, t0, 950 * pj, 0.014, 'sine', 0.075 * gj, 0.9, 0, 0.0015);
-    noiseOn(g, dst, t0, 0.028, 600 * pj, 0.045 * gj, 1.8, 0.95, 0, rnd, 'pink', 'bandpass', 0.003);
+    noiseOn(g, dst, t0, 0.015, 1750 * pj, 0.66 * gj, 3.2, 0.85, 0, rnd, 'white', 'bandpass', 0.0015);
+    toneOn(g.ac, dst, t0, 950 * pj, 0.014, 'sine', 0.38 * gj, 0.9, 0, 0.0015);
+    noiseOn(g, dst, t0, 0.028, 600 * pj, 0.21 * gj, 1.8, 0.95, 0, rnd, 'pink', 'bandpass', 0.003);
   },
   // 5. Twitch: topwater cupped hollow bloop-pop vs depth-attenuated subsurface water-cut thump
   twitch: (g, dst, t0, rnd, opt = {}) => {
@@ -703,13 +704,13 @@ const CUE_BUILDERS = {
     const top = opt && opt.kind === 'top';
     const depth = (opt && typeof opt.depth === 'number') ? opt.depth : 3;
     if (top) {
-      toneOn(g.ac, dst, t0, 220 * j, 0.11, 'sine', 0.24, 2.45, 0, 0.004);
-      noiseOn(g, dst, t0, 0.09, 2800 * j, 0.18, 1.8, 0.62, 0.012, rnd, 'white', 'bandpass', 0.004);
+      toneOn(g.ac, dst, t0, 220 * j, 0.11, 'sine', 0.28, 2.45, 0, 0.004);
+      noiseOn(g, dst, t0, 0.09, 2800 * j, 0.24, 1.8, 0.62, 0.012, rnd, 'white', 'bandpass', 0.004);
     } else {
       const atten = 1 / (1 + Math.max(0, depth) * 0.08);
       const fc = clamp(820 - depth * 28, 340, 880) * j;
-      toneOn(g.ac, dst, t0, 175 * j, 0.095, 'sine', 0.20 * atten, 0.65, 0, 0.005);
-      noiseOn(g, dst, t0, 0.11, fc, 0.20 * atten, 1.5, 0.6, 0, rnd, 'pink', 'bandpass', 0.005);
+      toneOn(g.ac, dst, t0, 175 * j, 0.095, 'sine', 0.28 * atten, 0.65, 0, 0.005);
+      noiseOn(g, dst, t0, 0.11, fc, 0.28 * atten, 1.5, 0.6, 0, rnd, 'pink', 'bandpass', 0.005);
     }
   },
   // 6. Bite: weight-scaled sub-low water gulp + line-zip transient + 880->1175 Hz alert chime (-6 dB duck)
@@ -719,21 +720,21 @@ const CUE_BUILDERS = {
     const wScale = 0.85 + Math.min(0.45, Math.log(1 + w) * 0.15);
     duckAmbience(g, t0, 0.24);
     toneOn(g.ac, dst, t0, (118 - Math.min(24, w)) * j, 0.20, 'sine', 0.42 * wScale, 0.55, 0, 0.002);
-    noiseOn(g, dst, t0, 0.08, 2600 * j, 0.22, 2.4, 0.72, 0.004, rnd, 'white', 'bandpass', 0.002);
-    toneOn(g.ac, dst, t0, 880 * j, 0.12, 'triangle', 0.18, 1.335, 0.015, 0.002);
+    noiseOn(g, dst, t0, 0.08, 2600 * j, 0.24, 2.4, 0.72, 0.004, rnd, 'white', 'bandpass', 0.002);
+    toneOn(g.ac, dst, t0, 880 * j, 0.12, 'triangle', 0.20, 1.335, 0.015, 0.002);
   },
   // 7. Missed bite: quick slack whip-swish + muted descending wood-note (390 -> 260 Hz)
   missed: (g, dst, t0, rnd) => {
     const j = jit(rnd, 0.05);
-    noiseOn(g, dst, t0, 0.12, 1350 * j, 0.16, 1.4, 0.48, 0, rnd, 'pink', 'bandpass', 0.006);
-    toneOn(g.ac, dst, t0, 390 * j, 0.22, 'triangle', 0.18, 0.67, 0.02, 0.008);
+    noiseOn(g, dst, t0, 0.12, 1350 * j, 0.20, 1.4, 0.48, 0, rnd, 'pink', 'bandpass', 0.006);
+    toneOn(g.ac, dst, t0, 390 * j, 0.22, 'triangle', 0.21, 0.67, 0.02, 0.008);
   },
   // 8. Hook-set: graphite whip-crack + loaded rod-butt resonance thump + brief initial drag zip
   hook: (g, dst, t0, rnd) => {
     const j = jit(rnd, 0.05);
-    noiseOn(g, dst, t0, 0.11, 3200 * j, 0.28, 2.2, 0.68, 0, rnd, 'white', 'bandpass', 0.002);
-    toneOn(g.ac, dst, t0, 180 * j, 0.14, 'triangle', 0.24, 0.64, 0, 0.002);
-    noiseOn(g, dst, t0, 0.09, 2900 * j, 0.16, 5.0, 1.15, 0.045, rnd, 'white', 'bandpass', 0.002);
+    noiseOn(g, dst, t0, 0.11, 3200 * j, 0.78, 2.2, 0.68, 0, rnd, 'white', 'bandpass', 0.002);
+    toneOn(g.ac, dst, t0, 180 * j, 0.14, 'triangle', 0.68, 0.64, 0, 0.002);
+    noiseOn(g, dst, t0, 0.09, 2900 * j, 0.42, 5.0, 1.15, 0.045, rnd, 'white', 'bandpass', 0.002);
   },
   // 9. Surge windup (0.35 s extended-attack anticipation, archetype-tuned; preserves rising attackProfile)
   surgeWindup: (g, dst, t0, rnd, opt = {}) => {
@@ -773,20 +774,20 @@ const CUE_BUILDERS = {
     const w = clamp((opt && opt.w) || 4, 0.5, 30);
     const wScale = 0.85 + Math.min(0.45, Math.log(1 + w) * 0.14);
     // Layer 1: low water-displacement thud
-    toneOn(g.ac, dst, t0, (135 - Math.min(35, w * 1.4)) * j, 0.20, 'sine', 0.24 * wScale, 0.52, 0, 0.004);
+    toneOn(g.ac, dst, t0, (135 - Math.min(35, w * 1.4)) * j, 0.20, 'sine', 0.27 * wScale, 0.52, 0, 0.004);
     // Layer 2: erupting spray burst (1.4-4.2 kHz)
-    noiseOn(g, dst, t0, 0.42, 1850 * j, 0.28 * wScale, 0.85, 0.48, 0.004, rnd, 'pink', 'bandpass', 0.005);
+    noiseOn(g, dst, t0, 0.42, 1850 * j, 0.34 * wScale, 0.85, 0.48, 0.004, rnd, 'pink', 'bandpass', 0.005);
     // Layer 3: decelerating droplet patter tail
-    noiseOn(g, dst, t0, 0.12, 3200 * j, 0.11, 2.2, 0.72, 0.12, rnd, 'white', 'bandpass', 0.004);
-    noiseOn(g, dst, t0, 0.11, 2700 * j, 0.085, 2.4, 0.75, 0.22, rnd, 'white', 'bandpass', 0.004);
-    noiseOn(g, dst, t0, 0.10, 2200 * j, 0.06, 2.5, 0.8, 0.31, rnd, 'white', 'bandpass', 0.004);
+    noiseOn(g, dst, t0, 0.12, 3200 * j, 0.14, 2.2, 0.72, 0.12, rnd, 'white', 'bandpass', 0.004);
+    noiseOn(g, dst, t0, 0.11, 2700 * j, 0.11, 2.4, 0.75, 0.22, rnd, 'white', 'bandpass', 0.004);
+    noiseOn(g, dst, t0, 0.10, 2200 * j, 0.08, 2.5, 0.8, 0.31, rnd, 'white', 'bandpass', 0.004);
   },
   // 12. Line snap: razor-sharp 4.2-6.8 kHz monofilament whip-crack + hollow graphite recoil thud
   snap: (g, dst, t0, rnd) => {
     const j = jit(rnd, 0.04);
     duckAmbience(g, t0, 0.22);
-    noiseOn(g, dst, t0, 0.085, 5400 * j, 0.38, 4.2, 0.78, 0, rnd, 'white', 'bandpass', 0.001);
-    toneOn(g.ac, dst, t0, 240 * j, 0.16, 'triangle', 0.22, 0.5, 0.004, 0.002);
+    noiseOn(g, dst, t0, 0.085, 5400 * j, 0.78, 4.2, 0.78, 0, rnd, 'white', 'bandpass', 0.001);
+    toneOn(g.ac, dst, t0, 240 * j, 0.16, 'triangle', 0.48, 0.5, 0.004, 0.002);
   },
   // 13. Lost (thrown / pulled): slack line drop-out + warm muted acoustic downward fifth (330 -> 220 Hz)
   lost: (g, dst, t0, rnd) => {
@@ -828,8 +829,8 @@ const CUE_BUILDERS = {
   // 18. Back (lure return to boat): light lure-exit drip + gentle graphite tip-tap
   back: (g, dst, t0, rnd) => {
     const j = jit(rnd, 0.08);
-    toneOn(g.ac, dst, t0, 480 * j, 0.065, 'sine', 0.14, 1.9, 0, 0.003);
-    noiseOn(g, dst, t0, 0.03, 1450 * j, 0.11, 2.6, 0.85, 0.025, rnd, 'white', 'bandpass', 0.002);
+    toneOn(g.ac, dst, t0, 480 * j, 0.065, 'sine', 0.25, 1.9, 0, 0.003);
+    noiseOn(g, dst, t0, 0.03, 1450 * j, 0.20, 2.6, 0.85, 0.025, rnd, 'white', 'bandpass', 0.002);
   },
   // 19. Catch: landing net water-slosh + size-scaled warm acoustic plucked triad (D-major / major-9th for >= 4 lb)
   catch: (g, dst, t0, rnd, opt = {}) => {
@@ -897,8 +898,8 @@ const CUE_BUILDERS = {
     f.type = 'lowpass'; f.frequency.setValueAtTime(1400, t0); f.Q.setValueAtTime(0.8, t0);
     f.connect(dst);
     for (const dly of [0, 0.24]) {
-      toneOn(a, f, t0 + dly, 680, 0.16, 'triangle', 0.22, 1.0, 0, 0.006);
-      toneOn(a, f, t0 + dly, 683, 0.15, 'sawtooth', 0.08, 1.0, 0, 0.008);
+      toneOn(a, f, t0 + dly, 680, 0.16, 'triangle', 0.26, 1.0, 0, 0.006);
+      toneOn(a, f, t0 + dly, 683, 0.15, 'sawtooth', 0.095, 1.0, 0, 0.008);
     }
   },
   // 26. Spool-limit alert: rapid metallic triple-click distinct from dockside horn
@@ -907,8 +908,8 @@ const CUE_BUILDERS = {
     duckAmbience(g, t0, 0.30);
     [0, 0.075, 0.15].forEach((dly, i) => {
       const hz = (2350 + i * 420) * j;
-      toneOn(g.ac, dst, t0 + dly, hz, 0.04, 'triangle', 0.18, 0.92, 0, 0.0015);
-      noiseOn(g, dst, t0 + dly, 0.02, hz * 1.15, 0.14, 4.5, 0.9, 0, rnd, 'white', 'bandpass', 0.001);
+      toneOn(g.ac, dst, t0 + dly, hz, 0.04, 'triangle', 0.28, 0.92, 0, 0.0015);
+      noiseOn(g, dst, t0 + dly, 0.02, hz * 1.15, 0.22, 4.5, 0.9, 0, rnd, 'white', 'bandpass', 0.001);
     });
   },
   // 27. Carpenter Dam siren: hydroelectric canyon horn sweep (480->780->510 Hz dual-detuned brassy saw+tri)
@@ -919,18 +920,18 @@ const CUE_BUILDERS = {
     f.type = 'lowpass'; f.frequency.setValueAtTime(1250, t0); f.Q.setValueAtTime(1.1, t0);
     f.connect(dst);
     for (const det of [1.0, 1.007]) {
-      toneOn(a, f, t0, 480 * det, 0.56, 'sawtooth', 0.10, 1.625, 0, 0.10);
-      toneOn(a, f, t0, 480 * det, 0.56, 'triangle', 0.11, 1.625, 0, 0.10);
-      toneOn(a, f, t0 + 0.54, 780 * det, 0.68, 'sawtooth', 0.10, 0.654, 0, 0.04);
-      toneOn(a, f, t0 + 0.54, 780 * det, 0.68, 'triangle', 0.11, 0.654, 0, 0.04);
+      toneOn(a, f, t0, 480 * det, 0.56, 'sawtooth', 0.115, 1.625, 0, 0.10);
+      toneOn(a, f, t0, 480 * det, 0.56, 'triangle', 0.125, 1.625, 0, 0.10);
+      toneOn(a, f, t0 + 0.54, 780 * det, 0.68, 'sawtooth', 0.115, 0.654, 0, 0.04);
+      toneOn(a, f, t0 + 0.54, 780 * det, 0.68, 'triangle', 0.125, 0.654, 0, 0.04);
     }
   },
   // 28a. Weigh-in LED relay tick: escalating mechanical solenoid clack (1100 -> 1480 Hz per fish)
   tick: (g, dst, t0, rnd, opt = {}) => {
     const step = clamp((opt && opt.step) || 1, 1, 6);
     const hz = 1100 + (step - 1) * 95;
-    toneOn(g.ac, dst, t0, hz, 0.032, 'triangle', 0.16, 0.92, 0, 0.0015);
-    noiseOn(g, dst, t0, 0.018, hz * 1.4, 0.12, 3.8, 0.85, 0, rnd, 'white', 'bandpass', 0.001);
+    toneOn(g.ac, dst, t0, hz, 0.032, 'triangle', 0.24, 0.92, 0, 0.0015);
+    noiseOn(g, dst, t0, 0.018, hz * 1.4, 0.18, 3.8, 0.85, 0, rnd, 'white', 'bandpass', 0.001);
   },
   // 28b. Weigh-in fanfare: warm acoustic/brass 5-note reveal fanfare
   fanfare: (g, dst, t0, rnd) => {

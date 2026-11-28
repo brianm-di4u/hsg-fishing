@@ -397,4 +397,41 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'default-volume loudness calibration (-18..-6 dBFS bands) & 0-clipping headroom at vol=1.0 (W4-P-N04)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 83 });
+      const measure = (name, secs, opt) => t.game('audioRender', name, secs, false, opt);
+      // 1. Default volume (0.50) per-bus intelligibility bands
+      const uiNames = ['uiCedar', 'uiBrass', 'uiCeramic', 'uiBrush', 'uiDeny'];
+      for (const n of uiNames) {
+        const r = await measure(n, 0.5, { vol: 0.5, seed: 101 });
+        t.expect(r && r.peakDb >= -19.0 && r.peakDb <= -14.5, `UI ${n} at vol=0.5 sits in -18..-16 dBFS band (got ${r && r.peakDb} dBFS, peak=${r && r.peak})`);
+      }
+      const foleyNames = ['reel', 'drag', 'cast', 'plop', 'splash', 'motor', 'twitch'];
+      for (const n of foleyNames) {
+        const r = await measure(n, n === 'drag' || n === 'motor' ? 1.2 : 0.6, { vol: 0.5, seed: 101, kind: 'top', w: 5.0, mph: 60 });
+        t.expect(r && r.peakDb >= -16.5 && r.peakDb <= -11.0, `Foley ${n} at vol=0.5 sits in -16..-12 dBFS band (got ${r && r.peakDb} dBFS, peak=${r && r.peak})`);
+      }
+      const urgentNames = ['bite', 'siren', 'snap', 'warn', 'spoolWarn', 'hook'];
+      for (const n of urgentNames) {
+        const r = await measure(n, n === 'siren' ? 1.5 : 0.6, { vol: 0.5, seed: 101, w: 5.0 });
+        t.expect(r && r.peakDb >= -11.0 && r.peakDb <= -6.5, `Urgent ${n} at vol=0.5 sits in -10..-6 dBFS band (got ${r && r.peakDb} dBFS, peak=${r && r.peak})`);
+      }
+      const amb = await measure('duckProbe', 0.9, { vol: 0.5, ambVol: 0.55 });
+      t.expect(amb && amb.peakDb >= -26.0 && amb.peakDb <= -20.0, `ambienceBus pre-duck sits in -26..-20 dBFS at default vol=0.5/ambVol=0.55 (got ${amb && amb.peakDb} dBFS)`);
+
+      // 2. Maximum volume (vol=1.0, ambVol=1.0) strictly < 0.90 linear peak and 0 clipped samples across solo cues & worst-case mixes
+      const mixes = [
+        ['weigh-in', ['fanfare', 'cheer', 'tick'], false],
+        ['fight', ['splash', 'bite', 'warn', 'surgeWindup'], true],
+        ['dam-siren', ['siren', 'warn', 'splash', 'snap'], true],
+        ['all-urgent', ['bite', 'hook', 'snap', 'siren', 'warn', 'spoolWarn', 'splash'], true],
+      ];
+      for (const [label, cues, drag] of mixes) {
+        const r = await measure('mix', 2.0, { vol: 1.0, ambVol: 1.0, cues, drag, tension: 0.96, seed: 301 });
+        t.expect(r && r.clippedSamples === 0 && r.peak < 0.90, `worst-case ${label} mix at vol=1.0 stays < 0.90 with 0 clipping (peak=${r && r.peak}, clipped=${r && r.clippedSamples})`);
+      }
+    },
+  },
 ];

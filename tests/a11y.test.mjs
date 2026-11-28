@@ -286,7 +286,7 @@ export const tests = [
       await t.page.locator('#mapbar [data-act="scan"]').click();
       let s = await waitFor(t, (q) => q.audio && q.audio.created && q.audio.state === 'running', 3000, 'AudioContext running');
       t.equal(s.audio.on, true, 'audio starts enabled');
-      t.expect(Math.abs(s.audio.targetGain - 0.3) < 0.001, 'initial master target gain is vol * 0.6 (0.3)');
+      t.expect(Math.abs(s.audio.targetGain - 0.39) < 0.001, 'initial master target gain is vol * 0.78 (0.39, W4-P-N04 / WF-4 §4.A)');
       const writesBefore = s.audio.gainWrites;
       // Trigger multiple sounds (speed clicks, cast, bite, hook, drag) — ctx() must not write master.gain per trigger
       await fishAt(t, 'h-docks');
@@ -313,15 +313,15 @@ export const tests = [
       await t.game('setState', { settings: { theme: 'dark' } });
       s = await t.state();
       t.equal(s.audio.gainWrites, writesAfterMute, 'unrelated settings change does not rewrite master.gain');
-      // Unmute via M key -> master gain ramps smoothly back to vol * 0.6
+      // Unmute via M key -> master gain ramps smoothly back to vol * 0.78 (0.39)
       await t.page.keyboard.press('m');
-      s = await waitFor(t, (q) => q.audio.on === true && q.audio.masterGain != null && q.audio.masterGain >= 0.25, 2000, 'master gain unmuted back to 0.3');
-      t.expect(Math.abs(s.audio.targetGain - 0.3) < 0.001, 'unmute restores targetGain to 0.3');
+      s = await waitFor(t, (q) => q.audio.on === true && q.audio.masterGain != null && q.audio.masterGain >= 0.33, 2000, 'master gain unmuted back to 0.39');
+      t.expect(Math.abs(s.audio.targetGain - 0.39) < 0.001, 'unmute restores targetGain to 0.39');
       // Volume slider change -> smooth setTargetAtTime update with zero direct .value writes
       await t.game('scene', 'settings');
       await t.page.locator('#vol').evaluate((el) => { el.value = '0.8'; el.dispatchEvent(new Event('input', { bubbles: true })); });
-      s = await waitFor(t, (q) => q.audio.masterGain != null && q.audio.masterGain >= 0.42, 2000, 'volume slider raises master gain smoothly');
-      t.expect(Math.abs(s.audio.targetGain - 0.48) < 0.001, 'volume 0.8 sets targetGain to 0.48');
+      s = await waitFor(t, (q) => q.audio.masterGain != null && q.audio.masterGain >= 0.55, 2000, 'volume slider raises master gain smoothly');
+      t.expect(Math.abs(s.audio.targetGain - 0.624) < 0.001, 'volume 0.8 sets targetGain to 0.624');
       spy = await t.page.evaluate(() => window.__audioSpy);
       t.equal(spy.directMasterWrites, 0, 'volume drag uses setTargetAtTime with zero direct master.gain.value writes');
     },
