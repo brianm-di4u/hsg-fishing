@@ -46,14 +46,16 @@ export const tests = [
       for (let i = 0; i < 25; i++) { const s = await t.state(); if (s.ui.card && !s.ui.card.startsWith('lm:') && s.ui.card !== 'ramp') break; await t.page.keyboard.press('ArrowRight'); }
       let s = await t.state();
       const target = s.ui.card;
-      await t.page.locator('#card .btn.primary').focus();
+      await t.page.keyboard.press('Enter');
+      t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.dataset.act), 'runTo', 'Enter on map #cv moves focus to #card primary CTA (Run here)');
       await t.page.keyboard.press('Enter');
       await t.game('act', 'finishAnim');
       s = await t.state();
       t.equal(s.day.boat.at, target, 'ran to the spot by keyboard');
       await t.page.focus('#cv');
       for (let i = 0; i < 25; i++) { s = await t.state(); if (s.ui.card === target) break; await t.page.keyboard.press('ArrowRight'); }
-      await t.page.locator('#card [data-act="fishHere"]').focus();
+      await t.page.keyboard.press('Enter');
+      t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.dataset.act), 'fishHere', 'Enter on map #cv moves focus to #card primary CTA (Fish here)');
       await t.page.keyboard.press('Enter');
       t.equal((await t.state()).scene, 'fish', 'fishing by keyboard');
       await t.page.focus('#cv');
