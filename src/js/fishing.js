@@ -24,6 +24,14 @@ export const TWITCH_CD = 0.45;
 export const SNAG_WIN = 0.90;
 export const SNAG_ASSIST_T = 0.18;
 export const SNAG_MISS_WAIT = 0.40;
+export const ROD_DEADZONE = 0.08;
+export const ROD_TAU_ATTACK = 0.045;
+export const ROD_TAU_RELEASE = 0.065;
+export const BITE_GRACE = 0.08;
+export const BITE_RELEASE_MIN = 0.08;
+export const FLIGHT_REEL_BUF = 0.20;
+export const HOOK_HOLD_CARRY = 0.12;
+export const RECOVERY_CANCEL_T = 0.55;
 const LAST_RUN_SPECIES = new Set(['striper', 'hybrid', 'pike', 'muskie']);
 export function qualifiesLastRun(spId, w) {
   const sp = SPECIES[spId];
@@ -123,7 +131,8 @@ export function enterSpot(spot) {
   S.fish = {
     spot: spot.id, phase: 'aim', lure, color: prev ? prev.color : LURES[lure].colors[0], speed: prev ? prev.speed : 'med',
     aim: { x: 0.5, y: 0.45 }, charge: null, lureP: null, flight: null, reel: false, rod: 0, wet: 0, stillT: 0, twitchCd: 0, grassT: 0, fouled: false,
-    bite: null, snag: null, snagImmune: 0, fight: null, catch: null, msg: null, msgT: 0, follow: null, forced: null, t: 0, lastAcc: null,
+    bite: null, biteGrace: null, biteGraceT: 0, flightBuf: 0, hookHoldT: 0, lostT: 0, snagMissT: 0,
+    snag: null, snagImmune: 0, fight: null, catch: null, msg: null, msgT: 0, follow: null, forced: null, t: 0, lastAcc: null,
   };
   S.scene = 'fish';
   bus.emit('enter', spot);
@@ -230,6 +239,7 @@ export function cast(x, y, acc = 1) {
   F.lastAcc = Math.round(acc * 100) / 100;
   F.flight = { x0: ROD.x, y0: ROD.y, x1: lx, y1: ly, t: 0, dur: 0.45 + 0.45 * d / maxD, bank };
   F.phase = 'flight'; F.wet = 0; F.stillT = 0; F.twitchCd = 0; F.grassT = 0; F.fouled = false; F.snag = null; F.snagImmune = 0; F.follow = null; F.reel = false; F.rod = 0;
+  F.biteGrace = null; F.biteGraceT = 0; F.flightBuf = 0; F.hookHoldT = 0; F.lostT = 0; F.snagMissT = 0;
   S.day.casts++;
   if (S.day.spots[F.spot]) S.day.spots[F.spot].fished = true;
   bus.emit('cast', F.flight);
@@ -243,6 +253,8 @@ export function tickFish(dt) {
   if (F.msgT > 0) { F.msgT -= dt; if (F.msgT <= 0) F.msg = null; }
   if (F.twitchCd > 0) F.twitchCd = Math.max(0, F.twitchCd - dt);
   if (F.snagImmune > 0) F.snagImmune = Math.max(0, F.snagImmune - dt);
+  if (F.biteGraceT > 0) { F.biteGraceT = Math.max(0, F.biteGraceT - dt); if (F.biteGraceT === 0) F.biteGrace = null; }
+  if (F.flightBuf > 0) F.flightBuf = Math.max(0, F.flightBuf - dt);
   if (F.charge != null) F.charge = CHARGE.start != null ? (performance.now() - CHARGE.start) / 1000 : F.charge + dt;
   switch (F.phase) {
     case 'flight': {
@@ -255,6 +267,7 @@ export function tickFish(dt) {
         const lure = LURES[F.lure];
         const hit = sc.coverAt(F.lureP.x, F.lureP.y, 0.5).inC;
         if ((F.flight.bank || hit === 'dock') && !lure.weedless && G.rng.chance(0.35)) snag(F.flight.bank ? 'bank' : 'dock');
+        if (F.phase === 'retrieve' && F.flightBuf > 0) { F.reel = true; F.flightBuf = 0; }
       }
       break;
     }
@@ -262,22 +275,43 @@ export function tickFish(dt) {
     case 'bite': {
       F.bite.t += dt;
       if (S.settings.assist && F.bite.t >= 0.15) setHook();
-      else if (F.bite.t > F.bite.win) { F.phase = 'retrieve'; F.bite = null; say('Missed it! Set the hook faster.', 1.6); const sp = S.day.spots[F.spot]; if (sp) sp.pressure += 0.05; bus.emit('missed'); }
+      else if (F.bite.t > F.bite.win) {
+        F.biteGrace = { sp: F.bite.sp, w: F.bite.w };
+        F.biteGraceT = BITE_GRACE;
+        F.phase = 'retrieve'; F.bite = null;
+        say('Missed it! Set the hook faster.', 1.6);
+        const sp = S.day.spots[F.spot]; if (sp) sp.pressure += 0.05;
+        bus.emit('missed');
+      }
       break;
     }
-    case 'fight': fight(dt); break;
+    case 'fight': {
+      if (F.hookHoldT > 0) {
+        F.hookHoldT = Math.max(0, F.hookHoldT - dt);
+        if (F.hookHoldT === 0) F.reel = true;
+      }
+      fight(dt);
+      break;
+    }
     case 'snag': {
       if (F.snag && !F.snag.missed) {
         F.snag.t += dt;
         if (S.settings.assist && F.snag.t >= SNAG_ASSIST_T) popSnag();
         else if (F.snag.t > F.snag.win) resolveSnagMiss();
       } else {
+        F.snagMissT = (F.snagMissT || 0) + dt;
         F.waitT -= dt;
-        if (F.waitT <= 0) { F.phase = 'aim'; F.lureP = null; F.fight = null; F.bite = null; F.snag = null; F.rod = 0; bus.emit('ready'); }
+        if (F.waitT <= 0) { F.phase = 'aim'; F.lureP = null; F.fight = null; F.bite = null; F.snag = null; F.snagMissT = 0; F.rod = 0; bus.emit('ready'); }
       }
       break;
     }
-    case 'lost': case 'back': {
+    case 'lost': {
+      F.lostT = (F.lostT || 0) + dt;
+      F.waitT -= dt;
+      if (F.waitT <= 0) { F.phase = 'aim'; F.lureP = null; F.fight = null; F.bite = null; F.snag = null; F.lostT = 0; F.rod = 0; bus.emit('ready'); }
+      break;
+    }
+    case 'back': {
       F.waitT -= dt;
       if (F.waitT <= 0) { F.phase = 'aim'; F.lureP = null; F.fight = null; F.bite = null; F.snag = null; F.rod = 0; bus.emit('ready'); }
       break;
@@ -347,6 +381,7 @@ function resolveSnagMiss() {
   if (!F || !F.snag || F.snag.missed) return;
   const where = F.snag.where;
   F.snag.missed = true;
+  F.snagMissT = 0;
   F.waitT = SNAG_MISS_WAIT;
   F.reel = false;
   endCast(4, 'snag'); // adds 4 min untangle + 0.02 base pressure
@@ -456,7 +491,8 @@ function retrieve(dt) {
 
 function strike(sp, w) {
   const S = G.S, F = S.fish;
-  F.bite = { sp, w, t: 0, win: 0.55 + (S.profile.upgrades.whetstone ? 0.2 : 0) };
+  F.bite = { sp, w, t: 0, win: 0.55 + (S.profile.upgrades.whetstone ? 0.2 : 0), heldBeforeBite: !!F.reel };
+  F.biteGrace = null; F.biteGraceT = 0;
   F.phase = 'bite'; F.follow = null;
   bus.emit('bite', F.bite);
 }
@@ -482,6 +518,15 @@ function twitchProfile(lureId, lure) {
 export function setHook() {
   const S = G.S, F = S.fish; if (!F) return false;
   if (F.phase === 'bite') { startFight(); return true; }
+  if (F.phase === 'retrieve' && F.biteGraceT > 0 && F.biteGrace) {
+    F.bite = { sp: F.biteGrace.sp, w: F.biteGrace.w, t: 0, win: 0.55 };
+    F.biteGrace = null; F.biteGraceT = 0;
+    F.msg = null; F.msgT = 0;
+    const sp = S.day && S.day.spots && S.day.spots[F.spot];
+    if (sp) sp.pressure = Math.max(0, sp.pressure - 0.05);
+    startFight();
+    return true;
+  }
   if (F.phase === 'snag' && F.snag && !F.snag.missed) return popSnag();
   if (F.phase === 'retrieve') {
     if (F.fouled || (F.twitchCd || 0) > 0) return false;
@@ -517,10 +562,32 @@ function startFight() {
     glide: 0, headShake: 0, softMouthWarn: false,
     lastRunDone: false, lastRun: false, lastRunAt: qualifiesLastRun(F.bite.sp, F.bite.w) ? G.rng.range(12, 18) : -1,
     lunge: false, lungeDone: false, lungeAt: prof.boatsideLunge ? G.rng.range(12, 18) : -1,
-    jumpT: prof.jumps ? G.rng.range(jumpWin[0], jumpWin[1]) : 1e9, jump: 0, jumpDur: prof.jumpDur || 0.7, jumpWindup: 0, jumpSlack: null, slackT: 0, overT: 0, spoolWarn: false, rodS: [0, 0, 0, 0, 0, 0], t: 0, x: F.lureP.x, y: F.lureP.y,
+    jumpT: prof.jumps ? G.rng.range(jumpWin[0], jumpWin[1]) : 1e9, jump: 0, jumpDur: prof.jumpDur || 0.7, jumpWindup: 0, jumpSlack: null, slackT: 0, overT: 0, spoolWarn: false, rodNow: 0, t: 0, x: F.lureP.x, y: F.lureP.y,
     ang: Math.atan2(F.lureP.y - BOAT.y, F.lureP.x - BOAT.x) };
-  F.phase = 'fight'; F.bite = null;
+  F.phase = 'fight'; F.bite = null; F.biteGrace = null; F.biteGraceT = 0; F.flightBuf = 0;
   bus.emit('hooked', F.fight);
+}
+
+// Gated release-to-set (CD-WF4-04): fires only if player was holding reel before the bite AND >= 80 ms elapsed
+export function releaseBiteSet() {
+  const F = G.S.fish;
+  if (!F || F.phase !== 'bite' || !F.bite) return false;
+  if (!F.bite.heldBeforeBite || F.bite.t < BITE_RELEASE_MIN) return false;
+  return setHook();
+}
+
+// Frame-1 (0 ms) cancel on `back`; >= 550 ms cancel on `lost` & post-miss `snag` settle (never truncates 900 ms Pop-Free per CD-WF1-07)
+export function cancelRecovery() {
+  const F = G.S.fish;
+  if (!F) return false;
+  const canBack = F.phase === 'back';
+  const canLost = F.phase === 'lost' && (F.lostT || 0) >= RECOVERY_CANCEL_T;
+  const canSnagMiss = F.phase === 'snag' && (!F.snag || F.snag.missed) && (F.snagMissT || 0) >= RECOVERY_CANCEL_T;
+  if (!canBack && !canLost && !canSnagMiss) return false;
+  F.phase = 'aim'; F.lureP = null; F.fight = null; F.bite = null; F.snag = null;
+  F.waitT = 0; F.lostT = 0; F.snagMissT = 0; F.rod = 0; F.reel = false;
+  bus.emit('ready');
+  return true;
 }
 
 export function setRod(v) {
@@ -533,10 +600,14 @@ function fight(dt) {
   const prof = fightProfile(f.sp);
   const sc = sceneFor(getLake(S.day.lake).spot(F.spot));
   f.t += dt;
-  // rod: pointer/keys smoothed over the last 6 samples (sample #2's pointer history idea)
-  f.rodS.push(F.rod); f.rodS.shift();
-  const rod = f.rodS.reduce((a, b) => a + b, 0) / f.rodS.length;
-  f.rodNow = rod;
+  // Asymmetric frame-rate-independent exponential steering damper with 0.08 deadzone (W4-S2-02)
+  const rawRod = Math.abs(F.rod) < ROD_DEADZONE ? 0 : F.rod;
+  const prevRod = f.rodNow || 0;
+  const attacking = Math.abs(rawRod) > Math.abs(prevRod) || (rawRod * prevRod < 0);
+  const tau = attacking ? ROD_TAU_ATTACK : ROD_TAU_RELEASE;
+  const alpha = dt > 0 ? 1 - Math.exp(-dt / tau) : 1;
+  const rod = prevRod + (rawRod - prevRod) * alpha;
+  f.rodNow = Math.abs(rod) < 1e-4 && rawRod === 0 ? 0 : rod;
   // Boat-side last run: one telegraphed climax strictly on quality/trophy fish (>=4 lb bass or >=10 lb striper/hybrid/pike/muskie) crossing 12–18 ft out
   if (!f.lastRunDone && f.lastRunAt > 0 && f.dist <= f.lastRunAt && f.dist >= 8 && f.t >= 0.35 && f.surge <= 0 && f.surgeWindup <= 0 && f.jump <= 0 && f.jumpWindup <= 0) {
     f.lastRunDone = true;
@@ -702,7 +773,7 @@ function fight(dt) {
 
 function lose(why) {
   const S = G.S, F = S.fish, f = F.fight;
-  F.phase = 'lost'; F.waitT = 1.4; F.reel = false; F.rod = 0;
+  F.phase = 'lost'; F.waitT = 1.4; F.lostT = 0; F.hookHoldT = 0; F.flightBuf = 0; F.reel = false; F.rod = 0;
   const txt = { snap: 'Snap! Too much tension broke the line.', thrown: 'Slack line: it threw the hook.', pulled: 'It jumped and pulled the hook. Ease off when it jumps.', spooled: 'Spooled! It ran out all 190 ft of line.' }[why];
   say(txt, 2);
   F.lost = { why, sp: f.sp };

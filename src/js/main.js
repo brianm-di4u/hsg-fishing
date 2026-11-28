@@ -94,9 +94,11 @@ function flushInputs() {
   fishing.CHARGE.start = null;
   const F = G.S && G.S.fish;
   if (F) {
-    const had = F.reel || F.rod !== 0 || F.charge != null;
+    const had = F.reel || F.rod !== 0 || F.charge != null || F.flightBuf > 0 || F.hookHoldT > 0;
     F.reel = false;
     F.charge = null;
+    F.flightBuf = 0;
+    F.hookHoldT = 0;
     fishing.setRod(0);
     if (had && G.S.scene === 'fish' && !G.S.ui.modal) { ui.renderFishbar(); statusHint(); }
   }
@@ -1368,6 +1370,10 @@ function applyNonMouseRod() {
 }
 function pDown(px, py, fromButton, at = performance.now()) {
   const S = G.S, F = S.fish; if (!F || S.ui.modal) return;
+  if (F.phase === 'back' || F.phase === 'lost' || (F.phase === 'snag' && (!F.snag || F.snag.missed))) {
+    const inWater = fromButton || (px >= L.R.x && px <= L.R.x + L.R.w && py >= L.R.y && py <= L.R.y + L.R.h);
+    if (inWater) fishing.cancelRecovery();
+  }
   if (F.phase === 'aim') {
     if (!fromButton) {
       if (px < L.R.x || px > L.R.x + L.R.w || py < L.R.y || py > L.R.y + L.R.h) return;
@@ -1377,9 +1383,17 @@ function pDown(px, py, fromButton, at = performance.now()) {
     }
     fishing.beginCharge(true, at);
   }
-  else if (F.phase === 'bite') fishing.setHook();
+  else if (F.phase === 'flight') { F.flightBuf = fishing.FLIGHT_REEL_BUF; st.downAt = at; }
+  else if (F.phase === 'bite' || (F.phase === 'retrieve' && F.biteGraceT > 0 && F.biteGrace)) {
+    if (fishing.setHook()) {
+      F.hookHoldT = fishing.HOOK_HOLD_CARRY;
+      F.reel = false;
+      st.downAt = at;
+      if (!fromButton) rodFrom(px);
+    }
+  }
   else if (F.phase === 'snag' && F.snag && !F.snag.missed) fishing.popSnag();
-  else if (F.phase === 'retrieve' || F.phase === 'fight') { F.reel = true; st.downAt = performance.now(); if (F.phase === 'fight' && !fromButton) rodFrom(px); }
+  else if (F.phase === 'retrieve' || F.phase === 'fight') { F.reel = true; st.downAt = at; if (F.phase === 'fight' && !fromButton) rodFrom(px); }
   ui.renderFishbar(); statusHint(); kick();
 }
 function pMove(px, py) {
@@ -1391,16 +1405,26 @@ function pMove(px, py) {
   }
   if (F.phase === 'fight') rodFrom(px);
 }
-function pUp(at = performance.now(), keepMouseSteer = false) {
+function pUp(at = performance.now(), keepMouseSteer = false, canceled = false) {
   const S = G.S, F = S.fish; if (!F) return;
+  F.flightBuf = 0;
+  F.hookHoldT = 0;
+  if (F.phase === 'bite') {
+    if (!canceled) fishing.releaseBiteSet();
+    st.downAt = 0;
+    F.reel = false;
+    ui.renderFishbar(); statusHint();
+    return;
+  }
   if (F.phase === 'aim' && F.charge != null) fishing.releaseCharge(at);
-  const quick = F.phase === 'retrieve' && st.downAt && performance.now() - st.downAt < 170; st.downAt = 0;
+  const quick = !canceled && F.phase === 'retrieve' && st.downAt > 0 && (at - st.downAt) >= 0 && (at - st.downAt) < 170;
+  st.downAt = 0;
   F.reel = false;
   if (F.phase === 'fight' && !keepMouseSteer && !applyNonMouseRod()) fishing.setRod(0);
-  if (quick) fishing.setHook(); // a quick tap twitches the lure
+  if (quick) fishing.setHook(); // a quick tap twitches the lure (unified e.timeStamp)
   ui.renderFishbar(); statusHint();
 }
-function rodFrom(px) { const c = L.R.x + L.R.w / 2; fishing.setRod((px - c) / (L.R.w * 0.3)); }
+function rodFrom(px) { const c = L.R.x + L.R.w / 2; fishing.setRod((px - c) / (L.R.w * 0.32)); }
 
 cv.addEventListener('pointerdown', (e) => {
   const S = G.S;
@@ -1431,7 +1455,7 @@ const up = (e) => {
     if (G.S.ui.modal) return;
     const keepMouse = e.type === 'pointerup' && e.pointerType !== 'touch';
     if (keepMouse && G.S.fish && G.S.fish.phase === 'fight') rodFrom(e.clientX);
-    pUp(e.timeStamp, keepMouse);
+    pUp(e.timeStamp, keepMouse, e.type === 'pointercancel');
   }
 };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
@@ -1485,7 +1509,7 @@ const fishbarUp = (e) => {
     st.btnPtr = null;
     st.btnDrag = false;
     if (G.S.ui.modal) return;
-    pUp(e.type === 'pointerup' ? e.timeStamp : performance.now(), false);
+    pUp(e.timeStamp, false, e.type === 'pointercancel');
   }
 };
 fishbar.addEventListener('pointerup', fishbarUp);

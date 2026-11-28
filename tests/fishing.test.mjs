@@ -1620,4 +1620,222 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'input feel & buffering: in-place #fishbar, asymmetric steering damper, 80ms bite grace, gated release-to-set, flight/hook-set buffers, recovery cancels & timeStamp twitch (W4-S2-02)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 61 });
+      await fishAt(t, 'h-docks');
+      await t.game('pause');
+
+      // 1. In-place #fishbar DOM patching preserves #action node identity across phase changes (CD-WF4-04)
+      await castTo(t, 0.5, 0.36);
+      const sameBtn = await t.page.evaluate(() => {
+        const b0 = document.getElementById('action');
+        if (!b0) return false;
+        b0.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 41, pointerType: 'touch' }));
+        const b1 = document.getElementById('action');
+        window.__game.act('forceBite', 'largemouth', 3.5);
+        const b2 = document.getElementById('action');
+        b0.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 41, pointerType: 'touch' }));
+        return b0 === b1 && b1 === b2;
+      });
+      t.equal(sameBtn, true, '#fishbar patches #action in-place without rebuilding DOM or breaking pointer capture');
+
+      // 2. Asymmetric steering damper (tauAttack=0.045s < tauRelease=0.065s) + 0.08 deadzone
+      await t.game('setState', { fish: { phase: 'aim', bite: null, fight: null, lureP: null } });
+      await hookFish(t, 'largemouth', 4.0);
+      await t.game('setState', { fish: { fight: { dist: 45, stamina: 0.9, tension: 0.4, surge: 0, surgeWindup: 0, surgeT: 99, jumpT: 99, rodNow: 0 } } });
+      await t.game('act', 'rod', 0.06); // inside 0.08 deadzone
+      await t.game('step', 4);
+      let s = await t.state();
+      t.equal(s.fish.fight.rodNow, 0, '0.08 steering deadzone filters micro-drift to exact 0');
+
+      await t.game('act', 'rod', 1.0);
+      await t.game('step', 2); // 33.3 ms attack
+      const afterAttack = (await t.state()).fish.fight.rodNow;
+      await t.game('setState', { fish: { fight: { rodNow: 1.0 } } });
+      await t.game('act', 'rod', 0);
+      await t.game('step', 2); // 33.3 ms release
+      const afterReleaseDrop = 1.0 - (await t.state()).fish.fight.rodNow;
+      t.expect(afterAttack > 0.45 && afterAttack > afterReleaseDrop + 0.08, `asymmetric damper attacks faster than it releases (attack=${afterAttack.toFixed(3)}, releaseDrop=${afterReleaseDrop.toFixed(3)})`);
+
+      // 3. Test-safe 80 ms bite coyote grace inside retrieve while keeping F.bite.win strictly 0.55 s (CD-WF4-04)
+      await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null, bite: null } });
+      await castTo(t, 0.5, 0.36);
+      const pressBefore = (await t.state()).day.spots['h-docks'].pressure;
+      await t.game('act', 'forceBite', 'largemouth', 3.2);
+      s = await t.state();
+      t.equal(s.fish.bite.win, 0.55, 'F.bite.win remains strictly 0.55 s without whetstone');
+      await t.game('step', 34); // 0.567 s > 0.55 s -> expires into retrieve with 0.08 s biteGraceT
+      s = await t.state();
+      t.equal(s.fish.phase, 'retrieve', 'expired bite transitions into retrieve on schedule');
+      t.expect(s.fish.biteGraceT > 0.04 && s.fish.biteGraceT <= 0.08, `80 ms biteGraceT armed inside retrieve (${s.fish.biteGraceT})`);
+      await t.game('step', 2); // 33 ms into grace (< 80 ms)
+      const graceOk = await t.game('act', 'setHook');
+      s = await t.state();
+      t.equal([graceOk, s.fish.phase], [true, 'fight'], 'pressing within 80 ms coyote grace recovers the bite into fight');
+      t.expect(Math.abs(s.day.spots['h-docks'].pressure - pressBefore) < 1e-6, 'coyote grace recovery undoes missed-bite pressure penalty');
+
+      // After > 80 ms grace expires, setHook does NOT recover the bite
+      await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null, bite: null } });
+      await castTo(t, 0.5, 0.36);
+      await t.game('act', 'forceBite', 'largemouth', 3.2);
+      await t.game('step', 40); // 0.667 s > 0.55 + 0.08 -> grace expired
+      s = await t.state();
+      t.equal([s.fish.phase, s.fish.biteGraceT], ['retrieve', 0], 'coyote grace expires cleanly after 80 ms');
+      await t.game('act', 'setHook');
+      s = await t.state();
+      t.equal(s.fish.phase, 'retrieve', 'pressing after grace expires performs normal twitch, not hook-set');
+
+      // 4. Gated release-to-set (CD-WF4-04): rejects frame-0 (t < 0.08) and !heldBeforeBite, fires when heldBeforeBite && t >= 0.08
+      await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null, bite: null, reel: false } });
+      await castTo(t, 0.5, 0.36);
+      await t.game('act', 'forceBite', 'largemouth', 3.0); // reel was false -> heldBeforeBite = false
+      await t.game('step', 6); // 0.10 s >= 0.08 s
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true }));
+      });
+      s = await t.state();
+      t.equal(s.fish.phase, 'bite', 'release-to-set does NOT fire when player was not holding reel before bite');
+
+      await t.game('setState', { fish: { phase: 'retrieve', bite: null, reel: true } });
+      await t.game('act', 'forceBite', 'largemouth', 3.0); // reel was true -> heldBeforeBite = true
+      await t.game('step', 2); // 0.033 s < 0.08 s
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true }));
+      });
+      s = await t.state();
+      t.equal(s.fish.phase, 'bite', 'release-to-set rejects frame-0 / <80 ms release to prevent accidental instant hooks');
+
+      await t.game('step', 4); // total 0.10 s >= 0.08 s
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true }));
+      });
+      s = await t.state();
+      t.equal(s.fish.phase, 'fight', 'release-to-set hooks fish cleanly when heldBeforeBite && t >= 0.08 s');
+
+      // 5. 200 ms flight -> retrieve hold buffer
+      await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null, bite: null, reel: false } });
+      await t.game('act', 'cast', 0.5, 0.42, 1);
+      const dur = (await t.state()).fish.flight.dur;
+      await t.game('setState', { fish: { flight: { t: Math.max(0, dur - 0.12) } } });
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+      });
+      await t.game('step', 10); // crosses splashdown within 200 ms buffer
+      s = await t.state();
+      t.equal([s.fish.phase, s.fish.reel], ['retrieve', true], '200 ms hold buffer during flight auto-engages reel on splashdown');
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true }));
+      });
+
+      // 6. 120 ms hook-set hold carryover: quick tap does not engage reel, holding >= 120 ms carries over to reel
+      await t.game('act', 'forceBite', 'largemouth', 3.4);
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+      });
+      await t.game('step', 3); // 50 ms < 120 ms
+      s = await t.state();
+      t.equal([s.fish.phase, s.fish.reel], ['fight', false], 'hook-set does not immediately reel before 120 ms carryover');
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true }));
+      });
+      await t.game('step', 8);
+      s = await t.state();
+      t.equal(s.fish.reel, false, 'releasing hook-set tap before 120 ms cancels reel carryover');
+
+      await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null, bite: null } });
+      await castTo(t, 0.5, 0.36);
+      await t.game('act', 'forceBite', 'largemouth', 3.4);
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+      });
+      await t.game('step', 9); // 150 ms >= 120 ms while still held
+      s = await t.state();
+      t.equal([s.fish.phase, s.fish.reel], ['fight', true], 'holding >= 120 ms through hook-set smoothly carries over into reeling');
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true }));
+      });
+
+      // 7. Recovery cancels: Frame-1 back cancel; >= 550 ms lost & post-miss snag cancel; NEVER truncates 900 ms Pop-Free (CD-WF1-07)
+      await t.game('setState', { fish: { phase: 'back', fight: null, waitT: 0.25 } });
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+      });
+      s = await t.state();
+      t.equal([s.fish.phase, s.fish.charge != null], ['aim', true], 'Frame-1 (0 ms) cancel on back jumps directly to aim & charge');
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true }));
+      });
+
+      // Lost phase: blocked before 550 ms, cancels cleanly at >= 550 ms
+      await t.game('setState', { fish: { phase: 'lost', lost: { why: 'snap', sp: 'largemouth' }, waitT: 1.4, lostT: 0, charge: null } });
+      await t.game('step', 18); // 300 ms < 550 ms
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+      });
+      s = await t.state();
+      t.equal(s.fish.phase, 'lost', 'lost phase holds recovery beat before 550 ms');
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true }));
+      });
+      await t.game('step', 18); // total 600 ms >= 550 ms
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+      });
+      s = await t.state();
+      t.equal([s.fish.phase, s.fish.charge != null], ['aim', true], 'lost phase cancels cleanly into aim & charge at >= 550 ms');
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true }));
+      });
+
+      // Active 900 ms Pop-Free snag is NEVER truncated into aim cancel (CD-WF1-07), while post-miss settle cancels >= 550 ms
+      await t.game('setState', { fish: { phase: 'aim', lureP: null, charge: null } });
+      await castTo(t, 0.5, 0.36);
+      await t.game('act', 'forceSnag', 'brush');
+      await t.game('step', 36); // 0.60 s inside 0.90 s Pop-Free window
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+      });
+      s = await t.state();
+      t.equal(s.fish.phase, 'retrieve', 'active 900 ms Pop-Free window pops free into retrieve instead of canceling to aim (CD-WF1-07)');
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true }));
+      });
+
+      await t.game('setState', { fish: { phase: 'snag', snag: { where: 'brush', t: 0.95, win: 0.9, missed: true }, waitT: 1.0, snagMissT: 0.60 } });
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+      });
+      s = await t.state();
+      t.equal([s.fish.phase, s.fish.charge != null], ['aim', true], 'post-miss snag settle cancels cleanly into aim & charge at >= 550 ms');
+      await t.page.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true }));
+      });
+
+      // 8. Unified e.timeStamp twitch detection (< 170 ms twitches even with zero wall-clock sleep; >= 170 ms does not)
+      await t.game('setState', { fish: { phase: 'aim', lureP: null, charge: null, twitchCd: 0 } });
+      await castTo(t, 0.5, 0.36);
+      const tw = await t.page.evaluate(() => {
+        const b = document.getElementById('action');
+        const fire = (type, ts) => {
+          const ev = new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 55, pointerType: 'mouse' });
+          Object.defineProperty(ev, 'timeStamp', { value: ts });
+          b.dispatchEvent(ev);
+        };
+        // Long hold according to e.timeStamp (250 ms) even though dispatched synchronously -> NO twitch
+        fire('pointerdown', 1000);
+        fire('pointerup', 1250);
+        const cdLong = window.__game.getState().fish.twitchCd;
+        // Quick tap according to e.timeStamp (90 ms) -> triggers twitch!
+        fire('pointerdown', 2000);
+        fire('pointerup', 2090);
+        const cdShort = window.__game.getState().fish.twitchCd;
+        return { cdLong, cdShort };
+      });
+      t.expect(tw.cdLong === 0 && tw.cdShort > 0.3, `twitch detection uses unified e.timeStamp (250ms hold cd=${tw.cdLong}, 90ms tap cd=${tw.cdShort})`);
+
+      await t.game('resume');
+    },
+  },
 ];
