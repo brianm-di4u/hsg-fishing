@@ -67,7 +67,7 @@ function ensureFishPlates() {
 setTimeout(() => {
   const glP = initGL().then(() => { resize(); kick(); });
   const scP = loadScenePlates().then(() => {
-    if (['weighin', 'results', 'campaign'].includes(G.S.scene)) ui.renderScene();
+    if (['campaign', 'briefing'].includes(G.S.scene)) ui.renderScene();
     kick();
   });
   Promise.all([glP, scP]).then(() => {
@@ -283,7 +283,7 @@ function tick(dt) {
   } else if (S.scene === 'fish' && S.ui.modal) {
     stopDrag();
   }
-  if (S.scene === 'weighin' && ui.UI.wi && !ui.UI.wi.done) {
+  if (S.scene === 'weighin' && !S.ui.modal && ui.UI.wi && !ui.UI.wi.done) {
     const wi = ui.UI.wi; wi.t += dt;
     if (wi.t >= 0.55) { wi.t = 0; advanceWeigh(); }
   }
@@ -1030,9 +1030,12 @@ function advanceWeigh() {
   if (wi.step <= res.player.fish.length) sfx.tick();
   else if (wi.step === res.player.fish.length + 1) sfx.fanfare();
   else { wi.done = true; wi.step = 99; const st2 = TIERS[S.event.tier].free ? null : game.standings(); if (st2 && st2.me.rank <= 3) sfx.cheer(); }
-  ui.renderScene(); if (wi.done) ui.focusScene();
+  ui.patchWeighin(false); if (wi.done) ui.focusScene();
 }
-function finishWeigh() { if (ui.UI.wi) { ui.UI.wi.done = true; ui.UI.wi.step = 99; } ui.renderScene(); if (G.S.scene === 'weighin') ui.focusScene(); }
+function finishWeigh() {
+  if (ui.UI.wi) { ui.UI.wi.done = true; ui.UI.wi.step = 99; }
+  if (G.S.scene === 'weighin') { ui.patchWeighin(true); ui.focusScene(); }
+}
 
 // ---------- bus: sounds, toasts, scene glue ----------
 game.bus.on((type, d) => {
@@ -1052,7 +1055,7 @@ game.bus.on((type, d) => {
     case 'landed':
       if (S.scene !== 'fish' || !S.fish || S.fish.phase !== 'landed') break;
       sfx.catch(); clearCatchTimer();
-      st.catchT = setTimeout(() => { st.catchT = 0; if (G.S.scene === 'fish' && G.S.fish && G.S.fish.phase === 'landed') ui.catchCard(d); }, S.ui.reduced ? 0 : 450);
+      st.catchT = setTimeout(() => { st.catchT = 0; if (G.S.scene === 'fish' && G.S.fish && G.S.fish.phase === 'landed') ui.catchCard(d); }, S.ui.reduced ? 0 : 350);
       ui.announcePolite(`Landed a ${SPECIES[d.sp].name}, ${fmtW(d.w)}.`);
       break;
     case 'snag': sfx.hook(); ui.announce('Snagged! Tap or press Space to pop free.'); if (navigator.vibrate) try { navigator.vibrate(35); } catch (e) { /* ignore */ } break;

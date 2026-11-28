@@ -685,15 +685,15 @@ export function catchCard(fish) {
       ? `Late for check-in (${Math.abs(slack)} min over)! Head to the ramp now — 1 lb/min penalty, >15 min is a DQ.`
       : `Check-in alert: ${slack} min to spare after the ${home}-min run home (check-in ${fmtClock(S.day.end)}).`}</span></p>`
     : '';
-  showModal(`<div class="catch-hero"><canvas id="catch-cv" aria-hidden="true"></canvas></div><h2>${esc(sp.name)}</h2>
-    <p class="weight">${W(fish.w)}<span class="len">about ${Math.round(lenIn)} in</span></p>
+  showModal(`<div class="catch-hero reveal-s1"><canvas id="catch-cv" aria-hidden="true"></canvas></div><h2>${esc(sp.name)}</h2>
+    <p class="weight reveal-s2">${W(fish.w)}<span class="len">about ${Math.round(lenIn)} in</span></p>
     <p class="sm where">${esc(spot ? spot.name : '')} · ${esc(LAKES[S.day.lake].name)}</p>
     ${info.ok && info.cull ? `<p class="cull">Culls your smallest fish: <b>${W(info.cull.w)}</b> (${esc(SPECIES[info.cull.sp].name.toLowerCase())})</p>` : ''}
-    <p class="ribbons">${first ? '<span class="badge new">New species for your journal!</span>' : pb ? '<span class="badge new">New personal best!</span>' : ''}${sp.bass && fish.w >= 5 ? '<span class="badge kick">Kicker</span>' : ''}${S.day && S.day.livewell.length && fish.w > Math.max(...S.day.livewell.map((f) => f.w)) ? '<span class="badge big">Big fish of the day</span>' : ''}</p>
+    <p class="ribbons reveal-s3">${first ? '<span class="badge new">New species for your journal!</span>' : pb ? '<span class="badge new">New personal best!</span>' : ''}${sp.bass && fish.w >= 5 ? '<span class="badge kick">Kicker</span>' : ''}${S.day && S.day.livewell.length && fish.w > Math.max(...S.day.livewell.map((f) => f.w)) ? '<span class="badge big">Big fish of the day</span>' : ''}</p>
     <p class="sm">${esc(LURES[fish.lure].short)}, ${esc(fish.color)} · ${fmtClock(fish.t)}</p>
     ${info.ok ? '' : `<p class="why">${esc(info.why)}</p>`}
     ${checkinBanner}
-    <div class="row center">${info.ok ? `<button class="btn primary" data-act="keep" autofocus>${keepLabel}</button>` : ''}<button class="btn ${info.ok ? '' : 'primary'}" data-act="release" ${info.ok ? '' : 'autofocus'}>Release</button></div>`, 'catch');
+    <div class="row center catch-actions">${info.ok ? `<button class="btn primary" data-act="keep" autofocus>${keepLabel}</button>` : ''}<button class="btn ${info.ok ? '' : 'primary'}" data-act="release" ${info.ok ? '' : 'autofocus'}>Release</button></div>`, 'catch');
   const cv = document.getElementById('catch-cv'); const dpr = Math.min(2, window.devicePixelRatio || 1);
   const cw = Math.min(520, window.innerWidth - 64), ch = Math.round(cw * 0.42);
   cv.width = cw * dpr; cv.height = ch * dpr; cv.style.width = cw + 'px'; cv.style.height = ch + 'px';
@@ -887,31 +887,80 @@ export function pauseMenu() {
 }
 
 // ---------- weigh-in ----------
-// Seven-segment display (SVG): lit segments glow, unlit ones stay faintly visible like a real LED board.
+// Seven-segment display (SVG): mounted once with fixed digit slots and patched in-place so LED segments transition smoothly.
 const SEG = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', 6: 'acdefg', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg', '-': 'g' };
-function sevenSeg(text) {
-  const P = { a: 'M4,0 h14 l3,3 -3,3 h-14 l-3,-3z', b: 'M22,4 l3,3 v13 l-3,3 -3,-3 v-13z', c: 'M22,26 l3,3 v13 l-3,3 -3,-3 v-13z', d: 'M4,46 h14 l3,3 -3,3 h-14 l-3,-3z',
-    e: 'M0,26 l3,3 v13 l-3,3 -3,-3 v-13z', f: 'M0,4 l3,3 v13 l-3,3 -3,-3 v-13z', g: 'M4,23 h14 l3,3 -3,3 h-14 l-3,-3z' };
-  const chars = String(text).split(''); const W = 32;
-  const body = chars.map((ch, i) => { const on = SEG[ch] || ''; return `<g transform="translate(${6 + i * W},4) skewX(-6)">${Object.keys(P).map((k) => `<path d="${P[k]}" class="${on.includes(k) ? 'on' : 'off'}"/>`).join('')}</g>`; }).join('');
-  return `<svg class="seg7" viewBox="0 0 ${chars.length * W + 8} 60" aria-hidden="true">${body}</svg>`;
+const SEG_PATHS = {
+  a: 'M4,0 h14 l3,3 -3,3 h-14 l-3,-3z',
+  b: 'M22,4 l3,3 v13 l-3,3 -3,-3 v-13z',
+  c: 'M22,26 l3,3 v13 l-3,3 -3,-3 v-13z',
+  d: 'M4,46 h14 l3,3 -3,3 h-14 l-3,-3z',
+  e: 'M0,26 l3,3 v13 l-3,3 -3,-3 v-13z',
+  f: 'M0,4 l3,3 v13 l-3,3 -3,-3 v-13z',
+  g: 'M4,23 h14 l3,3 -3,3 h-14 l-3,-3z',
+};
+const SEG_KEYS = Object.keys(SEG_PATHS);
+function sevenSeg(text, slots = 0) {
+  const s = String(text);
+  const n = Math.max(slots || 0, s.length);
+  const chars = s.padStart(n, ' ').split('');
+  const W = 32;
+  const body = chars.map((ch, i) => {
+    const on = SEG[ch] || '';
+    return `<g data-slot="${i}" transform="translate(${6 + i * W},4) skewX(-6)">${SEG_KEYS.map((k) => `<path data-seg="${k}" d="${SEG_PATHS[k]}" class="${on.includes(k) ? 'on' : 'off'}"/>`).join('')}</g>`;
+  }).join('');
+  return `<svg class="seg7" data-slots="${n}" viewBox="0 0 ${n * W + 8} 60" aria-hidden="true">${body}</svg>`;
 }
-R.weighin = () => {
-  const S = G.S, E = S.event, res = E.results[E.day - 1], T = TIERS[E.tier];
-  const wi = UI.wi || { step: 99 };
+function patchSevenSeg(svg, text) {
+  const s = String(text);
+  const groups = svg.querySelectorAll('g[data-slot]');
+  const n = groups.length;
+  if (!n || s.length > n) {
+    svg.outerHTML = sevenSeg(s, Math.max(n, s.length));
+    return;
+  }
+  const chars = s.padStart(n, ' ').split('');
+  for (let i = 0; i < n; i++) {
+    const on = SEG[chars[i]] || '';
+    const paths = groups[i].querySelectorAll('path[data-seg]');
+    for (let j = 0; j < paths.length; j++) {
+      const lit = on.includes(paths[j].dataset.seg);
+      paths[j].classList.toggle('on', lit);
+      paths[j].classList.toggle('off', !lit);
+    }
+  }
+}
+function weighState(E, res, T, wi) {
   const bag = res.player;
   const shown = Math.min(bag.fish.length, wi.step);
   const counting = wi.step > bag.fish.length;
-  const total = counting ? bag.total : 0;
-  const digits = fmtWShort(wi.step > bag.fish.length ? total : bag.fish.slice(0, shown).reduce((s, f) => s + f.w, 0));
-  let board = '';
-  if (!T.free && wi.step > bag.fish.length + 1) {
-    const st = standings(); const top = st.rows.slice(0, 10); if (!top.includes(st.me)) top.push(st.me);
-    const tieNote = st.exactTie && st.tieBroken ? ' · <b>tied (other tie broken by big fish)</b>' : st.exactTie ? ' · <b>tied</b>' : st.tieBroken ? ' · <b>tie broken by big fish</b>' : '';
-    board = `<table class="board"><caption>${E.days > 1 ? `Standings after day ${E.day}` : 'Final standings'}${tieNote}</caption>
-      <thead><tr><th>#</th><th>${T.pairs ? 'Team' : 'Angler'}</th><th>${T.derby ? 'Fish' : 'Total'}</th><th>Big</th></tr></thead><tbody>
-      ${top.map((r) => `<tr class="${r.you ? 'you' : ''}"><td>${r.tied && !r.dq && r.oz > 0 ? 'T' + r.rank : r.rank}</td><td>${esc(r.name)}<small>${esc(r.town)}</small></td><td>${r.dq ? 'DQ' : fmtWShort(r.total)}</td><td>${fmtWShort(r.big)}</td></tr>`).join('')}</tbody></table>`;
-  }
+  const sum = counting ? bag.total : bag.fish.slice(0, shown).reduce((acc, f) => acc + f.w, 0);
+  const digits = fmtWShort(sum);
+  const slots = Math.max(4, fmtWShort(bag.raw).length, fmtWShort(bag.total).length, digits.length);
+  const showBoard = !T.free && wi.step > bag.fish.length + 1;
+  const done = !!(wi.step >= 99 || wi.done);
+  return { bag, shown, counting, digits, slots, showBoard, done };
+}
+function weighBagItemInner(f) {
+  return `<canvas data-fish="${f.sp}" data-w="${f.w}" width="96" height="44" aria-hidden="true"></canvas><span>${esc(SPECIES[f.sp].name)}</span><b>${fmtWShort(f.w)}</b>`;
+}
+function weighBoardHTML(E, T, enter = false) {
+  const st = standings(); const top = st.rows.slice(0, 10); if (!top.includes(st.me)) top.push(st.me);
+  const tieNote = st.exactTie && st.tieBroken ? ' · <b>tied (other tie broken by big fish)</b>' : st.exactTie ? ' · <b>tied</b>' : st.tieBroken ? ' · <b>tie broken by big fish</b>' : '';
+  return `<table class="board${enter ? ' board-enter' : ''}"><caption>${E.days > 1 ? `Standings after day ${E.day}` : 'Final standings'}${tieNote}</caption>
+    <thead><tr><th>#</th><th>${T.pairs ? 'Team' : 'Angler'}</th><th>${T.derby ? 'Fish' : 'Total'}</th><th>Big</th></tr></thead><tbody>
+    ${top.map((r) => `<tr class="${r.you ? 'you' : ''}"><td>${r.tied && !r.dq && r.oz > 0 ? 'T' + r.rank : r.rank}</td><td>${esc(r.name)}<small>${esc(r.town)}</small></td><td>${r.dq ? 'DQ' : fmtWShort(r.total)}</td><td>${fmtWShort(r.big)}</td></tr>`).join('')}</tbody></table>`;
+}
+function weighActionHTML(E, T, done) {
+  if (!done) return '<button class="btn" data-act="skipWeigh">Skip</button>';
+  return E.day < E.days && !T.free
+    ? '<button class="btn primary" data-act="nextDay" autofocus>On to day 2</button>'
+    : '<button class="btn primary" data-act="finish" autofocus>Results</button>';
+}
+R.weighin = () => {
+  const S = G.S, E = S.event, res = E.results[E.day - 1], T = TIERS[E.tier];
+  const wi = UI.wi || { step: 99, done: true };
+  const { bag, shown, digits, slots, showBoard, done } = weighState(E, res, T, wi);
+  const board = showBoard ? weighBoardHTML(E, T, false) : '';
   const endow = endowmentTier(S.profile);
   const sponsorRibbon = endow
     ? `<p class="sponsor-ribbon ${endow}">${uiSvg('trophy', 14)}<span>Ouachita Conservation Endowment · ${endow === 'patron' ? 'Patron' : 'Steward'} Sponsor</span></p>`
@@ -921,21 +970,71 @@ R.weighin = () => {
       <div class="grille" aria-hidden="true"></div>
       <h2>${esc(E.name)}${E.days > 1 ? ` · Day ${E.day}` : ''}</h2>
       ${sponsorRibbon}
-      <div class="neon" aria-live="polite"><span class="sr-only">${digits}</span>${sevenSeg(digits)}</div>
+      <div class="neon" aria-live="polite"><span class="sr-only">${digits}</span>${sevenSeg(digits, slots)}</div>
       <p class="neon-sub">${T.derby ? 'heaviest fish' : `${bag.fish.length} fish`}${bag.penalty ? ` · late ${bag.late} min: −${W(bag.penalty)}` : ''}${bag.dq ? ' · DISQUALIFIED (over 15 min late)' : ''}</p>
-      <ul class="bag">${bag.fish.slice(0, shown).map((f) => `<li><canvas data-fish="${f.sp}" data-w="${f.w}" width="96" height="44" aria-hidden="true"></canvas><span>${esc(SPECIES[f.sp].name)}</span><b>${fmtWShort(f.w)}</b></li>`).join('')}</ul>
+      <ul class="bag">${bag.fish.slice(0, shown).map((f) => `<li class="bag-item">${weighBagItemInner(f)}</li>`).join('')}</ul>
     </div>
-    ${board}
-    <div class="row center">${wi.step >= 99 || wi.done ? (E.day < E.days && !T.free ? '<button class="btn primary" data-act="nextDay" autofocus>On to day 2</button>' : '<button class="btn primary" data-act="finish" autofocus>Results</button>') : '<button class="btn" data-act="skipWeigh">Skip</button>'}</div>
+    <div class="wi-board">${board}</div>
+    <div class="row center wi-actions" data-wi-done="${done ? '1' : '0'}">${weighActionHTML(E, T, done)}</div>
   </div>`;
 };
-function paintWeighFish() {
+function paintFishCanvas(cv) {
+  if (!cv || !cv.dataset.fish) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = 96 * dpr; cv.height = 44 * dpr; cv.style.width = '96px'; cv.style.height = '44px';
+  const sp = SPECIES[cv.dataset.fish];
+  if (!sp) return;
+  const k = cv.dataset.w ? clamp(0.55 + Math.cbrt(+cv.dataset.w / sp.max) * 0.6, 0.55, 1) : 1; // bigger fish, bigger thumbnail
+  const c = cv.getContext('2d'); c.scale(dpr, dpr); drawFish(c, cv.dataset.fish, 48, 22, 74 * k / sp.art.len, { dpr });
+  cv.dataset.painted = '1';
+}
+function paintWeighFish(force = false) {
   document.querySelectorAll('canvas[data-fish]').forEach((cv) => {
-    cv.width = 96 * dpr; cv.height = 44 * dpr; cv.style.width = '96px'; cv.style.height = '44px';
-    const k = cv.dataset.w ? clamp(0.55 + Math.cbrt(+cv.dataset.w / SPECIES[cv.dataset.fish].max) * 0.6, 0.55, 1) : 1; // bigger fish, bigger thumbnail
-    const c = cv.getContext('2d'); c.scale(dpr, dpr); drawFish(c, cv.dataset.fish, 48, 22, 74 * k / SPECIES[cv.dataset.fish].art.len, { dpr });
+    if (force || !cv.dataset.painted) paintFishCanvas(cv);
   });
+}
+export function patchWeighin(instant = false) {
+  const S = G.S, E = S && S.event;
+  const root = $('#scene-weighin');
+  const sb = root && root.querySelector('.scoreboard');
+  if (!E || !root || root.hidden || !sb) {
+    if (S && S.scene === 'weighin') renderScene();
+    return;
+  }
+  const res = E.results[E.day - 1];
+  if (!res) return;
+  const T = TIERS[E.tier];
+  const wi = UI.wi || { step: 99, done: true };
+  const { bag, shown, digits, showBoard, done } = weighState(E, res, T, wi);
+  const animate = !instant && !S.ui.reduced;
+  const neon = sb.querySelector('.neon');
+  if (neon) {
+    const sr = neon.querySelector('.sr-only');
+    if (sr && sr.textContent !== digits) sr.textContent = digits;
+    const svg = neon.querySelector('svg.seg7');
+    if (svg) patchSevenSeg(svg, digits);
+  }
+  const bagEl = sb.querySelector('ul.bag');
+  if (bagEl) {
+    const existing = bagEl.children.length;
+    for (let i = existing; i < shown; i++) {
+      const li = document.createElement('li');
+      li.className = animate ? 'bag-item bag-enter' : 'bag-item';
+      li.innerHTML = weighBagItemInner(bag.fish[i]);
+      bagEl.appendChild(li);
+      paintFishCanvas(li.querySelector('canvas[data-fish]'));
+    }
+  }
+  const boardWrap = root.querySelector('.wi-board');
+  if (boardWrap && showBoard && !boardWrap.querySelector('table.board')) {
+    boardWrap.innerHTML = weighBoardHTML(E, T, animate);
+  }
+  const actWrap = root.querySelector('.wi-actions');
+  const doneKey = done ? '1' : '0';
+  if (actWrap && actWrap.dataset.wiDone !== doneKey) {
+    actWrap.dataset.wiDone = doneKey;
+    actWrap.innerHTML = weighActionHTML(E, T, done);
+  }
 }
 
 R.results = () => {
@@ -946,21 +1045,21 @@ R.results = () => {
     const bag = E.results[E.results.length - 1].player;
     const lm = limits();
     head = 'Day on the water';
-    body = `<p>You kept ${lm.bass} black bass and ${lm.crappie} crappie (${W(bag.raw)}) and caught ${S.day.caught} fish in all.</p>
-      <div class="card warden"><h3>Livewell check</h3><p>A wildlife officer checks your livewell at the ramp: ${lm.bass} black bass (${lm.small} smallmouth), ${lm.crappie} crappie. <b>All legal.</b></p><p class="sm">${esc(LIMITS_TEXT)}</p></div>`;
+    body = `<p class="res-s1">You kept ${lm.bass} black bass and ${lm.crappie} crappie (${W(bag.raw)}) and caught ${S.day.caught} fish in all.</p>
+      <div class="card warden res-s2"><h3>Livewell check</h3><p>A wildlife officer checks your livewell at the ramp: ${lm.bass} black bass (${lm.small} smallmouth), ${lm.crappie} crappie. <b>All legal.</b></p><p class="sm">${esc(LIMITS_TEXT)}</p></div>`;
   } else {
     head = o.champion ? 'Champion!' : `${ord(o.rank)} of ${o.of}`;
-    body = `<p class="big">${E.kind === 'campaign' ? `Payout ${fmtMoney(o.payout)}${o.bigPot ? ` + big-fish pot ${fmtMoney(o.bigPot)}` : ''}` : `Payout would be ${fmtMoney(o.payout)}`}</p>`;
+    body = `<p class="big res-s1">${E.kind === 'campaign' ? `Payout ${fmtMoney(o.payout)}${o.bigPot ? ` + big-fish pot ${fmtMoney(o.bigPot)}` : ''}` : `Payout would be ${fmtMoney(o.payout)}`}</p>`;
     if (ch && !o.champion) {
-      if (o.passed) body += `<p class="banner win">${ch.gate ? `${esc(ch.gate)} is open: on to ${esc(LAKES[CHAPTERS.find((c) => c.id === o.next).lake].name)}.` : o.next ? `Qualified: ${esc(CHAPTERS.find((c) => c.id === o.next).event)} is next.` : 'Cleared!'}</p>`;
-      else body += `<p class="banner">You needed top ${ch.need}. Try the event again with a new day on the water.</p>`;
+      if (o.passed) body += `<p class="banner win res-s2">${ch.gate ? `${esc(ch.gate)} is open: on to ${esc(LAKES[CHAPTERS.find((c) => c.id === o.next).lake].name)}.` : o.next ? `Qualified: ${esc(CHAPTERS.find((c) => c.id === o.next).event)} is next.` : 'Cleared!'}</p>`;
+      else body += `<p class="banner res-s2">You needed top ${ch.need}. Try the event again with a new day on the water.</p>`;
     }
-    if (o.champion) body += `<div class="trophy" aria-hidden="true">${CHAMPION_CUP_SVG}</div><p class="banner win">You won the Ouachita Classic Championship. The whole river chain, from Remmel Dam to Blakely Mountain, is yours.</p>`;
-    if (ch && ch.side && o.rank <= 3 && !o.dq) body += '<p>Side-trip money in the bank. The eagles say hello.</p>';
+    if (o.champion) body += `<div class="trophy res-trophy" aria-hidden="true">${CHAMPION_CUP_SVG}</div><p class="banner win res-s2">You won the Ouachita Classic Championship. The whole river chain, from Remmel Dam to Blakely Mountain, is yours.</p>`;
+    if (ch && ch.side && o.rank <= 3 && !o.dq) body += '<p class="res-s2">Side-trip money in the bank. The eagles say hello.</p>';
   }
   const n = o.champion ? null : sceneNote('results');
-  return `<div class="page res"><h2>${head}</h2>${body}
-    <div class="row center">
+  return `<div class="page res res-enter"><h2>${head}</h2>${body}
+    <div class="row center res-actions">
       ${E.kind === 'campaign' ? `${!o.passed && ch && !ch.side ? `<button class="btn primary" data-act="play" data-ch="${ch.id}" autofocus>Try again</button>` : ''}
         ${o.passed && o.next ? `<button class="btn primary" data-act="play" data-ch="${o.next}" autofocus>Next: ${esc(CHAPTERS.find((c) => c.id === o.next).event)}</button>` : ''}
         <button class="btn ${o.champion || (ch && ch.side) ? 'primary' : ''}" data-act="go" data-to="campaign">River Chain</button><button class="btn" data-act="go" data-to="shop">Tackle shop</button>`
@@ -1068,7 +1167,7 @@ R.journal = () => {
   return `<div class="page"><header class="page-h"><button class="btn ghost back" data-act="back">← Back</button><h2>Journal</h2></header>
     <div class="tabs" role="tablist">${tabs.map(([k, n]) => `<button id="jtab-${k}" role="tab" class="chip ${tab === k ? 'on' : ''}" aria-selected="${tab === k}" aria-controls="journal-panel" tabindex="${tab === k ? '0' : '-1'}" data-act="jtab" data-v="${k}">${n}</button>`).join('')}</div><div id="journal-panel" role="tabpanel" aria-labelledby="jtab-${tab}">${journalBody(tab)}</div></div>`;
 };
-export function paintJournal() { paintWeighFish(); }
+export function paintJournal() { paintWeighFish(true); }
 export function patchSetup() {
   const root = $('#scene-setup');
   if (!root || root.hidden || !UI.setup) { renderScene(); return; }

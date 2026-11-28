@@ -959,4 +959,247 @@ export const tests = [
       await t.shot('31c-results-pavilion-framing');
     },
   },
+  {
+    name: 'in-place solenoid weigh-in mograph, staged catchCard reveal, and Pavilion Results trophy staging (W5-S4-02)',
+    async run(t) {
+      // 1. In-place solenoid weigh-in ceremony: .scoreboard, .neon, .seg7, already-weighed .bag li, and Skip persist across ticks
+      await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 94, settings: { motion: 'full' } });
+      for (const w of [2.5, 3.25, 4.0, 2.75, 3.5]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+      await t.game('pause');
+      await t.game('act', 'endDay');
+
+      const init = await t.page.evaluate(() => {
+        const root = document.getElementById('scene-weighin');
+        const sb = root.querySelector('.scoreboard');
+        const neon = sb.querySelector('.neon');
+        const svg = neon.querySelector('svg.seg7');
+        const sr = neon.querySelector('.sr-only');
+        const path0 = svg.querySelector('path[data-seg]');
+        const bag = sb.querySelector('ul.bag');
+        const skip = root.querySelector('[data-act="skipWeigh"]');
+        window.__w5s402 = { sb, neon, svg, sr, path0, bag, skip };
+        return {
+          ariaLive: neon.getAttribute('aria-live'),
+          srTxt: sr.textContent,
+          slots: Number(svg.dataset.slots),
+          bagLen: bag.children.length,
+          boardCount: root.querySelectorAll('table.board').length,
+          hasSkip: !!skip,
+          segTrans: getComputedStyle(path0).transitionProperty,
+        };
+      });
+      t.equal([init.ariaLive, init.srTxt, init.slots, init.bagLen, init.boardCount, init.hasSkip], ['polite', '0-00', 5, 0, 0, true], 'weigh-in mounts .scoreboard, .neon[aria-live="polite"], fixed-slot .seg7, empty .bag, and Skip once');
+      t.expect(/opacity/.test(init.segTrans), `.seg7 segments transition GPU-composited opacity (${init.segTrans})`);
+
+      // Tick 1: first fish (2-08) appends in-place with 160ms bag-in animation without recreating shell/svg/Skip
+      await t.game('step', 34);
+      const t1 = await t.page.evaluate(() => {
+        const root = document.getElementById('scene-weighin');
+        const r = window.__w5s402;
+        const li0 = r.bag.children[0];
+        const cv0 = li0 && li0.querySelector('canvas[data-fish]');
+        r.li0 = li0;
+        r.cv0 = cv0;
+        const cs = li0 ? getComputedStyle(li0) : null;
+        return {
+          sameSb: root.querySelector('.scoreboard') === r.sb,
+          sameNeon: root.querySelector('.neon') === r.neon,
+          sameSvg: root.querySelector('svg.seg7') === r.svg,
+          sameSr: root.querySelector('.neon .sr-only') === r.sr,
+          samePath0: r.svg.querySelector('path[data-seg]') === r.path0,
+          sameBag: root.querySelector('ul.bag') === r.bag,
+          sameSkip: root.querySelector('[data-act="skipWeigh"]') === r.skip,
+          srTxt: r.sr.textContent,
+          bagLen: r.bag.children.length,
+          li0Enter: !!(li0 && li0.classList.contains('bag-enter')),
+          li0Anim: cs ? cs.animationName : null,
+          li0Dur: cs ? cs.animationDuration : null,
+          cv0Painted: cv0 ? cv0.dataset.painted : null,
+        };
+      });
+      t.equal([t1.sameSb, t1.sameNeon, t1.sameSvg, t1.sameSr, t1.samePath0, t1.sameBag, t1.sameSkip], [true, true, true, true, true, true, true], 'tick 1 preserves .scoreboard, .neon, .seg7, path, .bag, and Skip DOM node identity');
+      t.equal([t1.srTxt, t1.bagLen, t1.li0Enter, t1.li0Anim, t1.li0Dur, t1.cv0Painted], ['4-00', 1, true, 'bag-in', '0.16s', '1'], 'tick 1 updates .sr-only to 4-00 (heaviest fish first) and appends newly weighed .bag li with 160ms bag-in animation');
+
+      // Ticks 2..4: bag crosses 10 lb (4.0 + 3.5 + 3.25 + 2.75 = 13-08); slot 0 lights up in-place and earlier .bag li/canvas stay untouched
+      await t.game('step', 34);
+      await t.game('step', 34);
+      await t.game('step', 34);
+      const t4 = await t.page.evaluate(() => {
+        const root = document.getElementById('scene-weighin');
+        const r = window.__w5s402;
+        const slot0On = [...r.svg.querySelectorAll('g[data-slot="0"] path.on')].map((p) => p.dataset.seg).sort().join('');
+        return {
+          sameSb: root.querySelector('.scoreboard') === r.sb,
+          sameSvg: root.querySelector('svg.seg7') === r.svg,
+          samePath0: r.svg.querySelector('path[data-seg]') === r.path0,
+          sameLi0: r.bag.children[0] === r.li0,
+          sameCv0: r.bag.children[0].querySelector('canvas[data-fish]') === r.cv0,
+          sameSkip: root.querySelector('[data-act="skipWeigh"]') === r.skip,
+          srTxt: r.sr.textContent,
+          bagLen: r.bag.children.length,
+          slot0On,
+          boardCount: root.querySelectorAll('table.board').length,
+        };
+      });
+      t.equal([t4.sameSb, t4.sameSvg, t4.samePath0, t4.sameLi0, t4.sameCv0, t4.sameSkip], [true, true, true, true, true, true], 'ticks 2..4 keep scoreboard, 7-seg SVG, fish 1 canvas, and Skip DOM identity across 4->5 char transition');
+      t.equal([t4.srTxt, t4.bagLen, t4.slot0On, t4.boardCount], ['13-08', 4, 'bc', 0], 'tick 4 illuminates leading "1" (bc) in-place at 13-08 before leaderboard mounts');
+      await t.shot('27f-w5-s4-02-weighin-inplace', { wait: false });
+
+      // Ticks 5..7: fish 5 (16-00), fanfare, then leaderboard mounts once with 200ms slide-up and Results CTA
+      await t.game('step', 34);
+      await t.game('step', 34);
+      await t.game('step', 34);
+      const tDone = await t.page.evaluate(() => {
+        const root = document.getElementById('scene-weighin');
+        const r = window.__w5s402;
+        const board = root.querySelector('table.board');
+        const cs = board ? getComputedStyle(board) : null;
+        return {
+          sameSb: root.querySelector('.scoreboard') === r.sb,
+          sameSvg: root.querySelector('svg.seg7') === r.svg,
+          sameLi0: r.bag.children[0] === r.li0,
+          srTxt: r.sr.textContent,
+          bagLen: r.bag.children.length,
+          boardEnter: !!(board && board.classList.contains('board-enter')),
+          boardAnim: cs ? cs.animationName : null,
+          boardDur: cs ? cs.animationDuration : null,
+          hasFinish: !!root.querySelector('[data-act="finish"]'),
+        };
+      });
+      t.equal([tDone.sameSb, tDone.sameSvg, tDone.sameLi0, tDone.srTxt, tDone.bagLen, tDone.boardEnter, tDone.boardAnim, tDone.boardDur, tDone.hasFinish], [true, true, true, '16-00', 5, true, 'wi-board-in', '0.2s', true], 'ceremony mounts leaderboard once with 200ms wi-board-in slide-up while keeping scoreboard & bag nodes intact');
+
+      // 2. Instant Skip resolves in-place with zero entrance delay on remaining fish/board
+      await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 95, settings: { motion: 'full' } });
+      for (const w of [2.5, 3.25, 4.0, 2.75, 3.5]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+      await t.game('pause');
+      await t.game('act', 'endDay');
+      await t.game('step', 34);
+      await t.page.evaluate(() => {
+        const root = document.getElementById('scene-weighin');
+        window.__w5s402Skip = { sb: root.querySelector('.scoreboard'), svg: root.querySelector('svg.seg7'), li0: root.querySelector('ul.bag li') };
+      });
+      await t.page.locator('#scene-weighin [data-act="skipWeigh"]').click();
+      const skipRes = await t.page.evaluate(() => {
+        const root = document.getElementById('scene-weighin');
+        const r = window.__w5s402Skip;
+        const bag = root.querySelector('ul.bag');
+        const board = root.querySelector('table.board');
+        return {
+          sameSb: root.querySelector('.scoreboard') === r.sb,
+          sameSvg: root.querySelector('svg.seg7') === r.svg,
+          sameLi0: bag.children[0] === r.li0,
+          bagLen: bag.children.length,
+          li4Enter: bag.children[4].classList.contains('bag-enter'),
+          boardEnter: board ? board.classList.contains('board-enter') : null,
+          srTxt: root.querySelector('.neon .sr-only').textContent,
+          wiDone: window.__game.getState().ui.wi.done,
+          hasFinish: !!root.querySelector('[data-act="finish"]'),
+        };
+      });
+      t.equal(skipRes, { sameSb: true, sameSvg: true, sameLi0: true, bagLen: 5, li4Enter: false, boardEnter: false, srTxt: '16-00', wiDone: true, hasFinish: true }, 'Skip resolves weigh-in instantaneously in-place without rebuilding DOM or animating skipped items');
+      await t.game('resume');
+
+      // 3. Staged catchCard reveal (0/70/130ms, Check-In Urgency immediate, Keep/Release clickable at 0ms)
+      await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 96, settings: { motion: 'full' } });
+      await t.game('act', 'runTo', 'h-garvan'); await t.game('act', 'finishAnim');
+      const sMap = await t.state();
+      await t.game('setState', { day: { clock: sMap.day.end - sMap.derived.runHome - 12 } });
+      await fishAt(t, 'h-garvan');
+      await hookFish(t, 'largemouth', 4.5);
+      await t.game('act', 'land');
+      await waitFor(t, (q) => q.ui.modal === 'catch', 3000, 'staged catchCard open');
+      const catchInfo = await t.page.evaluate(() => {
+        const sheet = document.querySelector('#modal .sheet.catch');
+        const hero = sheet.querySelector('.catch-hero.reveal-s1');
+        const wt = sheet.querySelector('.weight.reveal-s2');
+        const rib = sheet.querySelector('.ribbons.reveal-s3');
+        const alertEl = sheet.querySelector('.checkin-alert');
+        const keep = sheet.querySelector('[data-act="keep"]');
+        const rel = sheet.querySelector('[data-act="release"]');
+        return {
+          heroAnim: hero ? getComputedStyle(hero).animationName : null,
+          heroDelay: hero ? getComputedStyle(hero).animationDelay : null,
+          wtAnim: wt ? getComputedStyle(wt).animationName : null,
+          wtDelay: wt ? getComputedStyle(wt).animationDelay : null,
+          wtTab: wt ? getComputedStyle(wt).fontVariantNumeric : null,
+          ribAnim: rib ? getComputedStyle(rib).animationName : null,
+          ribDelay: rib ? getComputedStyle(rib).animationDelay : null,
+          alertAnim: alertEl ? getComputedStyle(alertEl).animationName : null,
+          keepEnabled: !!(keep && !keep.disabled),
+          relEnabled: !!(rel && !rel.disabled),
+        };
+      });
+      t.equal(catchInfo, {
+        heroAnim: 'catch-specimen',
+        heroDelay: '0s',
+        wtAnim: 'catch-rise',
+        wtDelay: '0.07s',
+        wtTab: 'tabular-nums',
+        ribAnim: 'catch-rise',
+        ribDelay: '0.13s',
+        alertAnim: 'none',
+        keepEnabled: true,
+        relEnabled: true,
+      }, 'catchCard applies non-blocking 0/70/130ms reveal classes, immediate Check-In Urgency banner, and 0ms clickable Keep/Release');
+      await t.page.locator('#modal [data-act="keep"]').click();
+      await waitFor(t, (q) => q.ui.modal === null, 2000, 'Keep actionable immediately at 0ms');
+
+      // 4. Staged Pavilion Results card + Champion! brass SVG trophy sheen + reduced-motion zero running animations
+      await t.game('setState', { profile: { campaign: { unlocked: ['ch1', 'ch2', 'ch3', 'ch4'] } } });
+      await t.seed(5);
+      await t.game('newGame', { mode: 'campaign', chapter: 'ch4', seed: 5, start: true });
+      for (let d = 0; d < 2; d++) {
+        for (const w of [7, 7, 7, 7, 7]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+        await t.game('act', 'endDay'); await t.game('act', 'finishAnim');
+        if (d === 0) { await t.page.locator('[data-act="nextDay"]').click(); await t.game('act', 'start'); }
+      }
+      await t.page.locator('[data-act="finish"]').click();
+      await waitFor(t, (q) => q.scene === 'results', 2000, 'Champion! results open');
+      const resStage = await t.page.evaluate(() => {
+        const card = document.querySelector('#scene-results .page.res.res-enter');
+        const s1 = card.querySelector('.res-s1');
+        const s2 = card.querySelector('.res-s2');
+        const cup = card.querySelector('.trophy.res-trophy svg.trophy-svg');
+        const sheen = getComputedStyle(card.querySelector('.trophy.res-trophy'), '::after');
+        const actBtn = card.querySelector('.res-actions .btn');
+        return {
+          cardAnim: getComputedStyle(card).animationName,
+          cardDur: getComputedStyle(card).animationDuration,
+          s1Delay: getComputedStyle(s1).animationDelay,
+          s1Tab: getComputedStyle(s1).fontVariantNumeric,
+          s2Delay: getComputedStyle(s2).animationDelay,
+          cupAnim: getComputedStyle(cup).animationName,
+          cupDelay: getComputedStyle(cup).animationDelay,
+          sheenAnim: sheen.animationName,
+          sheenIter: sheen.animationIterationCount,
+          actEnabled: !!(actBtn && !actBtn.disabled),
+        };
+      });
+      t.equal(resStage, {
+        cardAnim: 'res-card-in',
+        cardDur: '0.24s',
+        s1Delay: '0.07s',
+        s1Tab: 'tabular-nums',
+        s2Delay: '0.13s',
+        cupAnim: 'cup-sheen',
+        cupDelay: '0.06s',
+        sheenAnim: 'trophy-sheen',
+        sheenIter: '1',
+        actEnabled: true,
+      }, 'Champion! Pavilion Results stages card, payout, banner, and one-shot brass SVG trophy sheen while keeping CTAs actionable');
+      await t.page.waitForFunction(() => document.getElementById('scene-results').getAnimations({ subtree: true }).every((a) => a.playState === 'finished'), null, { timeout: 2000 });
+      await t.shot('34d-w5-s4-02-champion-staged', { wait: false });
+
+      // Reduced motion suppresses all ceremony animations (runningCssAnimations === 0)
+      await t.game('setState', { settings: { motion: 'reduced' } });
+      const redRes = await t.page.evaluate(() => ({
+        cardAnim: getComputedStyle(document.querySelector('#scene-results .page.res')).animationName,
+        cupAnim: getComputedStyle(document.querySelector('#scene-results .trophy-svg')).animationName,
+        sheenAnim: getComputedStyle(document.querySelector('#scene-results .trophy.res-trophy'), '::after').animationName,
+        running: document.getAnimations().filter((a) => a.playState === 'running').length,
+      }));
+      t.equal(redRes, { cardAnim: 'none', cupAnim: 'none', sheenAnim: 'none', running: 0 }, 'reduced motion disables all Results/trophy animations (runningCssAnimations === 0)');
+      await t.game('setState', { settings: { motion: 'auto' } });
+    },
+  },
 ];
