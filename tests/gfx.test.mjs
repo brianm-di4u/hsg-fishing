@@ -1522,4 +1522,131 @@ export const tests = [
       t.expect(s.gfx.spot.landmarks.novaculiteCount >= 6, 'May h-garvan keeps pale novaculite chert outcrops');
     },
   },
+  {
+    name: '2-layer 3D rod state machine across 10 phases, impulse overlays, and continuous speed-scaled reel crank (W4-S2-01)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'stained' }, seed: 85 });
+      await ready3d(t);
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(3);
+      await t.game('pause');
+
+      // 1. aim: +-14 deg azimuth tracking of F.aim.x
+      await t.game('act', 'aim', 0.1, 0.42);
+      await t.waitFrames(18);
+      const sAimL = await t.state();
+      t.expect(sAimL.gfx.spot.rod.sockets.rodYawDeg <= -8 && sAimL.gfx.spot.rod.sockets.rodYawDeg >= -14.2, `aim left tracks toward -14 deg (${sAimL.gfx.spot.rod.sockets.rodYawDeg} deg)`);
+      await t.game('act', 'aim', 0.9, 0.42);
+      await t.waitFrames(20);
+      const sAimR = await t.state();
+      t.expect(sAimR.gfx.spot.rod.sockets.rodYawDeg >= 8 && sAimR.gfx.spot.rod.sockets.rodYawDeg <= 14.2, `aim right tracks toward +14 deg (${sAimR.gfx.spot.rod.sockets.rodYawDeg} deg)`);
+
+      // 2. charge & flight: pullback -> 120 ms forward whip -> 200 ms damped follow-through
+      await t.game('act', 'charge', 0.5, 0.36, 0.55);
+      await t.waitFrames(3);
+      let s = await t.state();
+      t.equal(s.gfx.spot.rod.phase, 'charge', 'charge phase reported');
+      t.expect(s.gfx.spot.rod.sockets.castPull >= 0.9, `charge pullback active (${s.gfx.spot.rod.sockets.castPull})`);
+      await t.game('act', 'cast', 0.5, 0.36, 1);
+      await t.game('setState', { fish: { flight: { t: 0.08, dur: 0.7 } } });
+      await t.waitFrames(2);
+      s = await t.state();
+      t.expect(s.gfx.spot.rod.sockets.castWhip > 0.45, `flight forward whip peaks inside 120 ms (${s.gfx.spot.rod.sockets.castWhip})`);
+      await t.game('setState', { fish: { flight: { t: 0.20, dur: 0.7 } } });
+      await t.waitFrames(2);
+      s = await t.state();
+      t.expect(Math.abs(s.gfx.spot.rod.sockets.castWhip) > 0.01 && Math.abs(s.gfx.spot.rod.sockets.castWhip) < 0.25, `flight damped follow-through active between 120-320 ms (${s.gfx.spot.rod.sockets.castWhip})`);
+
+      // 3. retrieve: continuous s.reelAngle scaled by slow/med/fast (8/14/22 rad/s) + 0.18 s coast-down with zero snap to 0
+      await t.game('act', 'finishAnim');
+      await t.game('act', 'speed', 'slow');
+      await t.game('act', 'reel', true);
+      await t.waitFrames(4);
+      const rSlow = (await t.state()).gfx.spot.rod;
+      await t.game('act', 'speed', 'med');
+      await t.waitFrames(4);
+      const rMed = (await t.state()).gfx.spot.rod;
+      await t.game('act', 'speed', 'fast');
+      await t.waitFrames(4);
+      const rFast = (await t.state()).gfx.spot.rod;
+      t.equal([Math.round(rSlow.reelVel), Math.round(rMed.reelVel), Math.round(rFast.reelVel)], [8, 14, 22], `reel crank velocity scales across slow/med/fast (${rSlow.reelVel}/${rMed.reelVel}/${rFast.reelVel} rad/s)`);
+      t.expect(rFast.reelAngle > rMed.reelAngle && rMed.reelAngle > rSlow.reelAngle && rFast.handleRotX > 0.2, `reelAngle & handleRotX accumulate continuously (${rSlow.reelAngle} -> ${rMed.reelAngle} -> ${rFast.reelAngle})`);
+      // Release reel -> handle NEVER snaps back to 0 and coasts down smoothly
+      const angleBeforeRel = rFast.reelAngle;
+      await t.game('act', 'reel', false);
+      await t.waitFrames(2);
+      const rCoast = (await t.state()).gfx.spot.rod;
+      t.expect(rCoast.reelAngle >= angleBeforeRel && rCoast.handleRotX >= angleBeforeRel - 0.01, `releasing reel never snaps handle to 0 (${angleBeforeRel} -> ${rCoast.handleRotX})`);
+      await t.waitFrames(18);
+      const rStopped = (await t.state()).gfx.spot.rod;
+      t.expect(rStopped.reelVel === 0 && rStopped.handleRotX >= angleBeforeRel, `reel coasts to rest cleanly while keeping continuous angle (${rStopped.handleRotX}, vel=${rStopped.reelVel})`);
+
+      // 4. bite: Frame-1 downward tip tug
+      await t.game('act', 'forceBite', 'largemouth', 5.0);
+      await t.waitFrames(2);
+      s = await t.state();
+      t.expect(s.gfx.spot.rod.sockets.basePitch <= -0.10, `bite applies Frame-1 downward tip tug (${s.gfx.spot.rod.sockets.basePitch} rad)`);
+
+      // 5. fight: rodYaw +-22 deg, rodRoll +-10 deg, portrait <= +-0.06 m clamp, fish-mass parabolic flexExp (panfish vs trophy)
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { sp: 'bluegill', w: 0.6, tension: 0.65, dist: 35, x: 0.5, y: 0.45, rodNow: 1, surge: 0, surgeWindup: 0, jump: 0, surgeT: 99, jumpT: 99 } } });
+      await t.waitFrames(18);
+      const rPan = (await t.state()).gfx.spot.rod;
+      t.expect(rPan.sockets.flexExp >= 2.30, `0.6 lb panfish uses tip-action flex exponent (${rPan.sockets.flexExp})`);
+      t.expect(rPan.sockets.rodRollDeg >= 7 && rPan.sockets.rodRollDeg <= 10.1, `fight steering adds +-10 deg rod roll (${rPan.sockets.rodRollDeg} deg)`);
+      if (t.viewport === 'mobile') t.expect(Math.abs(rPan.buttOffX) <= 0.06, `CD-WF4-08 portrait rodButt shift clamped <= 0.06 m (${rPan.buttOffX} m)`);
+
+      await t.game('setState', { fish: { fight: { sp: 'striper', w: 18.0, tension: 0.78, rodNow: -1 } } });
+      await t.waitFrames(20);
+      const rTrophy = (await t.state()).gfx.spot.rod;
+      t.expect(rTrophy.sockets.flexExp <= 1.60, `18 lb trophy bends into deep mid-blank parabolic flex (${rTrophy.sockets.flexExp})`);
+      t.expect(rTrophy.sockets.rodRollDeg <= -7 && rTrophy.sockets.rodRollDeg >= -10.1, `opposite fight steering rolls rod left (${rTrophy.sockets.rodRollDeg} deg)`);
+      t.expect(rTrophy.buttOff[1] < -0.02 && rTrophy.buttOff[2] > 0.03, `heavy trophy engages CoG butt brace (${JSON.stringify(rTrophy.buttOff)})`);
+      varied(t, await t.shot('52g-w4-s2-01-rod-poses', { wait: false }), '3D 2-layer heavy fight rod bend, roll & CoG brace');
+
+      // 6. snag taut bend + snagPop freeing whip impulse
+      await t.game('setState', { fish: { phase: 'retrieve', fight: null, lureP: { x: 0.5, y: 0.42, depth: 3 } } });
+      await t.game('act', 'forceSnag', 'brush');
+      await t.waitFrames(4);
+      const rSnag = (await t.state()).gfx.spot.rod;
+      t.equal(rSnag.phase, 'snag', 'snag phase active');
+      t.expect(rSnag.sockets.basePitch > 0.08, `snag loads rod upward (${rSnag.sockets.basePitch} rad)`);
+      await t.game('act', 'popSnag');
+      await t.waitFrames(2);
+      const rPop = (await t.state()).gfx.spot.rod;
+      t.expect(rPop.sockets.snagPop > 0.15, `snagPop triggers freeing whip overlay (${rPop.sockets.snagPop})`);
+
+      // 7. lost: snap recoil (-28 deg) vs slack drop (thrown), suppressed in reduced motion
+      await t.game('setState', { fish: { phase: 'lost', lost: { why: 'snap', sp: 'largemouth' }, waitT: 1.4 } });
+      await t.waitFrames(1);
+      const rSnap = (await t.state()).gfx.spot.rod;
+      t.expect(Math.abs(rSnap.sockets.snapRecoil) > 0.15, `line snap triggers -28 deg backward snapRecoil impulse (${rSnap.sockets.snapRecoil} rad)`);
+      await t.game('setState', { fish: { phase: 'aim', lost: null } });
+      await t.waitFrames(2);
+      await t.game('setState', { fish: { phase: 'lost', lost: { why: 'thrown', sp: 'largemouth' }, waitT: 1.4 } });
+      await t.waitFrames(10);
+      const rSlack = (await t.state()).gfx.spot.rod;
+      t.equal(rSlack.sockets.snapRecoil, 0, 'thrown hook produces zero snapRecoil');
+      t.expect(rSlack.sockets.basePitch <= -0.10, `thrown hook drops rod tip into clean slack pose (${rSlack.sockets.basePitch} rad)`);
+
+      // 8. landed: 350 ms Trophy Lift (instant in reduced motion) + back settled pose
+      await t.game('setState', { fish: { phase: 'aim', lost: null, lureP: null } });
+      await castTo(t, 0.5, 0.36);
+      await t.game('act', 'forceBite', 'largemouth', 4.5);
+      await t.game('act', 'setHook');
+      await t.game('act', 'land');
+      await t.waitFrames(2);
+      const rLand1 = (await t.state()).gfx.spot.rod;
+      t.equal(rLand1.phase, 'landed', 'landed phase active');
+      await t.waitFrames(24);
+      const rLand2 = (await t.state()).gfx.spot.rod;
+      t.expect(rLand2.landedLift >= rLand1.landedLift && rLand2.landedLift > 0.5 && rLand2.sockets.basePitch > 0.15, `landed executes 350 ms trophy lift (${rLand1.landedLift} -> ${rLand2.landedLift}, pitch=${rLand2.sockets.basePitch})`);
+      await t.game('act', 'release');
+      await t.game('setState', { fish: { phase: 'back', waitT: 0.25 } });
+      await t.waitFrames(3);
+      s = await t.state();
+      t.equal(s.gfx.spot.rod.phase, 'back', 'back settled phase reported cleanly');
+      await t.game('resume');
+    },
+  },
 ];

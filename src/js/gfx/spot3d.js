@@ -13,7 +13,7 @@ import { disposeTree, geoFromScene, GPU_STATS } from './util3d.js';
 import { MODELS } from './modelpack.js';
 import { PLATES } from '../art.js';
 import { getLake, landcover } from '../lakes.js';
-import { LAKES, LURES, SPECIES } from '../data.js';
+import { LAKES, LURES, SPECIES, REEL_CADENCE } from '../data.js';
 import { sceneFor, ROD, BOAT, MAX_CAST_D, ringAt, sweetSpot } from '../fishing.js';
 import { clamp, lerp, makeRng, hash32 } from '../util.js';
 
@@ -549,7 +549,7 @@ function build(o) {
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, landmarksInfo, islandMarkerObj, garvanLights, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, snagPopT: 0, lastPhase: '', buttOffX: 0, rodSockets: { rodYaw: 0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, surgeShake: 0 }, fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, landmarksInfo, islandMarkerObj, garvanLights, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, rodRoll: 0, basePitch: 0, reelAngle: 0, reelVel: 0, reelPeakVel: 14, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, snagPopT: 0, snapRecoilT: 0, landedT: 0, lastPhase: '', buttOffX: 0, buttOff: [0, 0, 0], rodSockets: { rodYaw: 0, rodRoll: 0, basePitch: 0, flexExp: 2.0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, snagPop: 0, snapRecoil: 0, surgeShake: 0 }, rodPhase: 'aim', fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 // Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
@@ -1204,47 +1204,145 @@ export function renderSpot3D(o) {
       : clamp(0.22 - windVal * 0.02, 0.14, 0.24);
   r.setClearColor(V.clear.setRGB(...lt.fog, THREE.SRGBColorSpace));
   r.toneMappingExposure = 1.1 + (1 - lt.day) * 0.25 + lt.cloud * 0.12;
-  // ---- the fishing state & WF-4 RigSockets (W3-S5-02) ----
+  // ---- 2-layer deterministic procedural rod state machine + continuous baitcaster crank (W4-S2-01 / W3-S5-02) ----
   const cam = s.camera;
   const MAX_ROD_YAW = 22 * Math.PI / 180;
+  const MAX_AIM_YAW = 14 * Math.PI / 180;
+  const MAX_ROD_ROLL = 10 * Math.PI / 180;
   const inFight = !!(F && F.phase === 'fight' && F.fight);
-  const rawRod = inFight ? clamp(F.fight.rodNow != null ? F.fight.rodNow : (F.rod || 0), -1, 1) : 0;
-  const wantRodYaw = rawRod * MAX_ROD_YAW;
-  const yawAlpha = o.dt > 0 ? 1 - Math.exp(-o.dt / 0.055) : 1;
-  s.rodYaw = (s.rodYaw || 0) + (wantRodYaw - (s.rodYaw || 0)) * yawAlpha;
-  // Detect twitch flick and hook-set snap edges deterministically from simulation state
+  const curPhase = F ? (F.phase === 'aim' && F.charge != null ? 'charge' : F.phase) : 'aim';
+  const rawPhase = F ? F.phase : 'aim';
+  s.rodPhase = curPhase;
+
+  // Detect deterministic impulse edges from simulation state (0 ms pre-action delay)
   const curTwitchCd = (F && F.twitchCd) || 0;
-  if (F && F.phase === 'retrieve' && curTwitchCd > (s.lastTwitchCd || 0) + 0.05) s.twitchT = 0.14;
+  if (F && F.phase === 'retrieve' && curTwitchCd > (s.lastTwitchCd || 0) + 0.05) s.twitchT = 0.11;
   s.lastTwitchCd = curTwitchCd;
   if (s.twitchT > 0) s.twitchT = Math.max(0, s.twitchT - o.dt);
-  const curPhase = F ? F.phase : '';
-  if (curPhase === 'fight' && s.lastPhase !== 'fight') s.hookSetT = 0.16;
-  if (curPhase === 'retrieve' && s.lastPhase === 'snag') s.snagPopT = 0.09;
-  s.lastPhase = curPhase;
+  if (rawPhase === 'fight' && s.lastPhase !== 'fight') s.hookSetT = 0.12;
+  if (rawPhase === 'retrieve' && s.lastPhase === 'snag') s.snagPopT = 0.09;
+  if (rawPhase === 'lost' && s.lastPhase !== 'lost') {
+    s.snapRecoilT = (F && F.lost && F.lost.why === 'snap' && !o.reduced) ? 0.41 : 0; // 50 ms recoil beat + 360 ms damped backward spring
+  } else if (rawPhase !== 'lost') {
+    s.snapRecoilT = 0;
+  }
+  if (rawPhase === 'landed' && s.lastPhase !== 'landed') s.landedT = 0;
+  if (rawPhase === 'landed') s.landedT = o.reduced ? 0.35 : Math.min(0.35, (s.landedT || 0) + o.dt);
+  else s.landedT = 0;
+  s.lastPhase = rawPhase;
   if (s.hookSetT > 0) s.hookSetT = Math.max(0, s.hookSetT - o.dt);
   if (s.snagPopT > 0) s.snagPopT = Math.max(0, s.snagPopT - o.dt);
-  const castPull = (F && F.phase === 'aim' && F.charge != null) ? clamp(1 - ringAt(F.charge), 0, 1) : 0;
-  let castWhip = 0;
-  if (F && F.phase === 'flight' && F.flight) {
-    const fu = clamp(F.flight.t / Math.max(0.05, F.flight.dur), 0, 1);
-    castWhip = fu < 0.35 ? Math.sin((fu / 0.35) * Math.PI) * Math.exp(-fu * 1.4) : 0;
+  if (s.snapRecoilT > 0) s.snapRecoilT = o.reduced ? 0 : Math.max(0, s.snapRecoilT - o.dt);
+
+  // Layer 1: basePose across all 10 phases (aim, charge, flight, retrieve, bite, fight, snag, lost, landed, back)
+  let wantRodYaw = 0, wantRodRoll = 0, wantBasePitch = 0, wantRodUp = 0;
+  let castPull = 0, castWhip = 0, flexExp = 2.0, buttOffY = 0, buttOffZ = 0;
+  if (rawPhase === 'aim') {
+    const aimNorm = F && F.aim ? clamp((F.aim.x - 0.5) * 2, -1, 1) : 0;
+    wantRodYaw = aimNorm * MAX_AIM_YAW;
+    wantBasePitch = 0.08;
+    castPull = F && F.charge != null ? clamp(1 - ringAt(F.charge), 0, 1) : 0;
+    if (!o.reduced && castPull === 0) buttOffY = Math.sin(s.envTime * 2.1) * 0.008;
+  } else if (rawPhase === 'flight' && F && F.flight) {
+    const fl = F.flight;
+    const aimNorm = clamp((fl.x1 - 0.5) * 2, -1, 1);
+    wantRodYaw = aimNorm * MAX_AIM_YAW * 0.6;
+    if (fl.t <= 0.12) {
+      castWhip = Math.sin((clamp(fl.t / 0.12, 0, 1)) * Math.PI * 0.85);
+    } else if (fl.t <= 0.32 && !o.reduced) {
+      const ft = fl.t - 0.12;
+      castWhip = Math.sin((ft / 0.20) * Math.PI * 2) * Math.exp(-ft / 0.075) * 0.22;
+    }
+  } else if (rawPhase === 'retrieve') {
+    const lx = F && F.lureP ? clamp((F.lureP.x - 0.5) * 2, -1, 1) : 0;
+    wantRodYaw = lx * (8 * Math.PI / 180);
+    wantBasePitch = 0.02;
+  } else if (rawPhase === 'bite') {
+    const lx = F && F.lureP ? clamp((F.lureP.x - 0.5) * 2, -1, 1) : 0;
+    wantRodYaw = lx * (8 * Math.PI / 180);
+    wantBasePitch = -0.14 + (o.reduced ? 0 : Math.sin(s.animTime * 14 * Math.PI * 2) * 0.035);
+  } else if (inFight) {
+    const fi = F.fight;
+    const rawRod = clamp(fi.rodNow != null ? fi.rodNow : (F.rod || 0), -1, 1);
+    wantRodUp = 1;
+    wantRodYaw = rawRod * MAX_ROD_YAW;
+    wantRodRoll = rawRod * MAX_ROD_ROLL;
+    const massK = clamp(((fi.w || 2) - 1) / 11, 0, 1);
+    flexExp = lerp(2.35, 1.55, massK);
+    const loadK = clamp(fi.tension || 0, 0, 1) * (0.35 + 0.65 * massK);
+    buttOffY = -0.05 * loadK;
+    buttOffZ = 0.08 * loadK;
+  } else if (rawPhase === 'snag') {
+    const snagActive = !!(F && F.snag && !F.snag.missed);
+    wantRodUp = snagActive ? 0.35 : 0.12;
+    wantBasePitch = snagActive ? 0.16 : 0.04;
+    flexExp = 1.75;
+  } else if (rawPhase === 'lost') {
+    const isSnap = !!(F && F.lost && F.lost.why === 'snap');
+    wantRodUp = 0;
+    wantBasePitch = isSnap ? 0 : -0.18;
+  } else if (rawPhase === 'landed') {
+    const uLift = o.reduced ? 1 : 1 - Math.pow(1 - clamp((s.landedT || 0) / 0.35, 0, 1), 3);
+    wantRodUp = 0.72 * uLift;
+    wantBasePitch = 0.30 * uLift;
+  } else if (rawPhase === 'back') {
+    wantRodUp = 0;
+    wantBasePitch = 0.05;
   }
-  const twitchSock = Math.max(
-    s.twitchT > 0 ? Math.sin((s.twitchT / 0.14) * Math.PI) : 0,
-    s.snagPopT > 0 ? Math.sin((s.snagPopT / 0.09) * Math.PI) * 1.15 : 0
-  );
-  const hookSetSock = s.hookSetT > 0 ? Math.sin((s.hookSetT / 0.16) * Math.PI) : 0;
+
+  const poseAlpha = o.dt > 0 ? 1 - Math.exp(-o.dt / 0.055) : 1;
+  const pitchAlpha = (rawPhase === 'bite' || o.reduced) ? 1 : poseAlpha;
+  s.rodYaw = (s.rodYaw || 0) + (wantRodYaw - (s.rodYaw || 0)) * poseAlpha;
+  s.rodRoll = (s.rodRoll || 0) + (wantRodRoll - (s.rodRoll || 0)) * poseAlpha;
+  s.basePitch = (s.basePitch || 0) + (wantBasePitch - (s.basePitch || 0)) * pitchAlpha;
+  s.rodUp = (s.rodUp || 0) + (wantRodUp - (s.rodUp || 0)) * Math.min(1, o.dt * 6);
+
+  // Layer 2: additive impulseOverlay (twitch, hookSet, snagPop, surgeWindup/surge head-shake, snapRecoil)
+  const twitchImp = s.twitchT > 0 ? Math.sin((s.twitchT / 0.11) * Math.PI) : 0;
+  const snagPopImp = s.snagPopT > 0 ? Math.sin((s.snagPopT / 0.09) * Math.PI) * 1.15 : 0;
+  const twitchSock = Math.max(twitchImp, snagPopImp);
+  const hookSetSock = s.hookSetT > 0 ? Math.sin((s.hookSetT / 0.12) * Math.PI) : 0;
+  let snapRecoil = 0;
+  if (s.snapRecoilT > 0 && !o.reduced) {
+    const el = 0.41 - s.snapRecoilT;
+    const peakRad = -28 * Math.PI / 180; // backward snap whip
+    if (el <= 0.05) snapRecoil = peakRad;
+    else {
+      const rt = el - 0.05;
+      snapRecoil = peakRad * Math.cos((rt / 0.36) * Math.PI * 2.5) * Math.exp(-rt / 0.14);
+    }
+  }
+  const fightArch = inFight ? fishArchetype(F.fight.sp, SPECIES[F.fight.sp]) : null;
+  const windupHz = fightArch ? (fightArch.windupHz || 26) : 26;
   const surgeShake = (inFight && !o.reduced)
-    ? (F.fight.surge > 0 ? Math.sin(s.animTime * 31) * 0.07 : F.fight.surgeWindup > 0 ? Math.sin(s.animTime * 44) * 0.055 : 0)
+    ? (F.fight.surge > 0 ? Math.sin(s.animTime * 31) * 0.07 : F.fight.surgeWindup > 0 ? Math.sin(s.animTime * windupHz * 2.0) * 0.062 : 0)
     : 0;
   const rs = s.rodSockets;
-  rs.rodYaw = s.rodYaw; rs.castPull = castPull; rs.castWhip = castWhip; rs.twitch = twitchSock; rs.hookSet = hookSetSock; rs.surgeShake = surgeShake;
-  // Aspect-aware rodButt: desktop raises foregrip/reel clear of #fishbar; portrait clamps lateral shift <= +-0.06 m (CD-WF4-08)
-  const buttMaxX = s.portrait ? 0.055 : 0.09;
+  rs.rodYaw = s.rodYaw; rs.rodRoll = s.rodRoll; rs.basePitch = s.basePitch; rs.flexExp = flexExp;
+  rs.castPull = castPull; rs.castWhip = castWhip; rs.twitch = twitchSock; rs.hookSet = hookSetSock;
+  rs.snagPop = snagPopImp; rs.snapRecoil = snapRecoil; rs.surgeShake = surgeShake;
+
+  // Layer 3: continuous baitcaster crank angular phase (REEL_CADENCE 8/14/22 rad/s, fight load damping, 0.18 s coast-down)
+  const reeling = !!(F && F.reel && (rawPhase === 'retrieve' || rawPhase === 'fight'));
+  const speedCad = (F && REEL_CADENCE[F.speed]) || REEL_CADENCE.med;
+  if (reeling) {
+    const loadDamp = inFight ? (1 - 0.55 * clamp(F.fight.tension || 0, 0, 1)) : 1;
+    s.reelVel = speedCad.rad * loadDamp;
+    s.reelPeakVel = Math.max(8, s.reelVel);
+  } else if (s.reelVel > 0) {
+    if (o.reduced) s.reelVel = 0;
+    else s.reelVel = Math.max(0, s.reelVel - (Math.max(8, s.reelPeakVel || 14) / 0.18) * o.dt);
+  }
+  s.reelAngle = (s.reelAngle || 0) + (s.reelVel || 0) * o.dt;
+
+  // Aspect-aware rodButt + CoG brace: portrait clamps lateral shift strictly <= +-0.06 m (CD-WF4-08), desktop <= +-0.10 m
+  const buttMaxX = s.portrait ? 0.055 : 0.10;
   const buttOffX = clamp((s.rodYaw / MAX_ROD_YAW) * buttMaxX, -buttMaxX, buttMaxX);
   s.buttOffX = Math.round(buttOffX * 1000) / 1000;
-  const rodButt = V.a.set(0.36 + buttOffX, s.portrait ? -0.62 : -0.50, -0.75).applyMatrix4(cam.matrixWorld);
-  s.rodUp = (s.rodUp || 0) + ((inFight ? 1 : 0) - (s.rodUp || 0)) * Math.min(1, o.dt * 5);
+  s.buttOff[0] = s.buttOffX;
+  s.buttOff[1] = Math.round(buttOffY * 1000) / 1000;
+  s.buttOff[2] = Math.round(buttOffZ * 1000) / 1000;
+  const rodButt = V.a.set(0.36 + buttOffX, (s.portrait ? -0.62 : -0.50) + buttOffY, -0.75 + buttOffZ).applyMatrix4(cam.matrixWorld);
   const rodDir = V.b.set(-0.16 - 0.18 * s.rodUp, 0.3 + 0.95 * s.rodUp, -1 + 0.25 * s.rodUp).normalize().transformDirection(cam.matrixWorld);
   let hasTarget = false, sag = 0.6, tension = 0;
   const targetV = V.d;
@@ -1347,7 +1445,11 @@ export function renderSpot3D(o) {
     if (F.phase === 'landed' && F.catch) {
       const fm = fishFor(s, F.catch.sp, F.catch.w); fm.visible = true;
       const arch = fm.userData.arch || fishArchetype(F.catch.sp, SPECIES[F.catch.sp]);
-      fm.position.set(0.25, 1.6, -1.6); fm.rotation.set(0, Math.PI, 0.25); fm.updateMatrixWorld(true);
+      const uLift = o.reduced ? 1 : 1 - Math.pow(1 - clamp((s.landedT || 0) / 0.35, 0, 1), 3);
+      const liftX = lerp(0.35, 0.25, uLift);
+      const liftY = lerp(0.25, 1.6, uLift) + Math.sin(uLift * Math.PI) * 0.22;
+      const liftZ = lerp(-2.4, -1.6, uLift);
+      fm.position.set(liftX, liftY, liftZ); fm.rotation.set(0, Math.PI, lerp(0.55, 0.25, uLift)); fm.updateMatrixWorld(true);
       fm.material.uniforms.murk.value = 0; fm.material.uniforms.swim.value = 0.6;
       updateFishUniforms(s, fm, lt, o, arch, false, false);
       targetV.set(arch.mouthX, 0.02, 0); fm.localToWorld(targetV);
@@ -1365,7 +1467,7 @@ export function renderSpot3D(o) {
     bend.copy(pull).multiplyScalar(0.08 + tension * (0.85 + 0.35 * s.rodUp));
     bend.y -= tension * 0.35;
   }
-  const tip = s.rod.pose(rodButt, rodDir, 2.1, bend, F && F.reel ? s.animTime * 14 : 0, s.animTime, rs);
+  const tip = s.rod.pose(rodButt, rodDir, 2.1, bend, s.reelAngle || 0, s.animTime, rs);
   if (hasTarget) { s.line.visible = true; s.line.set(tip, targetV, sag); s.line.material.uniforms.res.value.set(o.W, o.H); s.line.material.uniforms.width.value = 1.5; s.line.material.uniforms.col.value.set(tension > 0.85 ? 0xff6b5a : 0xf6f3ec); }
   else s.line.visible = false;
   // ripples, spray, and world-first ecological sightlines (W2-S5-01: eagle, breaking shad schools, freshwater jellyfish)
@@ -1806,6 +1908,7 @@ export function spotDebug() {
       };
     })(),
     rod: {
+      phase: S3.rodPhase || 'aim',
       blankHex: S3.rod.userData.blankMat ? S3.rod.userData.blankMat.color.getHex(THREE.SRGBColorSpace) : null,
       gripHex: S3.rod.userData.gripMat ? S3.rod.userData.gripMat.color.getHex(THREE.SRGBColorSpace) : null,
       hasSkyRim: !!(S3.rod.userData.blankMat && S3.rod.userData.blankMat.userData.hasSkyRim),
@@ -1816,6 +1919,11 @@ export function spotDebug() {
       iblCount: GFX.envCount || 0,
       parallelTransport: !!S3.rod.userData.parallelTransport,
       buttOffX: S3.buttOffX || 0,
+      buttOff: S3.buttOff ? S3.buttOff.slice() : [0, 0, 0],
+      reelAngle: Math.round((S3.reelAngle || 0) * 1000) / 1000,
+      reelVel: Math.round((S3.reelVel || 0) * 1000) / 1000,
+      handleRotX: S3.rod.userData.handle ? Math.round(S3.rod.userData.handle.rotation.x * 1000) / 1000 : 0,
+      landedLift: Math.round(clamp((S3.landedT || 0) / 0.35, 0, 1) * 1000) / 1000,
       sockets: S3.rod.userData.sockets ? { ...S3.rod.userData.sockets } : null,
       tip: S3.rod.userData.tip ? S3.rod.userData.tip.slice() : null,
     },

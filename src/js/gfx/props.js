@@ -540,7 +540,7 @@ export function makeRod() {
     return { mesh: gm, idx: si, rad: guideRads[k] };
   });
   const g = new THREE.Group(); g.add(mesh, reel, grip, ...guides.map((x) => x.mesh));
-  const socketState = { rodYaw: 0, rodYawDeg: 0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, surgeShake: 0 };
+  const socketState = { rodYaw: 0, rodYawDeg: 0, rodRoll: 0, rodRollDeg: 0, basePitch: 0, flexExp: 2.0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, snagPop: 0, snapRecoil: 0, surgeShake: 0, handleRotX: 0 };
   const rodTris = seg * rad * 2 + 60 + 32 + guides.length * 36;
   g.userData = { mesh, reel, grip, handle, guides, guideCount: guides.length, tris: rodTris, blankMat: mat, gripMat: grip.material, parallelTransport: true, sockets: socketState, tip: [0, 0, 0] };
   g.sockets = socketState;
@@ -549,34 +549,48 @@ export function makeRod() {
   const UP = new THREE.Vector3(0, 1, 0), ALT_UP = new THREE.Vector3(1, 0, 0), Z_AXIS = new THREE.Vector3(0, 0, 1);
   const wButt = new THREE.Vector3(), wDir = new THREE.Vector3(), wBend = new THREE.Vector3();
   const rightAxis = new THREE.Vector3(), tang = new THREE.Vector3(), prevTang = new THREE.Vector3();
-  const n1 = new THREE.Vector3(), n2 = new THREE.Vector3(), ptQ = new THREE.Quaternion(), gQ = new THREE.Quaternion();
+  const n1 = new THREE.Vector3(), n2 = new THREE.Vector3(), ptQ = new THREE.Quaternion(), gQ = new THREE.Quaternion(), rollQ = new THREE.Quaternion();
   const cosT = new Float32Array(rad), sinT = new Float32Array(rad);
   for (let j = 0; j < rad; j++) { const th = j / rad * Math.PI * 2; cosT[j] = Math.cos(th); sinT[j] = Math.sin(th); }
   const MAX_YAW = 22 * Math.PI / 180;
-  // butt, rest direction (unit), length, bend vector (world offset of tip), reel spin, animTime (s), optional RigSockets
+  const MAX_ROLL = 10 * Math.PI / 180;
+  // butt, rest direction (unit), length, bend vector (world offset of tip), reel spin (rad), animTime (s), optional 2-layer RigSockets
   g.pose = (butt, dir, len, bend, spin, animTime, sockets = null) => {
     const rodYaw = sockets && Number.isFinite(sockets.rodYaw) ? Math.max(-MAX_YAW, Math.min(MAX_YAW, sockets.rodYaw)) : 0;
+    const rodRoll = sockets && Number.isFinite(sockets.rodRoll) ? Math.max(-MAX_ROLL, Math.min(MAX_ROLL, sockets.rodRoll)) : 0;
+    const basePitch = sockets && Number.isFinite(sockets.basePitch) ? Math.max(-0.45, Math.min(0.60, sockets.basePitch)) : 0;
+    const flexExp = sockets && Number.isFinite(sockets.flexExp) ? Math.max(1.55, Math.min(2.35, sockets.flexExp)) : 2.0;
     const castPull = sockets && Number.isFinite(sockets.castPull) ? Math.max(0, Math.min(1, sockets.castPull)) : 0;
-    const castWhip = sockets && Number.isFinite(sockets.castWhip) ? Math.max(0, Math.min(1, sockets.castWhip)) : 0;
-    const twitch = sockets && Number.isFinite(sockets.twitch) ? Math.max(0, Math.min(1, sockets.twitch)) : 0;
+    const castWhip = sockets && Number.isFinite(sockets.castWhip) ? Math.max(-0.35, Math.min(1, sockets.castWhip)) : 0;
+    const twitch = sockets && Number.isFinite(sockets.twitch) ? Math.max(0, Math.min(1.2, sockets.twitch)) : 0;
     const hookSet = sockets && Number.isFinite(sockets.hookSet) ? Math.max(0, Math.min(1, sockets.hookSet)) : 0;
+    const snagPop = sockets && Number.isFinite(sockets.snagPop) ? Math.max(0, Math.min(1.2, sockets.snagPop)) : 0;
+    const snapRecoil = sockets && Number.isFinite(sockets.snapRecoil) ? Math.max(-0.55, Math.min(0.55, sockets.snapRecoil)) : 0;
     const surgeShake = sockets && Number.isFinite(sockets.surgeShake) ? Math.max(-0.2, Math.min(0.2, sockets.surgeShake)) : 0;
     socketState.rodYaw = rodYaw;
     socketState.rodYawDeg = Math.round((rodYaw * 180 / Math.PI) * 100) / 100;
+    socketState.rodRoll = rodRoll;
+    socketState.rodRollDeg = Math.round((rodRoll * 180 / Math.PI) * 100) / 100;
+    socketState.basePitch = Math.round(basePitch * 1000) / 1000;
+    socketState.flexExp = Math.round(flexExp * 1000) / 1000;
     socketState.castPull = Math.round(castPull * 1000) / 1000;
     socketState.castWhip = Math.round(castWhip * 1000) / 1000;
     socketState.twitch = Math.round(twitch * 1000) / 1000;
     socketState.hookSet = Math.round(hookSet * 1000) / 1000;
+    socketState.snagPop = Math.round(snagPop * 1000) / 1000;
+    socketState.snapRecoil = Math.round(snapRecoil * 1000) / 1000;
     socketState.surgeShake = Math.round(surgeShake * 10000) / 10000;
+    socketState.handleRotX = Math.round(spin * 1000) / 1000;
 
     wDir.copy(dir).normalize();
     // Apply yaw around world UP (-rodYaw rotates forward -Z toward +X right when rodYaw > 0)
     const totalYaw = rodYaw + castPull * 0.16;
     if (Math.abs(totalYaw) > 1e-5) wDir.applyAxisAngle(UP, -totalYaw);
-    // Local right axis for pitch sockets (cast pullback/whip, twitch flick, hook-set snap)
+    // Local right axis for pitch sockets (basePose + cast pullback/whip + additive impulses)
     rightAxis.crossVectors(wDir, UP);
     if (rightAxis.lengthSq() < 1e-6) rightAxis.set(1, 0, 0); else rightAxis.normalize();
-    const pitch = castPull * 0.26 - castWhip * 0.34 + twitch * 0.26 + hookSet * 0.34;
+    const flick = Math.max(twitch, snagPop);
+    const pitch = basePitch + castPull * 0.26 - castWhip * 0.34 + flick * 0.26 + hookSet * 0.34 - snapRecoil;
     if (Math.abs(pitch) > 1e-5) wDir.applyAxisAngle(rightAxis, pitch).normalize();
 
     wButt.copy(butt);
@@ -584,22 +598,28 @@ export function makeRod() {
 
     wBend.copy(bend);
     if (castPull > 1e-4) wBend.y += 0.14 * castPull;
-    if (castWhip > 1e-4) { wBend.addScaledVector(wDir, 0.28 * castWhip); wBend.y -= 0.18 * castWhip; }
-    if (twitch > 1e-4) wBend.y += 0.18 * twitch;
+    if (Math.abs(castWhip) > 1e-4) { wBend.addScaledVector(wDir, 0.28 * castWhip); wBend.y -= 0.18 * castWhip; }
+    if (flick > 1e-4) wBend.y += 0.18 * flick;
     if (hookSet > 1e-4) wBend.y += 0.28 * hookSet;
+    if (Math.abs(snapRecoil) > 1e-4) wBend.y -= 0.36 * snapRecoil;
     if (Math.abs(surgeShake) > 1e-5) wBend.addScaledVector(rightAxis, surgeShake);
 
     for (let i = 0; i <= seg; i++) {
       const t = i / seg;
-      P[i].copy(wButt).addScaledVector(wDir, len * t).addScaledVector(wBend, t * t * (1.6 - 0.6 * t));
+      const flex = i === 0 ? 0 : Math.pow(t, flexExp);
+      P[i].copy(wButt).addScaledVector(wDir, len * t).addScaledVector(wBend, flex);
     }
-    // Pinch-free parallel-transport frame along the curved rod blank (zero per-frame allocations)
+    // Pinch-free parallel-transport frame along the curved rod blank with rodRoll (zero per-frame allocations)
     for (let i = 0; i <= seg; i++) {
       const t = i / seg; const r = 0.012 * (1 - t) + 0.0022 * t;
       const a = P[Math.max(0, i - 1)], b = P[Math.min(seg, i + 1)];
       tang.subVectors(b, a).normalize();
       if (i === 0) {
         n1.crossVectors(tang, Math.abs(tang.dot(UP)) > 0.98 ? ALT_UP : UP).normalize();
+        if (Math.abs(rodRoll) > 1e-5) {
+          rollQ.setFromAxisAngle(tang, -rodRoll);
+          n1.applyQuaternion(rollQ).normalize();
+        }
         n2.crossVectors(n1, tang).normalize();
         prevTang.copy(tang);
       } else {
@@ -632,7 +652,9 @@ export function makeRod() {
       g.userData.normalsT = tNow;
       g.userData.normalsCount = (g.userData.normalsCount || 0) + 1;
     }
-    reel.position.copy(wButt).addScaledVector(wDir, 0.18); reel.position.y -= 0.05; reel.lookAt(P[4]); handle.rotation.x = spin;
+    reel.position.copy(wButt).addScaledVector(wDir, 0.18); reel.position.y -= 0.05; reel.lookAt(P[4]);
+    if (Math.abs(rodRoll) > 1e-5) reel.rotateZ(-rodRoll);
+    handle.rotation.x = spin;
     grip.position.copy(wButt).addScaledVector(wDir, 0.05); grip.quaternion.setFromUnitVectors(UP, wDir);
     g.userData.tip[0] = Math.round(P[seg].x * 1000) / 1000;
     g.userData.tip[1] = Math.round(P[seg].y * 1000) / 1000;
@@ -809,19 +831,19 @@ export function fishArchetype(spId, spDef = null) {
   const defVMax = Math.round((0.5 + vHalf) * 100) / 100;
   switch (id) {
     case 'acrobatic_black_bass':
-      return { id, thick: 0.16, vMin: 0.22, vMax: 0.78, yShallow: -0.35, yDeep: -0.80, bottomHug: false, uFreq: spId === 'smallmouth' ? 12.0 : 10.5, uAmp: 0.12, uHeadLock: 0.78, yawRate: 11.0, turnRoll: 0.30, mouthX: 0.44 };
+      return { id, thick: 0.16, vMin: 0.22, vMax: 0.78, yShallow: -0.35, yDeep: -0.80, bottomHug: false, uFreq: spId === 'smallmouth' ? 12.0 : 10.5, uAmp: 0.12, uHeadLock: 0.78, yawRate: 11.0, turnRoll: 0.30, windupHz: 26, mouthX: 0.44 };
     case 'temperate_open_water_runner':
-      return { id, thick: 0.17, vMin: 0.22, vMax: 0.78, yShallow: -0.90, yDeep: -1.80, bottomHug: false, uFreq: 14.0, uAmp: 0.10, uHeadLock: 0.78, yawRate: 9.0, turnRoll: 0.24, mouthX: 0.44 };
+      return { id, thick: 0.17, vMin: 0.22, vMax: 0.78, yShallow: -0.90, yDeep: -1.80, bottomHug: false, uFreq: 14.0, uAmp: 0.10, uHeadLock: 0.78, yawRate: 9.0, turnRoll: 0.24, windupHz: 34, mouthX: 0.44 };
     case 'bottom_bulldog':
-      return { id, thick: spId === 'drum' ? 0.15 : 0.22, vMin: spId === 'drum' ? 0.18 : 0.24, vMax: spId === 'drum' ? 0.82 : 0.76, yShallow: -1.10, yDeep: -2.60, bottomHug: true, uFreq: 6.2, uAmp: 0.13, uHeadLock: 0.72, yawRate: 5.5, turnRoll: 0.14, mouthX: 0.44 };
+      return { id, thick: spId === 'drum' ? 0.15 : 0.22, vMin: spId === 'drum' ? 0.18 : 0.24, vMax: spId === 'drum' ? 0.82 : 0.76, yShallow: -1.10, yDeep: -2.60, bottomHug: true, uFreq: 6.2, uAmp: 0.13, uHeadLock: 0.72, yawRate: 5.5, turnRoll: 0.14, windupHz: 12, mouthX: 0.44 };
     case 'ambush_sprinter':
-      return { id, thick: 0.11, vMin: 0.32, vMax: 0.68, yShallow: -0.55, yDeep: -1.30, bottomHug: false, uFreq: 15.5, uFreqGlide: 7.5, uAmp: 0.12, uHeadLock: 0.76, yawRate: 12.0, turnRoll: 0.26, mouthX: 0.46 };
+      return { id, thick: 0.11, vMin: 0.32, vMax: 0.68, yShallow: -0.55, yDeep: -1.30, bottomHug: false, uFreq: 15.5, uFreqGlide: 7.5, uAmp: 0.12, uHeadLock: 0.76, yawRate: 12.0, turnRoll: 0.26, windupHz: 18, mouthX: 0.46 };
     case 'tailrace_current_darter':
-      return { id, thick: spId === 'gar' ? 0.10 : 0.13, vMin: spId === 'gar' ? 0.35 : 0.26, vMax: spId === 'gar' ? 0.65 : 0.74, yShallow: -0.40, yDeep: -1.10, bottomHug: false, uFreq: 13.5, uAmp: 0.10, uHeadLock: spId === 'gar' ? 0.62 : 0.76, yawRate: 14.0, turnRoll: 0.32, mouthX: spId === 'gar' ? 0.48 : 0.44 };
+      return { id, thick: spId === 'gar' ? 0.10 : 0.13, vMin: spId === 'gar' ? 0.35 : 0.26, vMax: spId === 'gar' ? 0.65 : 0.74, yShallow: -0.40, yDeep: -1.10, bottomHug: false, uFreq: 13.5, uAmp: 0.10, uHeadLock: spId === 'gar' ? 0.62 : 0.76, yawRate: 14.0, turnRoll: 0.32, windupHz: 30, mouthX: spId === 'gar' ? 0.48 : 0.44 };
     case 'panfish_flutter':
-      return { id, thick: 0.11, vMin: 0.16, vMax: 0.84, yShallow: -0.45, yDeep: -1.00, bottomHug: false, uFreq: 15.5, uAmp: 0.07, uHeadLock: 0.74, yawRate: 15.0, turnRoll: 0.34, mouthX: 0.44 };
+      return { id, thick: 0.11, vMin: 0.16, vMax: 0.84, yShallow: -0.45, yDeep: -1.00, bottomHug: false, uFreq: 15.5, uAmp: 0.07, uHeadLock: 0.74, yawRate: 15.0, turnRoll: 0.34, windupHz: 38, mouthX: 0.44 };
     default:
-      return { id, thick: Math.max(0.10, Math.min(0.22, 0.08 + artH * 0.25)), vMin: defVMin, vMax: defVMax, yShallow: -0.40, yDeep: -1.00, bottomHug: false, uFreq: 10.5, uAmp: 0.11, uHeadLock: 0.76, yawRate: 10.0, turnRoll: 0.25, mouthX: 0.44 };
+      return { id, thick: Math.max(0.10, Math.min(0.22, 0.08 + artH * 0.25)), vMin: defVMin, vMax: defVMax, yShallow: -0.40, yDeep: -1.00, bottomHug: false, uFreq: 10.5, uAmp: 0.11, uHeadLock: 0.76, yawRate: 10.0, turnRoll: 0.25, windupHz: 26, mouthX: 0.44 };
   }
 }
 

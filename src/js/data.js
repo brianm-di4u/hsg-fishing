@@ -344,6 +344,11 @@ export const SPEED_PREF = {
   temperate: [0.6, 1, 1.35], pike: [1.0, 1.15, 1.25], bait: [1.2, 0.7, 0.3],
 };
 export const SPEEDS = { slow: 3, med: 5, fast: 8 }; // ft/s while reeling
+export const REEL_CADENCE = {
+  slow: { rad: 8, hz: 6 },
+  med: { rad: 14, hz: 10 },
+  fast: { rad: 22, hz: 15 },
+};
 
 // Lures (generic names). aff = affinity per group; kind drives depth physics.
 export const LURES = {

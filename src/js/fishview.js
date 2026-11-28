@@ -203,8 +203,15 @@ export function drawSpot(ctx, R, SR, dt, opts) {
   ctx.fillStyle = '#E8E6DF'; ctx.fillRect(X(0.5) - bw * 0.28, Y(1.0) - bh * 0.28, bw * 0.56, 3);
   ctx.fillStyle = '#55585C'; ctx.fillRect(X(0.5) - bw * 0.22, Y(1.0) - bh * 0.24, bw * 0.44, bh * 0.24);
   const shakeX = F.fight && F.fight.surgeWindup > 0 && !opts.reduced ? Math.sin(FX.time * 42) * 5 : 0;
-  const tip = { x: X(ROD.x) + (F.fight ? (F.fight.rodNow || 0) * 40 : 0) + shakeX, y: Y(ROD.y) - 8 };
-  ctx.strokeStyle = '#14283A'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(X(0.5), Y(1.0)); ctx.lineTo(tip.x, tip.y); ctx.stroke();
+  const aimLean = F.phase === 'aim' && F.aim ? (F.aim.x - 0.5) * 28 : 0;
+  const castPullY = F.phase === 'aim' && F.charge != null ? (1 - ringAt(F.charge)) * 16 : 0;
+  const fightFlex = F.fight ? clamp(F.fight.tension || 0, 0, 1.1) : (F.phase === 'snag' ? 0.7 : 0);
+  const tip = { x: X(ROD.x) + (F.fight ? (F.fight.rodNow || 0) * 40 : aimLean) + shakeX, y: Y(ROD.y) - 8 + castPullY - fightFlex * 12 };
+  const bx0 = X(0.5), by0 = Y(1.0);
+  const ctrlX = lerp(bx0, tip.x, 0.45) + (F.fight ? (F.fight.rodNow || 0) * 14 : 0);
+  const ctrlY = lerp(by0, tip.y, 0.55) - fightFlex * 16;
+  ctx.strokeStyle = '#3A4654'; ctx.lineWidth = 3.2; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(bx0, by0); ctx.quadraticCurveTo(ctrlX, ctrlY, tip.x, tip.y); ctx.stroke();
   // aim
   if (F.phase === 'aim') {
     const ax = X(F.aim.x), ay = Y(F.aim.y);
