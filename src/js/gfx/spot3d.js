@@ -1168,7 +1168,7 @@ export function renderSpot3D(o) {
   const justEnteredFight = rawPhase === 'fight' && s.lastPhase !== 'fight';
   if (justEnteredFight) {
     s.hookSetT = 0.12;
-    s.hookLockT = o.reduced ? 0 : 0.045;         // 45 ms crisp non-blocking hook-set line/rod lock beat (CD-WF4-02)
+    s.hookLockT = (!o.reduced && F && F.fight && F.fight.w >= 4) ? 0.045 : 0; // 40-45 ms crisp non-blocking hook-set lock beat on w >= 4 lb (CD-WF4-02)
     s.hookKickT = o.reduced ? 0 : HOOK_KICK_DUR; // subtle upward camera pitch kick, zero roll
     s.hookLockFishTime = s.envTime;
   } else if (rawPhase !== 'fight') {
@@ -1179,7 +1179,7 @@ export function renderSpot3D(o) {
   const hookLockActive = inFight && !(F.fight.jump > 0) && !o.reduced && (s.hookLockT || 0) > 0;
   s.lastHookLockActive = hookLockActive;
   const justPoppedSnag = rawPhase === 'retrieve' && s.lastPhase === 'snag';
-  if (justPoppedSnag) s.snagPopT = 0.12;
+  if (justPoppedSnag) s.snagPopT = 0.09;
   const justEnteredLost = rawPhase === 'lost' && s.lastPhase !== 'lost';
   if (justEnteredLost) {
     const isSnapRaw = !!(F && F.lost && F.lost.why === 'snap');
@@ -1360,7 +1360,9 @@ export function renderSpot3D(o) {
     const aimNorm = clamp((fl.x1 - 0.5) * 2, -1, 1);
     wantRodYaw = aimNorm * MAX_AIM_YAW * 0.6;
     if (fl.t <= 0.12) {
-      castWhip = Math.sin((clamp(fl.t / 0.12, 0, 1)) * Math.PI * 0.85);
+      // 0 ms post-release delay: Frame-1 forward whip immediately unloads tip (+0.36 m) over 120 ms (W4-S1-01)
+      const uWhip = clamp(fl.t / 0.12, 0.14, 1);
+      castWhip = Math.sin(uWhip * Math.PI * 0.85);
     } else if (fl.t <= 0.32 && !o.reduced) {
       const ft = fl.t - 0.12;
       castWhip = Math.sin((ft / 0.20) * Math.PI * 2) * Math.exp(-ft / 0.075) * 0.22;
@@ -1411,9 +1413,9 @@ export function renderSpot3D(o) {
 
   // Layer 2: additive impulseOverlay (twitch, hookSet, snagPop, surgeWindup/surge head-shake, snapRecoil)
   const twitchImp = s.twitchT > 0 ? Math.sin(clamp(s.twitchT / 0.11, 0.15, 0.85) * Math.PI) : 0;
-  const snagPopImp = s.snagPopT > 0 ? Math.sin(clamp(s.snagPopT / 0.12, 0.15, 0.85) * Math.PI) * 1.15 : 0;
+  const snagPopImp = s.snagPopT > 0 ? Math.sin(clamp(s.snagPopT / 0.09, 0.15, 0.85) * Math.PI) * 1.15 : 0;
   const twitchSock = Math.max(twitchImp, snagPopImp);
-  const hookSetSock = hookLockActive ? 1.0 : (s.hookSetT > 0 ? Math.sin((s.hookSetT / 0.12) * Math.PI) : 0);
+  const hookSetSock = hookLockActive ? 1.0 : (s.hookSetT > 0 ? Math.sin(clamp(s.hookSetT / 0.12, 0.15, 0.85) * Math.PI) : 0);
   let snapRecoil = 0;
   if (s.snapRecoilT > 0 && !o.reduced) {
     const el = 0.41 - s.snapRecoilT;

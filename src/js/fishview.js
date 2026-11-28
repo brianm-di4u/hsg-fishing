@@ -217,8 +217,9 @@ export function drawSpot(ctx, R, SR, dt, opts) {
   const shakeX = F.fight && F.fight.surgeWindup > 0 && !opts.reduced ? Math.sin(FX.time * 42) * 5 : 0;
   const aimLean = F.phase === 'aim' && F.aim ? (F.aim.x - 0.5) * 28 : 0;
   const castPullY = F.phase === 'aim' && F.charge != null ? (1 - ringAt(F.charge)) * 16 : 0;
+  const castWhipY = F.phase === 'flight' && F.flight && F.flight.t <= 0.12 ? -Math.sin(clamp(F.flight.t / 0.12, 0.14, 1) * Math.PI * 0.85) * 18 : 0;
   const fightFlex = F.fight ? clamp(F.fight.tension || 0, 0, 1.1) : (F.phase === 'snag' ? 0.7 : 0);
-  const tip = { x: X(ROD.x) + (F.fight ? (F.fight.rodNow || 0) * 40 : aimLean) + shakeX, y: Y(ROD.y) - 8 + castPullY - fightFlex * 12 };
+  const tip = { x: X(ROD.x) + (F.fight ? (F.fight.rodNow || 0) * 40 : aimLean) + shakeX, y: Y(ROD.y) - 8 + castPullY + castWhipY - fightFlex * 12 };
   const bx0 = X(0.5), by0 = Y(1.0);
   const ctrlX = lerp(bx0, tip.x, 0.45) + (F.fight ? (F.fight.rodNow || 0) * 14 : 0);
   const ctrlY = lerp(by0, tip.y, 0.55) - fightFlex * 16;

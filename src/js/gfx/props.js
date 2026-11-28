@@ -598,7 +598,7 @@ export function makeRod() {
 
     wBend.copy(bend);
     if (castPull > 1e-4) wBend.y += 0.14 * castPull;
-    if (Math.abs(castWhip) > 1e-4) { wBend.addScaledVector(wDir, 0.28 * castWhip); wBend.y -= 0.18 * castWhip; }
+    if (Math.abs(castWhip) > 1e-4) { wBend.addScaledVector(wDir, 0.32 * castWhip); wBend.y -= 0.18 * castWhip; }
     if (flick > 1e-4) wBend.y += 0.18 * flick;
     if (hookSet > 1e-4) wBend.y += 0.28 * hookSet;
     if (Math.abs(snapRecoil) > 1e-4) wBend.y -= 0.36 * snapRecoil;

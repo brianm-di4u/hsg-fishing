@@ -1911,4 +1911,75 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'W4-S1-01: Frame-1 cast whip unload, w>=4 lb hook-set pose hold, 90ms snag pop, and decoupled s.animTime in reduced motion',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'stained' }, seed: 94 });
+      await ready3d(t);
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(3);
+      await t.game('pause');
+
+      // 1. Frame-1 0 ms post-release forward cast whip (fl.t === 0 immediately engages castWhip > 0.25 and unloads tip forward)
+      const restTip = (await t.state()).gfx.spot.rod.tip.slice();
+      await t.game('act', 'charge', 0.5, 0.36, 0.55);
+      await t.waitFrames(2);
+      const pullTip = (await t.state()).gfx.spot.rod.tip.slice();
+      t.expect(pullTip[1] > restTip[1] + 0.15, `charge pullback lifts rod tip (${pullTip[1]} > ${restTip[1]})`);
+      await t.game('act', 'cast', 0.5, 0.36, 1);
+      await t.game('setState', { fish: { flight: { t: 0, dur: 0.7 } } });
+      await t.waitFrames(1);
+      const f0 = (await t.state()).gfx.spot.rod;
+      t.expect(f0.sockets.castWhip >= 0.30, `Frame-1 flight (t=0) immediately fires forward whip with 0 ms delay (${f0.sockets.castWhip})`);
+      await t.game('setState', { fish: { flight: { t: 0.06, dur: 0.7 } } });
+      await t.waitFrames(2);
+      const fPeak = (await t.state()).gfx.spot.rod;
+      const tipUnload = Math.hypot(fPeak.tip[0] - restTip[0], fPeak.tip[1] - restTip[1], fPeak.tip[2] - restTip[2]);
+      t.expect(fPeak.sockets.castWhip > 0.90 && tipUnload >= 0.36, `120 ms forward whip unloads tip >= 0.36 m (${tipUnload.toFixed(3)} m, castWhip=${fPeak.sockets.castWhip})`);
+
+      // 2. Hook-set 40-45 ms non-blocking pose hold-frame fires ONLY on w >= 4 lb (never on < 4 lb panfish)
+      await t.game('act', 'finishAnim');
+      await t.game('act', 'forceBite', 'bluegill', 0.6);
+      await t.game('act', 'setHook');
+      await t.waitFrames(1);
+      const sLight = (await t.state()).gfx.spot.rod;
+      t.equal([sLight.hookLockActive, sLight.hookLockT], [false, 0], 'light < 4 lb fish skips heavy trophy 40-45 ms hook-set hold-frame');
+      t.expect(sLight.sockets.hookSet > 0.2, `light fish still fires 120 ms hookSet snap (${sLight.sockets.hookSet})`);
+
+      await t.game('setState', { fish: { phase: 'retrieve', fight: null, lureP: { x: 0.5, y: 0.42, depth: 3 } } });
+      await t.waitFrames(2);
+      await t.game('act', 'forceBite', 'largemouth', 5.4);
+      await t.game('act', 'setHook');
+      await t.waitFrames(1);
+      const sHeavy = (await t.state()).gfx.spot.rod;
+      t.equal(sHeavy.hookLockActive, true, 'heavy w >= 4 lb fish engages non-blocking rod/fish pose hold-frame');
+      t.expect(sHeavy.hookLockT >= 0.04 && sHeavy.hookLockT <= 0.05, `heavy hook-set hold duration stays in 40-45 ms band (${sHeavy.hookLockT} s)`);
+
+      // 3. 90 ms 1-tap Snag Pop-Free whip
+      await t.game('setState', { fish: { phase: 'retrieve', fight: null, lureP: { x: 0.5, y: 0.42, depth: 3 } } });
+      await t.game('act', 'forceSnag', 'brush');
+      await t.waitFrames(2);
+      await t.game('act', 'popSnag');
+      await t.waitFrames(1);
+      const sPop = (await t.state()).gfx.spot.rod;
+      t.expect(sPop.sockets.snagPop > 0.3, `1-tap Pop-Free triggers immediate 90 ms freeing whip (${sPop.sockets.snagPop})`);
+
+      // 4. Reduced motion: s.envTime freezes while s.animTime advances and portrait rodButt stays <= 0.06 m
+      await t.game('setState', { settings: { motion: 'reduced' }, fish: { phase: 'retrieve', fight: null, lureP: { x: 0.5, y: 0.42, depth: 3 } } });
+      await t.game('act', 'forceBite', 'largemouth', 6.0);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { tension: 0.72, dist: 36, x: 0.5, y: 0.45, rodNow: -1, surge: 0, surgeWindup: 0, jump: 0, surgeT: 99, jumpT: 99 } } });
+      await t.waitFrames(3);
+      const sp1 = (await t.state()).gfx.spot;
+      await t.waitFrames(6);
+      const sp2 = (await t.state()).gfx.spot;
+      t.equal(sp2.envTime, sp1.envTime, 'reduced motion freezes ambient s.envTime');
+      t.expect(sp2.animTime > sp1.animTime + 0.03, `reduced motion keeps action clock s.animTime advancing (${sp1.animTime.toFixed(3)} -> ${sp2.animTime.toFixed(3)})`);
+      if (t.viewport === 'mobile') {
+        t.expect(Math.abs(sp2.rod.buttOffX) <= 0.06, `CD-WF4-08 portrait rodButt shift clamped <= 0.06 m (${sp2.rod.buttOffX} m)`);
+      }
+      await t.game('setState', { settings: { motion: 'auto' } });
+      await t.game('resume');
+    },
+  },
 ];
