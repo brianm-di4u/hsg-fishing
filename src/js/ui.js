@@ -757,10 +757,23 @@ export function lureMenu() {
     condStrip = `<p class="spot-cond" aria-label="Spot conditions">${esc(sp.name)} · ~${sp.depth} ft · ${esc(coverList + snagNote)} · ${Math.round(D.weather.water)}°F est. (${esc(phase)}) · ${esc(clar)} water → ${esc(colCue)}</p>`;
   }
   const ids = lureList();
-  showModal(`<h2>Tackle box</h2>${condStrip}<div class="lures">${ids.map((id) => {
+  showModal(`<div class="tackle-head"><div class="tackle-top"><h2>Tackle box</h2><button type="button" class="btn primary tackle-done" data-act="closeModal" aria-label="Close tackle box (Done)">Done</button></div>${condStrip}</div><div class="lures">${ids.map((id) => {
     const L = LURES[id];
-    return `<div class="lure-row ${F.lure === id ? 'on' : ''}"><div><b>${esc(L.name)}</b><p>${esc(L.tip)}</p></div><div class="chips">${L.colors.map((c) => `<button class="chip ${F.lure === id && F.color === c ? 'on' : ''}" data-act="pickLure" data-id="${id}" data-c="${c}">${esc(c)}</button>`).join('')}</div></div>`;
-  }).join('')}</div><div class="row center"><button class="btn" data-act="closeModal">Done</button></div>`, 'tackle');
+    return `<div class="lure-row ${F.lure === id ? 'on' : ''}" data-lure-id="${id}"><div><b>${esc(L.name)}</b><p>${esc(L.tip)}</p></div><div class="chips">${L.colors.map((c) => `<button type="button" class="chip ${F.lure === id && F.color === c ? 'on' : ''}" aria-pressed="${F.lure === id && F.color === c}" data-act="pickLure" data-id="${id}" data-c="${c}">${esc(c)}</button>`).join('')}</div></div>`;
+  }).join('')}</div>`, 'tackle');
+}
+export function patchLureMenu() {
+  const F = G.S.fish;
+  const sheet = $('#modal .sheet.tackle');
+  if (!F || !sheet) { lureMenu(); return; }
+  sheet.querySelectorAll('.lure-row[data-lure-id]').forEach((row) => {
+    row.classList.toggle('on', row.dataset.lureId === F.lure);
+  });
+  sheet.querySelectorAll('[data-act="pickLure"]').forEach((b) => {
+    const on = b.dataset.id === F.lure && b.dataset.c === F.color;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
 }
 
 export function pauseMenu() {

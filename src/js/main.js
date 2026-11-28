@@ -1196,8 +1196,8 @@ function doAct(a, ds = {}) {
     case 'speed': if (S.fish) { S.fish.speed = ds.v; ui.renderFishbar(); } break;
     case 'lureMenu': if (catchLocked() || !fishing.canSwapLure()) break; ui.lureMenu(); break;
     case 'livewell': if (catchLocked()) break; ui.livewellDrawer(); break;
-    case 'pickLure': if (fishing.setLure(ds.id, ds.c)) { ui.lureMenu(); ui.renderFishbar(); } break;
-    case 'closeModal': if (S.ui.modal === 'catch') break; ui.closeModal(); statusHint(); kick(); break;
+    case 'pickLure': if (fishing.setLure(ds.id, ds.c)) { ui.patchLureMenu(); ui.renderFishbar(); } break;
+    case 'closeModal': if (S.ui.modal === 'catch' || S.ui.modal === 'stock') break; ui.closeModal(); statusHint(); kick(); break;
     case 'keep': case 'release': {
       clearCatchTimer();
       const wasOnboarding = onboardingActive();
@@ -1416,12 +1416,14 @@ function buttonDeferSpace() {
 window.addEventListener('keydown', (e) => {
   const S = G.S; const k = e.key;
   if (k === 'Escape') {
-    if (S.ui.modal) { if (S.ui.modal !== 'catch') { ui.closeModal(); statusHint(); kick(); } return; }
+    if (S.ui.modal) { if (S.ui.modal !== 'catch' && S.ui.modal !== 'stock') { ui.closeModal(); statusHint(); kick(); } return; }
     if (catchLocked()) return;
     if (S.scene === 'map' && ui.UI.cardFor) { selectPoint(null, false); return; }
     if (S.scene === 'fish' && S.fish && ['aim', 'back'].includes(S.fish.phase)) { doAct('leave'); return; }
     if (S.scene === 'map' || S.scene === 'fish') { ui.pauseMenu(); return; }
     if (['help', 'settings', 'journal'].includes(S.scene)) { back(); return; }
+    if (S.scene === 'campaign' || S.scene === 'setup') { goScene('title'); return; }
+    if (S.scene === 'shop') { goScene('campaign'); return; }
     return;
   }
   if (S.ui.modal) return;

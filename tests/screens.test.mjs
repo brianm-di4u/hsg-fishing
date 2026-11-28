@@ -457,4 +457,97 @@ export const tests = [
       t.equal([s.scene, s.event], ['title', null], 'confirmed Day 2 Quit returns to title cleanly');
     },
   },
+  {
+    name: 'Tackle Box sticky header & in-place pickLure, hub Escape navigation, and Ch. 3 stock modal Escape lock (W5-P-N03)',
+    async run(t) {
+      // 1. Quick Tournament (14 lures): Tackle Box pins sticky header + Done button and patches .on in-place preserving scrollTop and focus
+      await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 71 });
+      await fishAt(t, 'h-docks');
+      await t.page.locator('#fishbar [data-act="lureMenu"]').click();
+      await waitFor(t, (q) => q.ui.modal === 'tackle', 2000, 'tackle box open');
+      const headInfo = await t.page.evaluate(() => {
+        const sheet = document.querySelector('#modal .sheet.tackle');
+        const head = sheet && sheet.querySelector('.tackle-head');
+        const done = head && head.querySelector('[data-act="closeModal"]');
+        const cond = head && head.querySelector('.spot-cond');
+        const dr = done && done.getBoundingClientRect();
+        return {
+          rowCount: sheet ? sheet.querySelectorAll('.lure-row').length : 0,
+          closeCount: sheet ? sheet.querySelectorAll('[data-act="closeModal"]').length : 0,
+          sticky: head ? getComputedStyle(head).position : null,
+          hasCond: !!cond,
+          doneW: dr ? Math.round(dr.width) : 0,
+          doneH: dr ? Math.round(dr.height) : 0,
+        };
+      });
+      t.equal([headInfo.rowCount, headInfo.closeCount, headInfo.sticky, headInfo.hasCond], [14, 1, 'sticky', true], 'Tackle Box has 14 lures, 1 sticky Done button, and Spot Conditions in sticky header');
+      t.expect(headInfo.doneW >= 44 && headInfo.doneH >= 44, `Tackle Box sticky Done button >= 44px (${headInfo.doneW}x${headInfo.doneH})`);
+
+      // Scroll down to late lure ('swim'), focus a color chip, activate via Enter, and confirm scrollTop + DOM node + focus survive
+      const beforePick = await t.page.evaluate(() => {
+        const sheet = document.querySelector('#modal .sheet.tackle');
+        const chip = sheet.querySelector('[data-act="pickLure"][data-id="swim"]');
+        chip.scrollIntoView({ block: 'center' });
+        const st0 = sheet.scrollTop;
+        window.__swimChip = chip;
+        chip.focus({ preventScroll: true });
+        return { st0, maxScroll: sheet.scrollHeight - sheet.clientHeight };
+      });
+      t.expect(beforePick.st0 > 120, `Tackle Box scrolled down to late lure (scrollTop=${beforePick.st0})`);
+      await t.page.keyboard.press('Enter');
+      const afterPick = await t.page.evaluate(() => {
+        const sheet = document.querySelector('#modal .sheet.tackle');
+        const chip = sheet.querySelector('[data-act="pickLure"][data-id="swim"]');
+        const row = sheet.querySelector('.lure-row[data-lure-id="swim"]');
+        const done = sheet.querySelector('.tackle-head [data-act="closeModal"]');
+        const sr = sheet.getBoundingClientRect();
+        const dr = done.getBoundingClientRect();
+        return {
+          sameNode: chip === window.__swimChip,
+          keptFocus: document.activeElement === chip,
+          scrollTop: sheet.scrollTop,
+          chipOn: chip.classList.contains('on'),
+          chipPressed: chip.getAttribute('aria-pressed'),
+          rowOn: row.classList.contains('on'),
+          doneVisible: dr.top >= sr.top - 2 && dr.bottom <= sr.bottom + 2,
+        };
+      });
+      t.equal([afterPick.sameNode, afterPick.keptFocus, afterPick.chipOn, afterPick.chipPressed, afterPick.rowOn, afterPick.doneVisible], [true, true, true, 'true', true, true], 'pickLure patches in-place preserving chip node, focus, .on state, and visible sticky Done');
+      t.expect(Math.abs(afterPick.scrollTop - beforePick.st0) <= 2, `pickLure preserves Tackle Box scrollTop (${beforePick.st0} -> ${afterPick.scrollTop})`);
+      await t.shot('10e-tackle-sticky-scrolled');
+      await t.page.evaluate(() => { delete window.__swimChip; });
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+      await waitFor(t, (q) => q.ui.modal === null, 2000, 'tackle box closed via sticky Done');
+
+      // 2. Escape returns cleanly from campaign -> title, setup -> title, and shop -> campaign
+      await t.game('scene', 'campaign');
+      await t.page.keyboard.press('Escape');
+      t.equal((await t.state()).scene, 'title', 'Escape on campaign returns to title');
+      await t.page.locator('[data-act="setup"][data-mode="quick"]').click();
+      t.equal((await t.state()).scene, 'setup', 'opened quick setup');
+      await t.page.keyboard.press('Escape');
+      t.equal((await t.state()).scene, 'title', 'Escape on setup returns to title');
+      await t.game('scene', 'shop');
+      await t.page.keyboard.press('Escape');
+      t.equal((await t.state()).scene, 'campaign', 'Escape on shop returns to campaign');
+
+      // 3. Escape is blocked on Ch. 3 Striper Fund 'stock' modal until an explicit Yes/No choice is made
+      await t.game('setState', { profile: { money: 4000, stocking: null, campaign: { unlocked: ['ch1', 'ch2', 'ch3'] } } });
+      await t.seed(5);
+      await t.game('newGame', { mode: 'campaign', chapter: 'ch3', seed: 5, start: true });
+      for (let d = 0; d < 2; d++) {
+        for (const w of [5, 5, 5, 5, 5]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+        await t.game('act', 'endDay'); await t.game('act', 'finishAnim');
+        if (d === 0) { await t.page.locator('[data-act="nextDay"]').click(); await t.game('act', 'start'); }
+      }
+      await t.page.locator('[data-act="finish"]').click();
+      await waitFor(t, (q) => q.ui.modal === 'stock', 3000, 'Ch. 3 stocking modal open');
+      await t.page.keyboard.press('Escape');
+      let s = await t.state();
+      t.equal([s.ui.modal, s.profile.stocking], ['stock', null], 'Escape cannot silently dismiss Ch. 3 Striper Fund modal');
+      await t.page.locator('#modal [data-act="stock"][data-v="no"]').click();
+      s = await waitFor(t, (q) => q.ui.modal === null, 2000, 'explicit choice closes stocking modal');
+      t.equal(s.profile.stocking, false, 'explicit Keep the money records stocking=false');
+    },
+  },
 ];
