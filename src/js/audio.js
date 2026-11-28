@@ -56,7 +56,7 @@ let suspended = false, suspendTimer = 0;
 const ambientNodes = new Set();
 let ambRig = { water: null, weather: null, venue: null };
 let ambEnv = { mode: 'dockside', lake: 'catherine', spotType: 'ramp', sky: 'clear', wind: 4, gen: false, month: 5, clock: 600, sun: { rise: 365, set: 1210 }, eagleAtSpot: false, allowWildlife: false };
-let ambStats = { active: false, mode: 'dockside', lake: 'catherine', spotType: 'ramp', sky: 'clear', wind: 4, gen: false, waterGain: 0, weatherGain: 0, venueKind: null, venueGain: 0, tailraceGain: 0, pavilionGain: 0, wildlifeCount: 0, lastWildlife: null, wildlifeCd: 18, thunderCount: 0, thunderCd: 22 };
+let ambStats = { active: false, mode: 'dockside', lake: 'catherine', spotType: 'ramp', sky: 'clear', wind: 4, gen: false, waterGain: 0, weatherGain: 0, venueKind: null, venueGain: 0, tailraceGain: 0, pavilionGain: 0, wildlifeCount: 0, wildlifeChecks: 0, lastWildlife: null, wildlifeCd: 18, thunderCount: 0, thunderCd: 22 };
 const ambRnd = seededPrng(4051);
 export const AUDIO = { on: true, vol: 0.5, ambVol: 0.55 };
 
@@ -758,6 +758,9 @@ function pickWildlifeKind(env) {
   const sky = env.sky || 'clear';
   if ((m === 12 || m <= 2) && (env.eagleAtSpot || env.lake === 'ouachita' || env.lake === 'degray')) return 'wildlifeEagle';
   if (m >= 5 && m <= 9 && clk >= sun.set - 90 && sky !== 'storm') return 'wildlifeInsect';
+  // songbirds sing from the dawn chorus (30 min before sunrise) until sunset, never after dark or before dawn
+  const daylight = clk >= sun.rise - 30 && clk <= sun.set;
+  if (!daylight) return null;
   if ((clk <= sun.rise + 150 || (m >= 3 && m <= 6 && clk < 11 * 60)) && sky !== 'storm' && sky !== 'snow') return 'wildlifeBird';
   if (sky !== 'storm' && sky !== 'snow') return 'wildlifeBird';
   return null;
@@ -862,6 +865,7 @@ export function stepAmbience(dt) {
     if (ambStats.wildlifeCd <= 0) {
       ambStats.wildlifeCd = WILDLIFE_MIN_S + ambRnd() * (WILDLIFE_MAX_S - WILDLIFE_MIN_S);
       const kind = pickWildlifeKind(ambEnv);
+      ambStats.wildlifeChecks++;
       if (kind === 'wildlifeEagle') buildWildlifeEagle(graph, graph.buses.ambience, now, ambRnd);
       else if (kind === 'wildlifeInsect') buildWildlifeInsect(graph, graph.buses.ambience, now, ambRnd);
       else if (kind === 'wildlifeBird') buildWildlifeBird(graph, graph.buses.ambience, now, ambRnd);

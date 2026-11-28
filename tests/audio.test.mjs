@@ -746,6 +746,33 @@ export const tests = [
     },
   },
   {
+    name: 'no songbird accents after dark or before dawn; birds still sing by day (W4-S5-01 follow-up)',
+    viewports: ['desktop'],
+    async run(t) {
+      await quick(t, { lake: 'catherine', month: 3, hour: 10 * 60, weather: { sky: 'clear', wind: 3, exact: true }, seed: 115 });
+      await t.page.locator('#mapbar [data-act="scan"]').click();
+      await waitFor(t, (q) => q.audio && q.audio.created && q.audio.state === 'running' && q.audio.ambience && q.audio.ambience.active, 3000, 'ambient bed active');
+      await t.game('pause');
+      const sun = { rise: 430, set: 1150 }; // a March day: 7:10a sunrise, 7:10p sunset
+      // 31 s of stepped sim time always lets the 14-30 s wildlife cooldown expire at least once
+      const probe = async (clock, label) => {
+        await t.game('setState', { day: { month: 3, clock, sun, weather: { sky: 'clear', wind: 3 } } });
+        const a = (await t.state()).audio.ambience;
+        await t.game('step', 60 * 31);
+        const b = (await t.state()).audio.ambience;
+        t.expect(b.wildlifeChecks > a.wildlifeChecks, `${label}: the wildlife picker ran (${a.wildlifeChecks} -> ${b.wildlifeChecks})`);
+        return { fired: b.wildlifeCount - a.wildlifeCount, last: b.lastWildlife, changed: b.wildlifeCount !== a.wildlifeCount };
+      };
+      const night = await probe(sun.set + 60, 'March evening, 1 h after sunset');
+      t.equal(night.fired, 0, `no songbird (or other) accent after dark in March (${JSON.stringify(night)})`);
+      const preDawn = await probe(sun.rise - 90, 'March pre-dawn, 90 min before sunrise');
+      t.equal(preDawn.fired, 0, `no songbird accent before the dawn chorus (${JSON.stringify(preDawn)})`);
+      const noon = await probe(12 * 60 + 30, 'March midday');
+      t.expect(noon.fired > 0 && noon.last === 'wildlifeBird', `songbirds still sing by day (${JSON.stringify(noon)})`);
+      await t.game('resume');
+    },
+  },
+  {
     name: '4-state adaptive soundscape controller (DOCKSIDE -> LAKE_CALM -> CLIMAX_FIGHT -> PAVILION_RESOLUTION), 600-900 ms crossfades, and -6 dB fight ducking (W4-S5-03)',
     async run(t) {
       // 1. DOCKSIDE unlock on Title: strictly soft shoreline/pine ambience (600 ms fade-in), ZERO unsolicited menu guitar stingers (CD-WF4-06)
