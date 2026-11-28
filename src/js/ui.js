@@ -41,6 +41,23 @@ const UI_ICON_PATHS = {
   trophy: '<path d="M8 4h8v5a4 4 0 0 1-8 0V4zM8 6H5a2 2 0 0 0 0 4h3M16 6h3a2 2 0 0 1 0 4h-3M12 13v4M8.5 20h7M10 17h4"/>',
 };
 export const uiSvg = (kind, sz = 18) => `<svg class="ui-ico ui-ico-${kind}" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${UI_ICON_PATHS[kind] || ''}</svg>`;
+// Cover-type pictograms mirroring main.js pinIcon() 1:1 for the Spot List & Icon Legend drawer (W5-S3-11).
+const PIN_ICON_PATHS = {
+  docks: '<path d="M5 10.5L12 4.5l7 6M8 13v5.5M16 13v5.5"/><rect x="6.5" y="10.5" width="11" height="2.4" fill="currentColor" stroke="none"/>',
+  brush: '<path d="M12 18.5V5.5M12 13L6 8.5M12 13l6-4.5M12 9.5L8.5 5.5M12 9.5l3.5-4"/>',
+  point: '<path d="M5 17L12 6l7 11z" fill="currentColor" stroke="none"/>',
+  grass: '<path d="M7 18.5L5.5 7M12 18.5V7M17 18.5L18.5 7"/>',
+  riprap: '<circle cx="8.5" cy="14.5" r="3" fill="currentColor" stroke="none"/><circle cx="15.5" cy="14.5" r="3" fill="currentColor" stroke="none"/><circle cx="12" cy="9" r="3" fill="currentColor" stroke="none"/>',
+  tailrace: '<circle cx="8.5" cy="13" r="2.7" fill="currentColor" stroke="none"/><circle cx="15.5" cy="13" r="2.7" fill="currentColor" stroke="none"/><circle cx="12" cy="8" r="2.7" fill="currentColor" stroke="none"/><path d="M5 18.5h14"/>',
+  channel: '<path d="M5 8.5h6v7h8"/>',
+  cove: '<path d="M6 6.5v5.5a6 6 0 0 0 12 0V6.5"/>',
+  flat: '<path d="M5 9.5h14M5 14.5h14"/>',
+  creek: '<path d="M5 8.5l4.5 3.5L14 9.5l5 3.5M5 14.5l4.5 3.5L14 15.5l5 3.5"/>',
+  island: '<ellipse cx="12" cy="15.5" rx="7" ry="2.6" fill="currentColor" stroke="none"/><path d="M8.5 14.5L12 5.5l3.5 9z" fill="currentColor" stroke="none"/>',
+  open: '<path d="M6 13.5a7.5 7.5 0 0 1 12 0M6.5 17.5a7 7 0 0 1 11 0"/>',
+  ramp: UI_ICON_PATHS.anchor,
+};
+export const pinSvg = (type, sz = 16) => `<svg class="pin-ico pin-ico-${type}" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PIN_ICON_PATHS[type] || PIN_ICON_PATHS.open}</svg>`;
 const CHAMPION_CUP_SVG = '<svg class="trophy-svg" width="76" height="76" viewBox="0 0 76 76" aria-hidden="true"><defs><linearGradient id="cup-brass" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#F6E0A8"/><stop offset="48%" stop-color="#D4AF37"/><stop offset="100%" stop-color="#8A6A3A"/></linearGradient></defs><circle cx="38" cy="38" r="35" fill="rgba(20,40,58,0.88)" stroke="#8A6A3A" stroke-width="2.5"/><path d="M23 18h30v14c0 9-6.7 16-15 16s-15-7-15-16V18z" fill="url(#cup-brass)" stroke="#14283A" stroke-width="1.8" stroke-linejoin="round"/><path d="M23 22h-7c-2.5 0-4 2-4 4.5 0 4.5 3.5 8 11 8.5M53 22h7c2.5 0 4 2 4 4.5 0 4.5-3.5 8-11 8.5" fill="none" stroke="#D4AF37" stroke-width="3" stroke-linecap="round"/><rect x="35.5" y="47" width="5" height="10" rx="1" fill="url(#cup-brass)"/><path d="M27 61h22l-3-4.5H30L27 61z" fill="url(#cup-brass)" stroke="#8A6A3A" stroke-width="1.4" stroke-linejoin="round"/><path d="M38 24l2.2 4.4 4.8.7-3.5 3.4.8 4.8-4.3-2.3-4.3 2.3.8-4.8-3.5-3.4 4.8-.7L38 24z" fill="#F6F3EC" stroke="#8A6A3A" stroke-width="1.2"/></svg>';
 const SKY = {
   clear: [icon(I_SUN), 'Clear'],
@@ -685,9 +702,13 @@ export function spotListDrawer() {
       scanned ? `<span class="badge pace-ok">Scan ${st.scan.depthBand[0]}–${st.scan.depthBand[1]} ft</span>` : '',
       pressured ? '<span class="badge">Pressured</span>' : fished ? '<span class="sm">Fished</span>' : '',
     ].filter(Boolean).join(' ');
-    return `<li><button type="button" class="btn sl-row" data-act="pickSpotFromList" data-id="${sp.id}">
-      <span class="sl-main"><b>${esc(sp.name)}</b> <span class="sl-tags">${tags}</span></span>
-      <small>${esc(ty.label)} · ~${sp.depth} ft · ${here ? 'Boat here' : `${min} min run`}</small>
+    const pinCls = closed ? ' closed' : sp.hidden ? ' hidden-brush' : pressured ? ' pressured' : partnerPick ? ' partner-pick' : '';
+    return `<li><button type="button" class="btn sl-row" data-act="pickSpotFromList" data-id="${sp.id}" data-cover="${sp.type}">
+      <span class="sl-pin${pinCls}" data-cover="${sp.type}" aria-hidden="true">${pinSvg(sp.type, 16)}</span>
+      <span class="sl-info">
+        <span class="sl-main"><b>${esc(sp.name)}</b> <span class="sl-tags">${tags}</span></span>
+        <small>${esc(ty.label)} · ~${sp.depth} ft · ${here ? 'Boat here' : `${min} min run`}</small>
+      </span>
     </button></li>`;
   }).join('');
   const visMap = S.profile.journal.landmarks || {};
@@ -695,7 +716,13 @@ export function spotListDrawer() {
     const got = !!visMap[`${D.lake}:${lm.id}`];
     return `<button type="button" class="chip sl-lm" data-act="pickSpotFromList" data-id="lm:${lm.id}">${lmSvg(lm.kind, 16)}<span>${esc(lm.label)}${got ? ' ✓' : ''}</span></button>`;
   }).join('');
-  const legend = `<div class="sl-legend"><h3>Map legend</h3><ul>
+  const lakeTypes = ['ramp', ...new Set(items.map(({ sp }) => sp.type))];
+  const coverKeyHtml = lakeTypes.map((t) => {
+    const ty2 = SPOT_TYPES[t];
+    const cls = t === 'ramp' ? ' ramp' : '';
+    return `<li class="sl-key-item" data-cover="${t}"><span class="sl-pin sm-pin${cls}" aria-hidden="true">${pinSvg(t, 13)}</span><span>${esc(ty2 ? ty2.label : t)}</span></li>`;
+  }).join('');
+  const legend = `<div class="sl-legend"><h3>Cover pictograms</h3><ul class="sl-cover-key">${coverKeyHtml}</ul><h3>Map legend</h3><ul class="sl-state-key">
     <li><b>Ochre pin + icon:</b> Open spot (shape shows cover)</li>
     <li><b>Dashed outer ring:</b> Pressured spot</li>
     <li><b>Top-right ✓ pip:</b> Fished today</li>
@@ -709,12 +736,11 @@ export function spotListDrawer() {
   const secHtml = sec && sec.best
     ? `<p class="sector-summary"><b>HD Structure Chart sector (${sec.count} spots · ${sec.depthBand[0]}–${sec.depthBand[1]} ft):</b> Strongest return at ${esc(sec.best.name)} (${esc(sec.best.activity)} activity, ${sec.best.depthBand[0]}–${sec.best.depthBand[1]} ft).</p>`
     : '';
-  showModal(`<h2>${esc(L.def.name)} spots &amp; legend</h2>
+  showModal(`<div class="sl-head"><h2>${esc(L.def.name)} spots &amp; legend</h2><button type="button" class="btn primary sl-close" data-act="closeModal" autofocus>Close</button></div>
     ${secHtml}
     <ul class="sl-list">${spotRows}</ul>
     <h3 class="sl-sub">Landmarks</h3><div class="chips sl-lms">${lmChips}</div>
-    ${legend}
-    <div class="row center"><button type="button" class="btn primary" data-act="closeModal" autofocus>Close</button></div>`, 'spotlist');
+    ${legend}`, 'spotlist');
 }
 
 export function confirmEndDayModal() {

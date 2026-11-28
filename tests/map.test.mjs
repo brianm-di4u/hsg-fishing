@@ -338,4 +338,113 @@ export const tests = [
       t.equal(veilAlpha, 0, '3D dusk map does not stack redundant 2D night veil');
     },
   },
+  {
+    name: 'portrait mobile map labels, own-pin clearance, and Spot List cover pictograms & legend (W5-S3-11)',
+    async run(t) {
+      const overlap = (a, b) => a && b && a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+      const lakes = [['catherine', 3, false], ['hamilton', 5, false], ['ouachita', 10, true], ['degray', 1, false]];
+      for (const [lake, month, reveal] of lakes) {
+        await quick(t, { lake, month, hour: 10 * 60, weather: { sky: 'clear' } });
+        await waitFor(t, (q) => q.gfx && q.gfx.map3d && !q.gfx.loading, 15000, `${lake} 3D map ready`);
+        if (reveal) await t.game('act', 'revealAll');
+        await t.waitFrames(2);
+        const lay = await t.game('act', 'layout');
+        const mo = lay.mapOverlay;
+        const spotLbls = mo.labels.filter((l) => l.kind === 'spot');
+        const heroLmLbls = mo.labels.filter((l) => l.kind === 'landmark' && l.pri >= 5);
+        t.expect(spotLbls.length >= 2, `${t.viewport} ${lake}: placeLabels() draws >= 2 spot labels without L.wide gate (got ${spotLbls.length})`);
+        t.expect(heroLmLbls.length >= 1, `${t.viewport} ${lake}: placeLabels() draws >= 1 Hero Dam/Park label (got ${heroLmLbls.length})`);
+        const ex = mo.exclusions;
+        for (const lbl of mo.labels) {
+          if (lbl.pri < 9) {
+            // Own-pin clearance: portrait negative-dy extended slots must never invert onto their own pin (e.g. Ouachita Long Point)
+            const ownR = lbl.kind === 'landmark' ? (lbl.pri >= 5 ? 9 : 7) : 11;
+            const ownBox = { x0: lbl.px - ownR, y0: lbl.py - ownR, x1: lbl.px + ownR, y1: lbl.py + ownR };
+            t.expect(!overlap(lbl, ownBox), `${t.viewport} ${lake}: label "${lbl.text}" clears its own pin (${lbl.px},${lbl.py})`);
+            t.expect(!overlap(lbl, ex.boat), `${t.viewport} ${lake}: label "${lbl.text}" clears boat`);
+            t.expect(!overlap(lbl, ex.compass), `${t.viewport} ${lake}: label "${lbl.text}" clears compass`);
+            t.expect(!overlap(lbl, ex.scale), `${t.viewport} ${lake}: label "${lbl.text}" clears scale bar`);
+            t.expect(!overlap(lbl, ex.mapbar), `${t.viewport} ${lake}: label "${lbl.text}" clears #mapbar`);
+            if (ex.card) t.expect(!overlap(lbl, ex.card), `${t.viewport} ${lake}: label "${lbl.text}" clears #card`);
+            if (ex.status) t.expect(!overlap(lbl, ex.status), `${t.viewport} ${lake}: label "${lbl.text}" clears #status`);
+          }
+        }
+        if (lake === 'hamilton') await t.shot('06l-portrait-map-labels');
+      }
+
+      // 2. #mapbar 'Spots' button >= 44 px & Spot List drawer lists revealed spots, cover pictograms, run times, sticky Close, and Icon Legend
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await waitFor(t, (q) => q.gfx && q.gfx.map3d && !q.gfx.loading, 15000, 'Hamilton ready for Spot List');
+      const spotsBtnRect = await t.page.locator('#mapbar [data-act="spotList"]').evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { w: Math.round(r.width), h: Math.round(r.height), text: el.innerText.trim() };
+      });
+      t.expect(spotsBtnRect.w >= 44 && spotsBtnRect.h >= 44, `#mapbar Spots button meets >= 44 px (${spotsBtnRect.w}x${spotsBtnRect.h})`);
+      await t.page.locator('#mapbar [data-act="spotList"]').click();
+      await waitFor(t, (q) => q.ui.modal === 'spotlist', 2000, 'spotlist drawer opened');
+      const drawerInfo = await t.page.evaluate(() => {
+        const modal = document.getElementById('modal');
+        const closeBtn = modal.querySelector('.sl-head [data-act="closeModal"]');
+        const closeR = closeBtn ? closeBtn.getBoundingClientRect() : null;
+        const rows = [...modal.querySelectorAll('.sl-row')].map((b) => {
+          const r = b.getBoundingClientRect();
+          const pin = b.querySelector('.sl-pin');
+          const svg = pin && pin.querySelector('svg.pin-ico');
+          return {
+            id: b.dataset.id,
+            cover: b.dataset.cover,
+            pinCover: pin && pin.dataset.cover,
+            hasSvg: !!svg,
+            h: Math.round(r.height),
+            text: b.innerText.trim(),
+          };
+        });
+        const keyItems = [...modal.querySelectorAll('.sl-cover-key .sl-key-item')].map((li) => ({
+          cover: li.dataset.cover,
+          hasSvg: !!li.querySelector('svg.pin-ico'),
+          text: li.innerText.trim(),
+        }));
+        const rawEmoji = /[\u{1F300}-\u{1FAFF}\u{2693}]/u.test(modal.innerText);
+        return {
+          closeVisible: !!(closeR && closeR.top >= 0 && closeR.bottom <= window.innerHeight && closeR.width >= 44 && closeR.height >= 44),
+          rows,
+          keyItems,
+          rawEmoji,
+        };
+      });
+      t.equal(drawerInfo.closeVisible, true, 'Spot List sticky header Close button is >= 44 px and visible without scrolling');
+      t.equal(drawerInfo.rawEmoji, false, 'Spot List drawer uses inline SVGs with zero raw OS emojis');
+      t.equal(drawerInfo.rows.length, 10, `Lake Hamilton Spot List lists all 10 revealed spots (got ${drawerInfo.rows.length})`);
+      for (const row of drawerInfo.rows) {
+        t.expect(row.hasSvg && row.pinCover === row.cover, `spot "${row.id}" displays matching inline SVG cover pictogram (${row.cover})`);
+        t.expect(/\d+ min run|Boat here/.test(row.text), `spot "${row.id}" displays run time (${row.text.replace(/\s+/g, ' ')})`);
+        t.expect(row.h >= 44, `spot row "${row.id}" meets >= 44 px touch height (${row.h}px)`);
+      }
+      const uniqueCovers = ['ramp', ...new Set(drawerInfo.rows.map((r) => r.cover))];
+      t.equal(drawerInfo.keyItems.map((k) => k.cover).sort(), uniqueCovers.slice().sort(), 'Cover pictograms legend decodes ramp + every revealed cover type on the lake');
+      t.expect(drawerInfo.keyItems.every((k) => k.hasSvg && k.text.length > 0), 'every cover legend entry renders its inline SVG pictogram and label');
+      await t.shot('06m-spot-list-pictograms');
+      if (t.viewport === 'mobile') {
+        await t.page.locator('#modal .sheet').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+        await t.shot('06n-spot-list-legend');
+      }
+      // Selecting a spot from the list closes the drawer and opens its card
+      await t.page.locator('#modal [data-act="pickSpotFromList"][data-id="h-garvan"]').click();
+      let s = await waitFor(t, (q) => q.ui.modal === null && q.ui.card === 'h-garvan', 2000, 'spot card opened from Spot List');
+      t.equal(s.ui.card, 'h-garvan', 'tapping a Spot List row opens that spot card');
+
+      // 3. Pin state visual parity inside Spot List (closed tailrace, pressured spot, revealed hidden brush)
+      await quick(t, { lake: 'ouachita', month: 10, hour: 10 * 60, weather: { sky: 'clear' } });
+      await t.game('act', 'revealAll');
+      await t.game('setState', { day: { spots: { 'o-long': { pressure: 0.5, fished: true } } } });
+      await t.page.locator('#mapbar [data-act="spotList"]').click();
+      await waitFor(t, (q) => q.ui.modal === 'spotlist', 2000, 'Ouachita spotlist open');
+      const ouClasses = await t.page.evaluate(() => ({
+        hiddenBrush: !!document.querySelector('#modal .sl-row[data-id="o-p28"] .sl-pin.hidden-brush svg.pin-ico-brush'),
+        pressured: !!document.querySelector('#modal .sl-row[data-id="o-long"] .sl-pin.pressured svg.pin-ico-point'),
+      }));
+      t.equal(ouClasses, { hiddenBrush: true, pressured: true }, 'Spot List pin badges mirror hidden-brush and pressured map pin states');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+    },
+  },
 ];

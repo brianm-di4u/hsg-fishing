@@ -796,28 +796,37 @@ function placeLabels(list, pins, exclusions = [], mapbarBox = null) {
   list.sort((a, b) => b.pri - a.pri);
   for (const l of list) {
     const w = ctx.measureText(l.text).width + 10; const own = pins.find((p) => Math.abs(p.x - l.x) < 0.5 && Math.abs(p.y - l.y) < 0.5);
+    const ownR = l.kind === 'landmark' ? (Math.abs(l.dy) >= 20 ? 9 : 7) : 12;
+    const ownBox = own ? { x0: own.x - ownR, y0: own.y - ownR, x1: own.x + ownR, y1: own.y + ownR } : null;
+    const hitSelf = (b) => !!(ownBox && b.x0 < ownBox.x1 && b.x1 > ownBox.x0 && b.y0 < ownBox.y1 && b.y1 > ownBox.y0);
+    const sgn = l.dy >= 0 ? 1 : -1, ad = Math.abs(l.dy);
     const slots = [
-      [0, l.dy], [0, -l.dy], [w / 2 + 16, 0], [-w / 2 - 16, 0],
-      [0, -l.dy - 14], [0, l.dy + 14],
-      [w / 2 + 14, -l.dy], [-w / 2 - 14, -l.dy], [w / 2 + 14, l.dy], [-w / 2 - 14, l.dy],
-      [0, -l.dy - 28], [0, l.dy + 28],
-      [w / 2 + 22, -l.dy - 12], [-w / 2 - 22, -l.dy - 12], [w / 2 + 22, l.dy + 12], [-w / 2 - 22, l.dy + 12],
+      [0, sgn * ad], [0, -sgn * ad], [w / 2 + 16, 0], [-w / 2 - 16, 0],
+      [0, -sgn * (ad + 14)], [0, sgn * (ad + 14)],
+      [w / 2 + 14, -sgn * ad], [-w / 2 - 14, -sgn * ad], [w / 2 + 14, sgn * ad], [-w / 2 - 14, sgn * ad],
+      [0, -sgn * (ad + 28)], [0, sgn * (ad + 28)],
+      [w / 2 + 22, -sgn * (ad + 12)], [-w / 2 - 22, -sgn * (ad + 12)], [w / 2 + 22, sgn * (ad + 12)], [-w / 2 - 22, sgn * (ad + 12)],
     ];
     let chosen = null, bestFall = null, bestOv = 1e9;
     for (const [dx, dy] of slots) {
       const cx = clamp(l.x + dx, w / 2 + 2, L.W - w / 2 - 2);
       const cy = clamp(l.y + dy, L.hud + 11, maxY);
       const b = { x0: cx - w / 2, y0: cy - 9, x1: cx + w / 2, y1: cy + 9 };
-      if (!hit(b, own)) { chosen = { cx, cy, b }; break; }
+      if (!hit(b, own) && !hitSelf(b)) { chosen = { cx, cy, b }; break; }
       if (l.pri >= 9) {
-        const ov = areaHit(b, own);
+        let ov = areaHit(b, own);
+        if (ownBox) {
+          const ox = Math.max(0, Math.min(b.x1, ownBox.x1) - Math.max(b.x0, ownBox.x0));
+          const oy = Math.max(0, Math.min(b.y1, ownBox.y1) - Math.max(b.y0, ownBox.y0));
+          ov += ox * oy * 4;
+        }
         if (ov < bestOv) { bestOv = ov; bestFall = { cx, cy, b }; }
       }
     }
     if (!chosen && l.pri >= 9) chosen = bestFall;
     if (chosen) {
       boxes.push(chosen.b);
-      placedOut.push({ text: l.text, pri: l.pri, kind: l.kind || 'spot', ...chosen.b });
+      placedOut.push({ text: l.text, pri: l.pri, kind: l.kind || 'spot', px: Math.round(l.x), py: Math.round(l.y), ...chosen.b });
       label(l.text, chosen.cx, chosen.cy, l.fg, l.bg, fontSz);
     }
   }
