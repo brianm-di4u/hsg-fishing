@@ -1830,4 +1830,149 @@ export const tests = [
       }
     },
   },
+  {
+    name: 'Cedar, Brass & Field-Guide Paper CSS motion grammar, spatial entrances, one-shot livewell flash, and restrained .ph-bite ring-glow (W5-S4-01)',
+    async run(t) {
+      await t.game('setState', { settings: { motion: 'full' } });
+      await t.game('scene', 'title');
+
+      // 1. Unified 4-token timing table, easing curves, compositor-only transitions, hover/active rules, and restrained <=1.03 .ph-bite ring-glow
+      const cssAudit = await t.page.evaluate(() => {
+        const root = getComputedStyle(document.documentElement);
+        const btn = document.querySelector('#scene-title .btn.primary');
+        const btnCs = getComputedStyle(btn);
+        let rules = [];
+        const walk = (list) => {
+          for (const r of list) {
+            rules.push(r);
+            if (r.cssRules) walk(r.cssRules);
+          }
+        };
+        for (const sheet of document.styleSheets) {
+          try { walk(sheet.cssRules); } catch (e) { /* ignore */ }
+        }
+        const cssAll = rules.map((r) => r.cssText || '').join('\n');
+        // Check all transition-property and keyframe properties strictly stay within compositor allowlist
+        const badAnimProps = [];
+        for (const r of rules) {
+          if (r.type === CSSRule.KEYFRAME_RULE) {
+            for (const prop of ['width', 'height', 'top', 'left', 'margin', 'padding', 'grid-template-rows']) {
+              if (r.style.getPropertyValue(prop)) badAnimProps.push(`${r.parentRule?.name}:${prop}`);
+            }
+          }
+        }
+        const biteKf = rules.find((r) => r.type === CSSRule.KEYFRAMES_RULE && r.name === 'bite-ring');
+        const biteText = biteKf ? biteKf.cssText : '';
+        const scaleMatches = [...biteText.matchAll(/scale\(([\d.]+)\)/g)].map((m) => parseFloat(m[1]));
+        return {
+          tPress: root.getPropertyValue('--t-press').trim(),
+          tFast: root.getPropertyValue('--t-fast').trim(),
+          tPanel: root.getPropertyValue('--t-panel').trim(),
+          tCeremony: root.getPropertyValue('--t-ceremony').trim(),
+          easeDetent: root.getPropertyValue('--ease-detent').trim(),
+          easeSheet: root.getPropertyValue('--ease-sheet').trim(),
+          easeExit: root.getPropertyValue('--ease-exit').trim(),
+          btnTransProps: btnCs.transitionProperty,
+          btnTransDur: btnCs.transitionDuration,
+          hasActiveDetent: /:active:not\(:disabled\)[^}]*scale\(0\.975\)/.test(cssAll),
+          hasHoverMedia: /@media\s*\(hover:\s*hover\)/.test(cssAll),
+          hasToastShow: /#toast\.show\s*\{[^}]*toast-in/.test(cssAll),
+          hasLivewellDrop: /#livewell-drawer[^}]*drawer-drop/.test(cssAll),
+          badAnimProps,
+          biteMaxScale: scaleMatches.length ? Math.max(...scaleMatches) : 0,
+        };
+      });
+      t.equal([cssAudit.tPress, cssAudit.tFast, cssAudit.tPanel, cssAudit.tCeremony], ['45ms', '120ms', '180ms', '240ms'], 'ONE 4-token timing table declared in :root');
+      t.expect(/cubic-bezier\(0\.2,\s*0\.85,\s*0\.3,\s*1(\.0)?\)/.test(cssAudit.easeDetent) && /cubic-bezier\(0\.16,\s*1(\.0)?,\s*0\.3,\s*1(\.0)?\)/.test(cssAudit.easeSheet) && /cubic-bezier\(0\.4,\s*0(\.0)?,\s*1(\.0)?,\s*1(\.0)?\)/.test(cssAudit.easeExit), `zero-overshoot easing tokens locked (${cssAudit.easeDetent} / ${cssAudit.easeSheet} / ${cssAudit.easeExit})`);
+      t.expect(/transform/.test(cssAudit.btnTransProps) && /background-color/.test(cssAudit.btnTransProps) && /0\.045s/.test(cssAudit.btnTransDur), `buttons wire compositor-only press/fast transitions (${cssAudit.btnTransProps} @ ${cssAudit.btnTransDur})`);
+      t.equal([cssAudit.hasActiveDetent, cssAudit.hasHoverMedia, cssAudit.hasToastShow, cssAudit.hasLivewellDrop, cssAudit.badAnimProps.length], [true, true, true, true, 0], 'tactile press detents, hover lift, #toast.show, #livewell-drawer, and zero layout-thrashing keyframes present');
+      t.expect(cssAudit.biteMaxScale > 1 && cssAudit.biteMaxScale <= 1.03, `.ph-bite ring-glow scale capped <= 1.03 (got ${cssAudit.biteMaxScale})`);
+
+      // 2. Spatial-origin entrances on #card, #livewell-drawer, #toast.show, and steady non-flashing #hud-clock.warn + one-shot 220ms #hud-well flash
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 74, settings: { motion: 'full' } });
+      await t.game('act', 'select', 'h-garvan');
+      const cardAnim = await t.page.evaluate(() => getComputedStyle(document.getElementById('card')).animationName);
+      t.equal(cardAnim, t.viewport === 'desktop' ? 'card-in-x' : 'card-in-y', `#card uses viewport-matched spatial-origin entrance (${cardAnim})`);
+
+      await t.page.locator('#mapbar [data-act="scan"]').click();
+      const toastAnim = await t.page.evaluate(() => {
+        const el = document.getElementById('toast');
+        const cs = getComputedStyle(el);
+        return { show: el.classList.contains('show'), anim: cs.animationName, dur: cs.animationDuration };
+      });
+      t.equal(toastAnim, { show: true, anim: 'toast-in', dur: '0.18s' }, '#toast.show animates with 180ms spatial toast-in');
+
+      await t.page.locator('#hud-well').click();
+      await waitFor(t, (q) => q.ui.modal === 'livewell', 2000, 'livewell drawer open');
+      const lwAnim = await t.page.evaluate(() => {
+        const el = document.getElementById('livewell-drawer');
+        return el ? { id: el.id, anim: getComputedStyle(el).animationName, dur: getComputedStyle(el).animationDuration } : null;
+      });
+      t.equal(lwAnim, { id: 'livewell-drawer', anim: 'drawer-drop', dur: '0.18s' }, '#livewell-drawer drops cleanly from #hud-well in 180ms');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+
+      // Steady non-flashing #hud-clock.warn (zero animation) + one-shot 220ms Gold livewell flash when kept weight rises
+      const s0 = await t.state();
+      await t.game('setState', { day: { clock: s0.day.end - 10 } });
+      const clockWarn = await t.page.evaluate(() => {
+        const el = document.getElementById('hud-clock');
+        const cs = getComputedStyle(el);
+        return { warn: el.classList.contains('warn'), anim: cs.animationName };
+      });
+      t.equal(clockWarn, { warn: true, anim: 'none' }, '#hud-clock.warn uses steady high-contrast styling with zero flashing animation');
+
+      await t.game('act', 'keepFish', { sp: 'largemouth', w: 3.8 });
+      const wellFlash = await t.page.evaluate(() => {
+        // renderHUD runs on next state sync; trigger immediately via setState/layout if needed
+        const el = document.getElementById('hud-well');
+        return { cls: el.classList.contains('well-flash'), anim: getComputedStyle(el).animationName, iter: getComputedStyle(el).animationIterationCount, dur: getComputedStyle(el).animationDuration };
+      });
+      // Allow 1 frame for render() HUD sync if keepFish hasn't painted yet
+      let wf = wellFlash;
+      if (!wf.cls) {
+        await t.waitFrames(2);
+        wf = await t.page.evaluate(() => {
+          const el = document.getElementById('hud-well');
+          return { cls: el.classList.contains('well-flash'), anim: getComputedStyle(el).animationName, iter: getComputedStyle(el).animationIterationCount, dur: getComputedStyle(el).animationDuration };
+        });
+      }
+      t.equal(wf, { cls: true, anim: 'well-gold-flash', iter: '1', dur: '0.22s' }, '#hud-well fires one-shot 220ms Gold flash when kept weight increases');
+
+      // 3. Restrained <=1.03 .ph-bite ring-glow & non-blocking staggered catchCard reveal
+      await fishAt(t, 'h-garvan');
+      await t.game('pause');
+      await castTo(t, 0.5, 0.36);
+      await t.game('act', 'forceBite', 'largemouth', 3.4);
+      const biteBtn = await t.page.evaluate(() => {
+        const el = document.getElementById('action');
+        const cs = getComputedStyle(el);
+        return { phBite: el.classList.contains('ph-bite'), anim: cs.animationName };
+      });
+      t.equal(biteBtn, { phBite: true, anim: 'bite-ring' }, '#action.ph-bite uses restrained bite-ring glow animation');
+
+      await t.game('act', 'setHook');
+      await t.game('resume');
+      await t.game('act', 'land');
+      await waitFor(t, (q) => q.ui.modal === 'catch', 3000, 'catch card open');
+      const catchMotion = await t.page.evaluate(() => {
+        const sheet = document.querySelector('#modal .sheet.catch');
+        const hero = sheet.querySelector('.catch-hero');
+        const wt = sheet.querySelector('.weight');
+        const rib = sheet.querySelector('.ribbons');
+        const keepBtn = sheet.querySelector('[data-act="keep"]');
+        return {
+          sheetAnim: getComputedStyle(sheet).animationName,
+          heroDelay: getComputedStyle(hero).animationDelay,
+          wtDelay: getComputedStyle(wt).animationDelay,
+          ribDelay: getComputedStyle(rib).animationDelay,
+          keepDisabled: keepBtn ? keepBtn.disabled : true,
+        };
+      });
+      t.equal(catchMotion, { sheetAnim: 'sheet-in', heroDelay: '0s', wtDelay: '0.07s', ribDelay: '0.13s', keepDisabled: false }, 'catchCard staggers hero/weight/ribbons non-blockingly while Keep is actionable at 0ms');
+      await t.page.waitForFunction(() => document.getElementById('modal').getAnimations({ subtree: true }).every((a) => a.playState === 'finished'), null, { timeout: 2000 });
+      await t.shot('14b-w5-s4-01-catch-motion');
+      await t.page.locator('#modal [data-act="keep"]').click();
+      await t.game('setState', { settings: { motion: 'auto' } });
+    },
+  },
 ];

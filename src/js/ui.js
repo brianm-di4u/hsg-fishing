@@ -268,6 +268,9 @@ function fmtClockBare(min) {
   min = Math.round(min); const h = Math.floor(min / 60) % 24, m = min % 60;
   const h12 = ((h + 11) % 12) + 1; return `${h12}:${String(m).padStart(2, '0')}`;
 }
+let lastWellKey = null;
+let lastWellRaw = 0;
+let wellFlashT = 0;
 export function renderHUD() {
   const S = G.S, D = S.day, E = S.event; if (!D) return;
   const T = TIERS[E.tier];
@@ -286,6 +289,24 @@ export function renderHUD() {
   clockEl.classList.toggle('warn', !T.free && slack <= 15 && slack > 0);
   clockEl.classList.toggle('late', !T.free && slack <= 0);
   const wellEl = $('#hud-well');
+  const wellKey = `${E.lake}:${E.day}:${D.seed ?? 0}`;
+  if (lastWellKey !== wellKey) {
+    lastWellKey = wellKey;
+    lastWellRaw = bag.raw;
+    clearTimeout(wellFlashT); wellFlashT = 0;
+    wellEl.classList.remove('well-flash');
+  } else if (bag.raw > lastWellRaw + 1e-6) {
+    lastWellRaw = bag.raw;
+    if (!S.ui.reduced) {
+      wellEl.classList.remove('well-flash');
+      void wellEl.offsetWidth;
+      wellEl.classList.add('well-flash');
+      clearTimeout(wellFlashT);
+      wellFlashT = setTimeout(() => { wellFlashT = 0; wellEl.classList.remove('well-flash'); }, 260);
+    }
+  } else {
+    lastWellRaw = bag.raw;
+  }
   const wellChev = `<span class="hud-well-chev" aria-hidden="true">${uiSvg('chevron', 14)}</span>`;
   if (T.derby) {
     const cutLb = Math.round(pace.cutTarget);
@@ -599,7 +620,7 @@ export function showModal(html, cls = '') {
   }
   if (onModalOpen) onModalOpen();
   stopAllContinuous();
-  m.innerHTML = `<div class="sheet ${cls}" role="dialog" aria-modal="true" tabindex="-1">${html}</div>`;
+  m.innerHTML = `<div class="sheet ${cls}"${cls === 'livewell' ? ' id="livewell-drawer"' : ''} role="dialog" aria-modal="true" tabindex="-1">${html}</div>`;
   const sheet = m.querySelector('.sheet');
   const heading = sheet && sheet.querySelector('h2');
   if (sheet && heading) {
