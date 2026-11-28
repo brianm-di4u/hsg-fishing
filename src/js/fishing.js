@@ -11,6 +11,11 @@ export const BOAT = { x: 0.5, y: 1.0 };
 export const ROD = { x: 0.5, y: 0.94 };
 export const MAX_CAST_D = 0.95;
 export const RING_PERIOD = 1.1;
+export const ASSIST_RING_PERIOD = 1.8;
+export const SWEET_SPOT = 0.15;
+export const ASSIST_SWEET_SPOT = 0.22;
+export const ringPeriod = () => (G.S && G.S.settings && G.S.settings.assist ? ASSIST_RING_PERIOD : RING_PERIOD);
+export const sweetSpot = () => (G.S && G.S.settings && G.S.settings.assist ? ASSIST_SWEET_SPOT : SWEET_SPOT);
 export const SPOOL_WARN = 155;
 export const SPOOL_MAX = 190;
 export const SURGE_WINDUP = 0.35;
@@ -174,7 +179,7 @@ export function ambientFishHere(spot, sx = 0.5, sy = 0.5) {
 }
 
 // ---------- aim and cast ----------
-export const ringAt = (t) => (1 + Math.cos((2 * Math.PI * t) / RING_PERIOD)) / 2; // 1 = widest (worst), 0 = tightest
+export const ringAt = (t, period = ringPeriod()) => (1 + Math.cos((2 * Math.PI * t) / period)) / 2; // 1 = widest (worst), 0 = tightest
 export function aimAt(x, y) {
   const S = G.S, F = S.fish;
   if (!F || F.phase !== 'aim') return;
@@ -200,7 +205,11 @@ export function beginCharge(real = false, at = performance.now()) { const F = G.
 export function releaseCharge(at = performance.now()) {
   const F = G.S.fish; if (!F || F.charge == null) return false;
   if (CHARGE.start != null) { F.charge = Math.max(0, (at - CHARGE.start) / 1000); CHARGE.start = null; }
-  const acc = 1 - ringAt(F.charge); F.charge = null;
+  const r = ringAt(F.charge);
+  const acc = (G.S && G.S.settings && G.S.settings.assist && r <= ASSIST_SWEET_SPOT)
+    ? Math.max(1 - r, 0.85 + 0.15 * (1 - r / ASSIST_SWEET_SPOT))
+    : 1 - r;
+  F.charge = null;
   return cast(F.aim.x, F.aim.y, acc);
 }
 export function cast(x, y, acc = 1) {

@@ -991,20 +991,26 @@ export function patchSettings() {
     }
   });
   const vol = root.querySelector('#vol');
-  if (vol) vol.value = String(s.volume);
+  if (vol) {
+    vol.value = String(s.volume);
+    const pct = `${Math.round(s.volume * 100)}%`;
+    vol.setAttribute('aria-valuetext', pct);
+    const out = root.querySelector('#vol-out');
+    if (out && out.textContent !== pct) out.textContent = pct;
+  }
 }
 
 R.help = () => `<div class="page help"><header class="page-h"><button class="btn ghost back" data-act="back">← Back</button><h2>How to Play</h2></header>
   <section class="card"><h3>The day</h3><p>Pick a spot on the lake map and run there (running costs time). Fish it: choose a lure, color and retrieve speed, cast, work the bait and fight what bites. Keep your best five bass and get back to the ramp before check-in. The weigh-in ranks you against a field of fictional anglers.</p></section>
   <section class="card"><h3>Controls</h3><table class="keys"><thead><tr><th></th><th>Mouse / touch</th><th>Keyboard</th></tr></thead><tbody>
-    <tr><td>Pick a spot</td><td>Tap a marker</td><td>Tab or arrow keys, Enter</td></tr>
-    <tr><td>Aim</td><td>Press on the water and drag</td><td>Arrow keys move the target</td></tr>
+    <tr><td>Pick a spot</td><td>Tap a marker</td><td>Tab, arrow keys or WASD, Enter</td></tr>
+    <tr><td>Aim</td><td>Press on the water and drag</td><td>Arrow keys or WASD move the target</td></tr>
     <tr><td>Cast</td><td>Hold, release when the ring is tightest</td><td>Hold Space, release</td></tr>
     <tr><td>Reel</td><td>Hold anywhere (or the big button)</td><td>Hold Space</td></tr>
     <tr><td>Twitch the lure</td><td>Quick tap while reeling</td><td>Enter</td></tr>
     <tr><td>Set the hook</td><td>Tap when you see “!”</td><td>Space or Enter</td></tr>
     <tr><td>Pop free (snag)</td><td>Quick tap during the 0.9 s window</td><td>Space or Enter</td></tr>
-    <tr><td>Fight</td><td>Hold to reel; move mouse or hold Pull Left/Right pads to steer (even while easing off)</td><td>Hold Space; Left/Right arrows</td></tr>
+    <tr><td>Fight</td><td>Hold to reel; move mouse or hold Pull Left/Right pads to steer (even while easing off)</td><td>Hold Space; Left/Right arrows or A/D</td></tr>
     <tr><td>Lure / speed</td><td>Buttons</td><td>L · 1 2 3</td></tr>
     <tr><td>Map / pause</td><td>Map button / menu</td><td>Esc · M mutes</td></tr></tbody></table></section>
   <section class="card"><h3>The fight</h3><p>Keep the tension marker in the <b>GOOD</b> zone. Too long in <b>DANGER</b> snaps the line; too long in <b>SLACK</b> and the fish throws the hook. When a bass <b>jumps</b>, ease off but stay tight. Pull the rod <b>against</b> the way the fish swims (follow the <b>PULL</b> cue beside it) to tire it faster.</p></section>
@@ -1019,10 +1025,10 @@ R.settings = () => {
   const opt = (k, v, label) => `<button class="chip ${s[k] === v ? 'on' : ''}" aria-pressed="${s[k] === v}" data-act="set" data-k="${k}" data-v="${v}">${label}</button>`;
   return `<div class="page"><header class="page-h"><button class="btn ghost back" data-act="back">← Back</button><h2>Settings</h2></header>
   <div class="set"><span>Sound</span><div class="chips">${tog('sound', s.sound, s.sound ? 'On' : 'Off')}</div></div>
-  <div class="set"><label for="vol">Volume</label><input id="vol" type="range" min="0" max="1" step="0.1" value="${s.volume}" data-set="volume"></div>
+  <div class="set"><label for="vol">Volume</label><div class="vol-wrap"><input id="vol" type="range" min="0" max="1" step="0.1" value="${s.volume}" aria-valuetext="${Math.round(s.volume * 100)}%" data-set="volume"><output id="vol-out" class="vol-val" for="vol">${Math.round(s.volume * 100)}%</output></div></div>
   <div class="set"><span>Motion</span><div class="chips">${opt('motion', 'auto', 'System')}${opt('motion', 'reduced', 'Reduced')}${opt('motion', 'full', 'Full')}</div></div>
   <div class="set"><span>Text size</span><div class="chips">${opt('textScale', 1, '100%')}${opt('textScale', 1.15, '115%')}${opt('textScale', 1.3, '130%')}</div></div>
-  <div class="set"><span>Assist mode <small>auto hook-set, wider tension band</small></span><div class="chips">${tog('assist', s.assist, s.assist ? 'On' : 'Off')}</div></div>
+  <div class="set"><span>Assist mode <small>auto hook-set &amp; snag-pop, slower cast ring, wider tension band</small></span><div class="chips">${tog('assist', s.assist, s.assist ? 'On' : 'Off')}</div></div>
   <div class="set"><span>Theme</span><div class="chips">${opt('theme', 'auto', 'System')}${opt('theme', 'light', 'Light')}${opt('theme', 'dark', 'Dark')}</div></div>
   <div class="set"><span>Graphics</span><div class="chips">${opt('graphics', 'auto', 'Auto')}${opt('graphics', 'high', 'High')}${opt('graphics', 'low', 'Low')}${opt('graphics', '2d', '2D')}</div></div>
   <div class="set"><span>Underwater cam <small>3D lure &amp; fish inset</small></span><div class="chips">${tog('uwcam', s.uwcam !== false, s.uwcam !== false ? 'On' : 'Off')}</div></div>

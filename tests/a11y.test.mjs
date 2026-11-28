@@ -1190,4 +1190,126 @@ export const tests = [
       await t.page.evaluate(() => { delete window.__noteEl; delete window.__setupBtn; delete window.__monthBtn; delete window.__setBtn; delete window.__volEl; delete window.__assistBtn; delete window.__jTab; delete window.__reelRow; });
     },
   },
+  {
+    name: 'WASD + independent fight keys, slider focus/valuetext, Assist 1.8s/0.22 cast ring, and coarse-pointer hints (W5-S5-02)',
+    async run(t) {
+      // 1. Settings #vol slider: input:focus-visible rule exists + live aria-valuetext & output %
+      await t.game('scene', 'settings');
+      const hasInputFocusRule = await t.page.evaluate(() => {
+        for (const sheet of document.styleSheets) {
+          try {
+            for (const r of sheet.cssRules) {
+              if (r.selectorText && /input:focus-visible/.test(r.selectorText)) return true;
+            }
+          } catch (e) { /* ignore */ }
+        }
+        return false;
+      });
+      t.equal(hasInputFocusRule, true, 'stylesheet defines input:focus-visible focus ring');
+      const vol0 = await t.page.evaluate(() => ({
+        vt: document.getElementById('vol')?.getAttribute('aria-valuetext'),
+        out: document.getElementById('vol-out')?.textContent,
+      }));
+      t.equal(vol0, { vt: '50%', out: '50%' }, '#vol initializes aria-valuetext and percentage readout to 50%');
+      await t.page.locator('#vol').evaluate((el) => { el.value = '0.8'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      const vol1 = await t.page.evaluate(() => ({
+        vt: document.getElementById('vol')?.getAttribute('aria-valuetext'),
+        out: document.getElementById('vol-out')?.textContent,
+      }));
+      t.equal(vol1, { vt: '80%', out: '80%' }, '#vol updates aria-valuetext and percentage readout live on input');
+
+      // 2. WASD map spot cycling + fishing aim + independent left/right fight steering + #fishbar in-place preservation
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await t.page.focus('#cv');
+      await t.page.keyboard.press('d');
+      let s = await t.state();
+      const firstCard = s.ui.card;
+      t.expect(!!firstCard, 'D key cycles map spot selection');
+      await t.page.keyboard.press('d');
+      s = await t.state();
+      t.expect(s.ui.card !== firstCard, 'second D key advances map selection');
+
+      await fishAt(t, 'h-docks');
+      await t.page.evaluate(() => { window.__actEl = document.getElementById('action'); });
+      await t.page.focus('#cv');
+      const aim0 = (await t.state()).fish.aim;
+      await t.page.keyboard.press('a');
+      await t.page.keyboard.press('w');
+      const aim1 = (await t.state()).fish.aim;
+      t.expect(aim1.x < aim0.x - 0.01 && aim1.y < aim0.y - 0.01, `WASD moves fishing aim (${JSON.stringify(aim0)} -> ${JSON.stringify(aim1)})`);
+
+      // 3. Assist mode cast ring (1.8 s period & 0.22 sweet-spot) vs standard (1.1 s & 0.15)
+      // Standard mode at t=0.90 s: ringAt(0.90, 1.1) = 0.708 -> acc ~ 0.29
+      await t.game('setState', { settings: { assist: false } });
+      await t.game('pause');
+      await t.page.focus('#cv');
+      await t.page.keyboard.down(' ');
+      await t.game('act', 'chargeAt', 0.90);
+      await t.page.keyboard.up(' ');
+      s = await t.state();
+      t.expect(s.fish.lastAcc < 0.45, `standard 1.1 s ring at 0.90 s is far from sweet-spot (${s.fish.lastAcc})`);
+
+      // Assist mode at t=0.90 s (exact half of 1.8 s): ringAt(0.90, 1.8) = 0 -> acc = 1.0
+      await t.game('setState', { settings: { assist: true }, fish: { phase: 'aim', flight: null, lureP: null, charge: null } });
+      await t.page.keyboard.down(' ');
+      await t.game('act', 'chargeAt', 0.90);
+      await t.page.keyboard.up(' ');
+      s = await t.state();
+      t.expect(s.fish.lastAcc >= 0.95, `Assist 1.8 s ring peaks at 0.90 s (${s.fish.lastAcc})`);
+
+      // Assist mode at t=0.62 s: ringAt(0.62, 1.8) = 0.219 <= 0.22 sweet-spot -> acc >= 0.85
+      await t.game('setState', { fish: { phase: 'aim', flight: null, lureP: null, charge: null } });
+      await t.page.keyboard.down(' ');
+      await t.game('act', 'chargeAt', 0.62);
+      await t.page.keyboard.up(' ');
+      s = await t.state();
+      t.expect(s.fish.lastAcc >= 0.85, `Assist 0.22 sweet-spot rewards release at 0.62 s (${s.fish.lastAcc})`);
+
+      // Assist mode auto-pops 0.9 s snags cleanly
+      await t.game('setState', { fish: { phase: 'aim', flight: null, lureP: null, charge: null } });
+      await castTo(t, 0.5, 0.35);
+      await t.game('act', 'forceSnag', 'brush');
+      t.equal((await t.state()).fish.phase, 'snag', 'snag active before Assist auto-pop');
+      await t.game('step', 15);
+      s = await t.state();
+      t.equal(s.fish.phase, 'retrieve', 'Assist mode auto-pops 0.9 s snag cleanly');
+
+      // 4. Coarse-pointer '(or Enter)' hint gating in retrieve
+      await t.game('setState', { settings: { assist: false }, profile: { onboarded: true }, fish: { msg: null, msgT: 0 } });
+      await t.game('act', 'lure', 'crankS', 'shad');
+      await t.game('step', 1);
+      const retrieveTxt = (await t.state()).derived.status;
+      if (t.viewport === 'mobile') {
+        t.expect(!/\(or Enter\)/.test(retrieveTxt), `mobile touch retrieve hint omits "(or Enter)" (${retrieveTxt})`);
+      } else {
+        t.expect(/\(or Enter\)/.test(retrieveTxt), `desktop mouse retrieve hint includes "(or Enter)" (${retrieveTxt})`);
+      }
+
+      // 5. Fight steering: independent A/D + ArrowLeft/ArrowRight key tracking, #fishbar in-place node preservation, desktop hover-steer, mobile Fight Control Bar
+      await t.game('act', 'forceBite', 'largemouth', 4.0);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { dist: 70, stamina: 1, surgeT: 99, jumpT: 99 } } });
+      t.equal(await t.page.evaluate(() => document.getElementById('action') === window.__actEl), true, '#fishbar #action DOM node preserved in-place across aim->retrieve->bite->fight');
+      await t.page.keyboard.down('a');
+      await t.page.keyboard.down('d');
+      t.equal((await t.state()).fish.rod, 1, 'pressing D while holding A steers right');
+      await t.page.keyboard.up('a');
+      t.equal((await t.state()).fish.rod, 1, 'releasing A while holding D keeps steering right');
+      await t.page.keyboard.up('d');
+      t.equal((await t.state()).fish.rod, 0, 'releasing D zeroes rod');
+      if (t.viewport === 'desktop') {
+        const lay = await t.game('act', 'layout');
+        await t.page.mouse.move(lay.water.x + lay.water.w * 0.15, lay.water.y + lay.water.h * 0.5);
+        s = await t.state();
+        t.expect(s.fish.reel === false && s.fish.rod < -0.5, `desktop pointermove hover-steers rod left while not reeling (rod=${s.fish.rod})`);
+      } else {
+        const lay = await t.game('act', 'layout');
+        t.expect(lay.steerLeft && lay.steerLeft.w >= 48 && lay.steerLeft.h >= 48, `mobile Pull Left pad >= 48 px (${JSON.stringify(lay.steerLeft)})`);
+        t.expect(lay.action && lay.action.h >= 64, `mobile Fight action button >= 64 px (${JSON.stringify(lay.action)})`);
+        t.expect(lay.steerRight && lay.steerRight.w >= 48 && lay.steerRight.h >= 48, `mobile Pull Right pad >= 48 px (${JSON.stringify(lay.steerRight)})`);
+      }
+      await t.game('resume');
+      await t.page.evaluate(() => { delete window.__actEl; });
+    },
+  },
 ];

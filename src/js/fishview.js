@@ -1,7 +1,7 @@
 // Spot view rendering: top-down water with cover, boat bow, cast, line, fish, tension gauge, sonar strip.
 import { G } from './state.js';
 import { LURES, SPECIES } from './data.js';
-import { sceneFor, ringAt, ROD, BOAT, SPOOL_WARN, ambientFishHere } from './fishing.js';
+import { sceneFor, ringAt, sweetSpot, ROD, BOAT, SPOOL_WARN, ambientFishHere } from './fishing.js';
 import { getLake, hex } from './lakes.js';
 import { makeRng, clamp, lerp, hash32 } from './util.js';
 import { makeLine, updateLine, drawLine } from './line.js';
@@ -172,11 +172,12 @@ export function drawSpot(ctx, R, SR, dt, opts) {
     ctx.setLineDash([4, 6]); ctx.strokeStyle = 'rgba(246,243,236,0.55)'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(tip.x, tip.y); ctx.quadraticCurveTo((tip.x + ax) / 2, Math.min(tip.y, ay) - 60, ax, ay); ctx.stroke(); ctx.setLineDash([]);
     const ring = F.charge != null ? ringAt(F.charge) : 1;
+    const sw = sweetSpot();
     const rr = 10 + ring * Math.max(30, R.w * 0.07);
-    ctx.strokeStyle = F.charge != null ? (ring < 0.15 ? '#F2A541' : '#F6F3EC') : 'rgba(246,243,236,0.8)'; ctx.lineWidth = F.charge != null ? 3 : 2;
+    ctx.strokeStyle = F.charge != null ? (ring < sw ? '#F2A541' : '#F6F3EC') : 'rgba(246,243,236,0.8)'; ctx.lineWidth = F.charge != null ? 3 : 2;
     ctx.beginPath(); ctx.arc(ax, ay, rr, 0, 7); ctx.stroke();
     ctx.lineWidth = 2; ctx.strokeStyle = '#F6F3EC'; ctx.beginPath(); ctx.moveTo(ax - 8, ay); ctx.lineTo(ax + 8, ay); ctx.moveTo(ax, ay - 8); ctx.lineTo(ax, ay + 8); ctx.stroke();
-    if (F.charge != null && ring < 0.15) { ctx.fillStyle = '#F2A541'; ctx.font = '700 13px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('RELEASE', ax, ay - rr - 6); }
+    if (F.charge != null && ring < sw) { ctx.fillStyle = '#F2A541'; ctx.font = '700 13px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('RELEASE', ax, ay - rr - 6); }
     FX.line.init = false;
   }
   // flight
@@ -334,7 +335,7 @@ function drawSnagCue(ctx, R, lx, ly, sg, reduced) {
 function drawSpotHud(ctx, R, SR, F, sc, opts) {
   const pr = opts.overlay.project;
   for (const rp of FX.ripples) rp.t += 1; FX.ripples = []; FX.drops = [];
-  if (F.phase === 'aim' && F.charge != null && ringAt(F.charge) < 0.15) {
+  if (F.phase === 'aim' && F.charge != null && ringAt(F.charge) < sweetSpot()) {
     const p = pr(F.aim.x, F.aim.y); if (p) { ctx.fillStyle = '#F2A541'; ctx.strokeStyle = 'rgba(14,34,51,0.8)'; ctx.lineWidth = 3; ctx.font = '800 15px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.strokeText('RELEASE', p[0], p[1] - 42); ctx.fillText('RELEASE', p[0], p[1] - 42); }
   }
   if (F.phase === 'bite' && F.lureP) {

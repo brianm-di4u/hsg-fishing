@@ -1095,7 +1095,15 @@ document.addEventListener('click', (e) => {
   }
 });
 document.addEventListener('input', (e) => {
-  const el = e.target; if (el.dataset && el.dataset.set === 'volume') { G.S.settings.volume = +el.value; applySettings(); save(); }
+  const el = e.target;
+  if (el.dataset && el.dataset.set === 'volume') {
+    G.S.settings.volume = +el.value;
+    const pct = `${Math.round(G.S.settings.volume * 100)}%`;
+    el.setAttribute('aria-valuetext', pct);
+    const out = el.parentElement && el.parentElement.querySelector('output');
+    if (out) out.textContent = pct;
+    applySettings(); save();
+  }
 });
 function doAct(a, ds = {}) {
   const S = G.S;
@@ -1328,6 +1336,21 @@ fishbar.addEventListener('pointerup', fishbarUp);
 fishbar.addEventListener('pointercancel', fishbarUp);
 
 // ---------- keyboard ----------
+function navDir(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return null;
+  const ae = document.activeElement;
+  if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) return null;
+  const k = e.key;
+  if (k === 'ArrowLeft' || k === 'a' || k === 'A') return 'left';
+  if (k === 'ArrowRight' || k === 'd' || k === 'D') return 'right';
+  if (k === 'ArrowUp' || k === 'w' || k === 'W') return 'up';
+  if (k === 'ArrowDown' || k === 's' || k === 'S') return 'down';
+  return null;
+}
+function syncSteerKeys() {
+  st.keys.left = !!(st.keys.arrowLeft || st.keys.keyA);
+  st.keys.right = !!(st.keys.arrowRight || st.keys.keyD);
+}
 function buttonDeferSpace() {
   const ae = document.activeElement;
   if (!ae || ae.tagName !== 'BUTTON' || ae.id === 'action') return false;
@@ -1348,12 +1371,13 @@ window.addEventListener('keydown', (e) => {
   if (S.ui.modal) return;
   if ((k === 'm' || k === 'M') && !e.ctrlKey) { doAct('mute'); return; }
   if (k === '?') { if (!catchLocked()) doAct('go', { to: 'help' }); return; }
+  const dir = navDir(e);
   if (S.scene === 'map') {
-    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(k) && (document.activeElement === cv || document.activeElement === document.body)) {
+    if (dir && (document.activeElement === cv || document.activeElement === document.body)) {
       e.preventDefault();
       const ids = L.pts.slice().sort((a, b) => a.x - b.x || a.y - b.y).map((p) => p.id);
       if (!ids.length) return;
-      const i = ids.indexOf(st.sel); const n = (i + (k === 'ArrowLeft' || k === 'ArrowUp' ? -1 : 1) + ids.length) % ids.length;
+      const i = ids.indexOf(st.sel); const n = (i + (dir === 'left' || dir === 'up' ? -1 : 1) + ids.length) % ids.length;
       const nextId = ids[n];
       if (nextId && nextId.startsWith('lm:') && S.day) game.visitLandmark(S.day.lake, nextId.slice(3));
       st.sel = nextId; ui.UI.cardFor = nextId; ui.renderCard(); kick();
@@ -1371,22 +1395,32 @@ window.addEventListener('keydown', (e) => {
     if (k === 'Enter' && (F.phase === 'bite' || F.phase === 'retrieve' || (F.phase === 'snag' && F.snag && !F.snag.missed))) { e.preventDefault(); if (e.repeat) return; fishing.setHook(); return; }
     if (k === 'l' || k === 'L') { if (!catchLocked() && fishing.canSwapLure()) ui.lureMenu(); return; }
     if (k === '1' || k === '2' || k === '3') { F.speed = ['slow', 'med', 'fast'][+k - 1]; ui.renderFishbar(); return; }
-    if (k.startsWith('Arrow')) {
+    if (dir) {
       e.preventDefault();
-      if (F.phase === 'aim') { const d = 0.03; fishing.aimAt(F.aim.x + (k === 'ArrowRight' ? d : k === 'ArrowLeft' ? -d : 0), F.aim.y + (k === 'ArrowDown' ? d : k === 'ArrowUp' ? -d : 0)); kick(); }
+      if (F.phase === 'aim') { const d = 0.03; fishing.aimAt(F.aim.x + (dir === 'right' ? d : dir === 'left' ? -d : 0), F.aim.y + (dir === 'down' ? d : dir === 'up' ? -d : 0)); kick(); }
       else if (F.phase === 'fight') {
-        if (k === 'ArrowLeft') { st.keys.left = true; fishing.setRod(-1); ui.renderFishbar(); }
-        if (k === 'ArrowRight') { st.keys.right = true; fishing.setRod(1); ui.renderFishbar(); }
+        if (k === 'ArrowLeft') st.keys.arrowLeft = true;
+        if (k === 'a' || k === 'A') st.keys.keyA = true;
+        if (k === 'ArrowRight') st.keys.arrowRight = true;
+        if (k === 'd' || k === 'D') st.keys.keyD = true;
+        syncSteerKeys();
+        if (dir === 'left') { fishing.setRod(-1); ui.renderFishbar(); }
+        if (dir === 'right') { fishing.setRod(1); ui.renderFishbar(); }
       }
     }
   }
 });
 window.addEventListener('keyup', (e) => {
-  if (e.key === 'ArrowLeft') st.keys.left = false;
-  if (e.key === 'ArrowRight') st.keys.right = false;
+  const k = e.key;
+  const isSteerKey = k === 'ArrowLeft' || k === 'ArrowRight' || k === 'a' || k === 'A' || k === 'd' || k === 'D';
+  if (k === 'ArrowLeft') st.keys.arrowLeft = false;
+  if (k === 'a' || k === 'A') st.keys.keyA = false;
+  if (k === 'ArrowRight') st.keys.arrowRight = false;
+  if (k === 'd' || k === 'D') st.keys.keyD = false;
+  if (isSteerKey) syncSteerKeys();
   const S = G.S; if (S.scene !== 'fish' || !S.fish || S.ui.modal) return;
-  if (e.key === ' ' || e.key === 'Spacebar') { if (buttonDeferSpace()) return; e.preventDefault(); pUp(e.timeStamp); }
-  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+  if (k === ' ' || k === 'Spacebar') { if (buttonDeferSpace()) return; e.preventDefault(); pUp(e.timeStamp); }
+  if (isSteerKey) {
     if (!applyNonMouseRod()) fishing.setRod(0);
     ui.renderFishbar();
   }

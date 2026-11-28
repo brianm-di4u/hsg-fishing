@@ -14,7 +14,7 @@ import { MODELS } from './modelpack.js';
 import { PLATES } from '../art.js';
 import { getLake, landcover } from '../lakes.js';
 import { LAKES, LURES, SPECIES } from '../data.js';
-import { sceneFor, ROD, BOAT, MAX_CAST_D, ringAt } from '../fishing.js';
+import { sceneFor, ROD, BOAT, MAX_CAST_D, ringAt, sweetSpot } from '../fishing.js';
 import { clamp, lerp, makeRng, hash32 } from '../util.js';
 
 export const P = 30.48;
@@ -1255,7 +1255,7 @@ export function renderSpot3D(o) {
     if (F.phase === 'aim') {
       const [X, Z] = toW(F.aim.x, F.aim.y); const ringK = F.charge != null ? ringAt(F.charge) : 1; const rad = 0.6 + ringK * 2.4;
       s.ring.visible = s.cross.visible = true; s.ring.position.set(X, 0.05, Z); s.ring.scale.setScalar(rad); s.cross.position.set(X, 0.055, Z);
-      s.ring.material.color.set(F.charge != null && ringK < 0.15 ? 0xf2a541 : 0xf6f3ec);
+      s.ring.material.color.set(F.charge != null && ringK < sweetSpot() ? 0xf2a541 : 0xf6f3ec);
       const aimD = Math.hypot(F.aim.x - ROD.x, F.aim.y - ROD.y);
       if (aimD >= 0.78 && s.rangeArc.geometry.attributes.position.count > 0) {
         s.rangeArc.visible = true;
