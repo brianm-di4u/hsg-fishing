@@ -1571,4 +1571,80 @@ export const tests = [
       }
     },
   },
+  {
+    name: '130% text-scale #fishbar cap & stacked lure button, balanced flex:1 .segs, and <=2-line #status (W5-S3-04)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, settings: { textScale: 1.3 } });
+      await fishAt(t, 'h-hump');
+      await t.game('act', 'lure', 'craw', 'green pumpkin');
+      await t.waitFrames(2);
+      const lay = await t.game('act', 'layout');
+
+      const info = await t.page.evaluate(() => {
+        const fb = document.getElementById('fishbar');
+        const fbCs = getComputedStyle(fb);
+        const lure = fb.querySelector('.btn.lure');
+        const lureCs = getComputedStyle(lure);
+        const lname = lure.querySelector('.lname');
+        const lcol = lure.querySelector('.lcol');
+        const lnR = lname.getBoundingClientRect();
+        const lcR = lcol.getBoundingClientRect();
+        const segs = fb.querySelector('.segs');
+        const segsR = segs.getBoundingClientRect();
+        const segBtns = [...segs.querySelectorAll('.seg')].map((b) => {
+          const r = b.getBoundingClientRect();
+          return { fg: getComputedStyle(b).flexGrow, w: Math.round(r.width), right: Math.round(r.right) };
+        });
+        const st = document.getElementById('status');
+        const stCs = getComputedStyle(st);
+        const stR = st.getBoundingClientRect();
+        const stPadV = parseFloat(stCs.paddingTop) + parseFloat(stCs.paddingBottom) + parseFloat(stCs.borderTopWidth) + parseFloat(stCs.borderBottomWidth);
+        const stLh = parseFloat(stCs.lineHeight) || parseFloat(stCs.fontSize) * 1.25;
+        return {
+          fbFont: parseFloat(fbCs.fontSize),
+          lurePadTop: parseFloat(lureCs.paddingTop),
+          lurePadBot: parseFloat(lureCs.paddingBottom),
+          lureStacked: lcR.top >= lnR.bottom - 2,
+          lnameTrunc: lname.scrollWidth > lname.clientWidth + 1,
+          lcolTrunc: lcol.scrollWidth > lcol.clientWidth + 1,
+          lnameText: lname.textContent,
+          lcolText: lcol.textContent,
+          segsRight: Math.round(segsR.right),
+          segBtns,
+          stH: Math.round(stR.height),
+          stMaxTwoLines: Math.ceil(stLh * 2 + stPadV + 3),
+          stText: st.textContent,
+        };
+      });
+
+      t.expect(info.fbFont <= 15 * 1.12 + 0.3, `#fishbar font scale capped at min(--ts, 1.12) (got ${info.fbFont.toFixed(1)}px)`);
+      t.equal(info.segBtns.every((b) => b.fg === '1'), true, '.seg buttons use flex: 1 across Slow/Med/Fast');
+      t.expect(Math.abs(info.segBtns[0].w - info.segBtns[2].w) <= 3 && Math.abs(info.segBtns[2].right - info.segsRight) <= 4, `Slow/Med/Fast fill .segs evenly without dead space (${JSON.stringify(info.segBtns)}, segsRight=${info.segsRight})`);
+      t.equal([info.lnameTrunc, info.lcolTrunc], [false, false], `130% lure button shows full "${info.lnameText}" / "${info.lcolText}" without truncation`);
+      t.equal(info.lureStacked, true, '.btn.lure stacks lure name cleanly above color');
+      t.expect(Math.abs(info.lurePadTop - info.lurePadBot) <= 2, `.btn.lure uses centered vertical padding (top=${info.lurePadTop}, bot=${info.lurePadBot})`);
+      t.expect(info.stH <= info.stMaxTwoLines && info.stH <= 72, `130% aim #status stays <= 2 lines (${info.stH}px <= ${info.stMaxTwoLines}px: "${info.stText}")`);
+      if (t.viewport === 'mobile') {
+        t.expect(lay.sonar.y + lay.sonar.h <= lay.fishbar.y + 1, `130% mobile SONAR clears auto-height #fishbar (${lay.sonar.y + lay.sonar.h} <= ${Math.round(lay.fishbar.y)})`);
+        t.equal(await touchTargets(t), [], '130% mobile fishing controls stay >= 44px');
+      }
+      await t.shot('41c-w5-s3-04-large-fish');
+
+      // Retrieve at 130% text scale: #status stays <= 2 lines and uses touch-specific copy on mobile
+      await t.game('pause');
+      await castTo(t, 0.5, 0.35);
+      await t.waitFrames(2);
+      const retSt = await t.page.evaluate(() => {
+        const st = document.getElementById('status');
+        const cs = getComputedStyle(st);
+        const r = st.getBoundingClientRect();
+        const padV = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+        const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.25;
+        return { h: Math.round(r.height), max2: Math.ceil(lh * 2 + padV + 3), txt: st.textContent };
+      });
+      t.expect(retSt.h <= retSt.max2 && retSt.h <= 72, `130% retrieve #status stays <= 2 lines (${retSt.h}px <= ${retSt.max2}px: "${retSt.txt}")`);
+      if (t.viewport === 'mobile') t.expect(!/\(or Enter\)/.test(retSt.txt), `mobile retrieve #status uses touch-specific copy (${retSt.txt})`);
+      await t.game('resume');
+    },
+  },
 ];
