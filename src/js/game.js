@@ -301,6 +301,12 @@ export function needsEarlyWeighConfirm() {
   if (!T || T.free) return false;
   return playerBag().fish.length === 0 && D.clock < D.end - 30;
 }
+export function needsQuitConfirm() {
+  const S = G.S, D = S && S.day, E = S && S.event;
+  if (!E || E.over) return false;
+  if (E.day > 1) return true;
+  return !!(D && (D.casts > 0 || D.caught > 0 || D.livewell.length > 0));
+}
 export function endDay() {
   const S = G.S, D = S.day, E = S.event; if (D.done) return;
   const home = runHome();

@@ -382,4 +382,79 @@ export const tests = [
       await t.shot('34d-champion-clean', { wait: false });
     },
   },
+  {
+    name: 'Quit confirmation guards (active casts/catches & Day 2 briefing) and mid-event Pause Journal access (W5-S1-02)',
+    async run(t) {
+      // 1. Fresh Day-1 briefing with 0 casts/catches quits immediately without extra modal friction
+      await t.game('newGame', { mode: 'quick', lake: 'hamilton', month: 5, tier: 'regional', seed: 61 });
+      await t.page.locator('#scene-briefing [data-act="quit"]').click();
+      let s = await waitFor(t, (q) => q.scene === 'title', 2000, 'fresh Day-1 quit returns directly to title');
+      t.equal([s.scene, s.event, s.ui.modal], ['title', null, null], 'fresh Day-1 0-cast quit goes directly to title');
+
+      // 2. Pause -> Journal on map and fish returns cleanly to exact prior scene via st.back
+      await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 62 });
+      await t.page.locator('#btn-menu').click();
+      await waitFor(t, (q) => q.ui.modal === 'pause', 2000, 'pause menu open on map');
+      t.equal(await t.page.locator('#modal [data-act="go"][data-to="journal"]').count(), 1, 'Pause menu offers Journal button');
+      await t.shot('35e-pause-with-journal');
+      await t.page.locator('#modal [data-act="go"][data-to="journal"]').click();
+      s = await waitFor(t, (q) => q.scene === 'journal', 2000, 'journal opened from map pause');
+      t.equal(s.scene, 'journal', 'Pause -> Journal opens Journal mid-event');
+      await t.page.locator('#scene-journal [data-act="back"]').click();
+      s = await waitFor(t, (q) => q.scene === 'map', 2000, 'journal back restores map');
+      t.equal(s.scene, 'map', 'Journal Back restores map scene');
+
+      await fishAt(t, 'h-docks');
+      await castTo(t, 0.48, 0.36);
+      await t.page.locator('#btn-menu').click();
+      await waitFor(t, (q) => q.ui.modal === 'pause', 2000, 'pause menu open on fish');
+      await t.page.locator('#modal [data-act="go"][data-to="journal"]').click();
+      await waitFor(t, (q) => q.scene === 'journal', 2000, 'journal opened from fish pause');
+      await t.page.keyboard.press('Escape');
+      s = await waitFor(t, (q) => q.scene === 'fish', 2000, 'Escape from journal restores fish scene');
+      t.equal([s.scene, s.fish && s.fish.spot], ['fish', 'h-docks'], 'Journal Back/Esc restores exact active fishing spot');
+
+      // 3. Active-event Quit (after casts/catches) opens 1-tap confirm modal with Keep fishing autofocused
+      await t.page.locator('#btn-menu').click();
+      await waitFor(t, (q) => q.ui.modal === 'pause', 2000, 'pause menu open after cast');
+      await t.page.locator('#modal [data-act="quit"]').click();
+      s = await waitFor(t, (q) => q.ui.modal === 'confirm', 2000, 'quit confirm modal open');
+      t.equal(s.scene, 'fish', 'active-cast Quit holds behind confirm modal instead of wiping event');
+      t.expect(/Quit to title\?/.test(await t.page.locator('#modal').innerText()), 'confirm modal asks before quitting');
+      t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.dataset.act), 'closeModal', 'safe Keep fishing button is autofocused on Quit confirm');
+      await t.shot('35f-quit-confirm');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+      s = await waitFor(t, (q) => q.ui.modal === null, 2000, 'quit confirm dismissed');
+      t.equal([s.scene, s.day.casts >= 1], ['fish', true], 'cancelling Quit preserves active event and casts');
+
+      // Confirming Quit clears event and returns to Title
+      await t.page.locator('#btn-menu').click();
+      await waitFor(t, (q) => q.ui.modal === 'pause', 2000, 'pause menu re-opened');
+      await t.page.locator('#modal [data-act="quit"]').click();
+      await waitFor(t, (q) => q.ui.modal === 'confirm', 2000, 'quit confirm re-opened');
+      await t.page.locator('#modal [data-act="confirmQuit"]').click();
+      s = await waitFor(t, (q) => q.scene === 'title', 2000, 'confirmed quit goes to title');
+      t.equal([s.scene, s.event, s.day, s.resume], ['title', null, null, false], 'confirming Quit clears event, day, and resume');
+
+      // 4. Day-2 Briefing Quit (E.day > 1, even with 0 casts today) requires confirmation
+      await quick(t, { lake: 'hamilton', month: 9, tier: 'finale', seed: 63 });
+      await t.game('act', 'keepFish', { sp: 'largemouth', w: 3.5 });
+      await t.game('act', 'endDay');
+      await t.game('act', 'finishAnim');
+      await t.page.locator('[data-act="nextDay"]').click();
+      s = await waitFor(t, (q) => q.scene === 'briefing' && q.event.day === 2, 2000, 'Day 2 briefing');
+      await t.page.locator('#scene-briefing [data-act="quit"]').click();
+      s = await waitFor(t, (q) => q.ui.modal === 'confirm', 2000, 'Day 2 briefing quit confirm');
+      t.expect(/Day 2 of 2/.test(await t.page.locator('#modal').innerText()), 'Day 2 Quit confirm warns about Day 1 standings');
+      t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.dataset.act), 'closeModal', 'Keep fishing autofocused on Day 2 Quit confirm');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+      s = await waitFor(t, (q) => q.ui.modal === null, 2000, 'Day 2 quit cancelled');
+      t.equal([s.scene, s.event.day], ['briefing', 2], 'cancelling Day 2 Quit keeps Day 2 briefing intact');
+      await t.page.locator('#scene-briefing [data-act="quit"]').click();
+      await waitFor(t, (q) => q.ui.modal === 'confirm', 2000, 'Day 2 quit confirm re-opened');
+      await t.page.locator('#modal [data-act="confirmQuit"]').click();
+      s = await waitFor(t, (q) => q.scene === 'title', 2000, 'confirmed Day 2 quit goes to title');
+      t.equal([s.scene, s.event], ['title', null], 'confirmed Day 2 Quit returns to title cleanly');
+    },
+  },
 ];

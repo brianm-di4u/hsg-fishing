@@ -728,6 +728,19 @@ export function confirmEndDayModal() {
       <button type="button" class="btn" data-act="confirmEndDay">Weigh in with 0 lb</button>
     </div>`, 'confirm');
 }
+export function confirmQuitModal() {
+  if (isCatchLocked()) return;
+  const S = G.S, E = S && S.event; if (!E) return;
+  const note = E.day > 1
+    ? `You are on Day ${E.day} of ${E.days} in ${esc(E.name)}. Quitting now abandons your Day 1 standings and clears your saved event.`
+    : `Quitting ${esc(E.name)} now abandons today's progress and clears your saved event.`;
+  showModal(`<h2>Quit to title?</h2>
+    <p>${note}</p>
+    <div class="row center">
+      <button type="button" class="btn primary" data-act="closeModal" autofocus>Keep fishing</button>
+      <button type="button" class="btn" data-act="confirmQuit">Quit to title</button>
+    </div>`, 'confirm');
+}
 
 export function lureMenu() {
   if (isCatchLocked()) return;
@@ -756,6 +769,7 @@ export function pauseMenu() {
   const S = G.S, T = S.event ? TIERS[S.event.tier] : null;
   showModal(`<h2>Paused</h2><div class="menu">
     <button class="btn primary" data-act="closeModal" autofocus>Resume</button>
+    <button class="btn" data-act="go" data-to="journal">Journal</button>
     <button class="btn" data-act="go" data-to="help">How to Play</button>
     <button class="btn" data-act="go" data-to="settings">Settings</button>
     ${S.day && !S.day.done ? `<button class="btn" data-act="endDay">${T && T.free ? 'Call it a day' : 'Head in and weigh in'}</button>` : ''}

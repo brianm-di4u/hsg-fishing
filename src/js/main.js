@@ -1161,7 +1161,11 @@ function doAct(a, ds = {}) {
     }
     case 'launch': launch(); break;
     case 'snowDelay': game.journalEvent('snow'); game.snowDelay(); ui.resetNoteCache(); goScene('briefing'); break;
-    case 'quit': clearCatchTimer(); dropSpot(); dropMap(); st.glDrawn = ''; S.event = null; S.day = null; S.fish = null; stopAllContinuous(); save(); goScene('title'); break;
+    case 'quit':
+      if (!catchLocked() && game.needsQuitConfirm()) { ui.confirmQuitModal(); break; }
+      clearCatchTimer(); dropSpot(); dropMap(); st.glDrawn = ''; S.event = null; S.day = null; S.fish = null; stopAllContinuous(); save(); goScene('title'); break;
+    case 'confirmQuit':
+      clearCatchTimer(); dropSpot(); dropMap(); st.glDrawn = ''; S.event = null; S.day = null; S.fish = null; stopAllContinuous(); ui.closeModal(false); save(); goScene('title'); break;
     case 'runTo': if (game.beginRun(ds.id)) { startMotor(); ui.UI.cardFor = null; ui.renderCard(); kick(); } break;
     case 'fishHere': { if (S.scene !== 'map' || !S.day || S.day.done) break; const sp = getLake(S.day.lake).spot(S.day.boat.at); const c = game.canFish(sp.id); if (!c.ok) { ui.toast(c.why); break; } fishing.enterSpot(sp); FX.line.init = false; ui.UI.cardFor = null; st.sel = null; goScene('fish'); break; }
     case 'closeCard': selectPoint(null, false); try { cv.focus({ preventScroll: true }); } catch (e) { /* ignore */ } break;
