@@ -707,7 +707,7 @@ export function spotListDrawer() {
       closed ? '<span class="badge pace-need">Closed</span>' : '',
       eagle ? '<span class="badge">Eagle</span>' : '',
       scanned ? `<span class="badge pace-ok">${uiSvg('sonar', 12)} Scan ${st.scan.depthBand[0]}–${st.scan.depthBand[1]} ft</span>` : '',
-      pressured ? '<span class="badge">Pressured</span>' : fished ? '<span class="sm">Fished</span>' : '',
+      pressured ? '<span class="badge pressured">Pressured</span>' : fished ? '<span class="sm">Fished</span>' : '',
     ].filter(Boolean).join(' ');
     const pinCls = closed ? ' closed' : sp.hidden ? ' hidden-brush' : pressured ? ' pressured' : partnerPick ? ' partner-pick' : '';
     return `<li><button type="button" class="btn sl-row" data-act="pickSpotFromList" data-id="${sp.id}" data-cover="${sp.type}">

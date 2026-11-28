@@ -8,7 +8,7 @@ import { makeLine, updateLine, drawLine } from './line.js';
 import { drawFish } from './art.js';
 import { genAt, isNight } from './sim.js';
 
-export const FX = { ripples: [], drops: [], line: makeLine(), lastPhase: null, time: 0, hud: { chevron: null, gauge: null, sonar: null, underwater: null, snagPop: null } };
+export const FX = { ripples: [], drops: [], line: makeLine(), lastPhase: null, time: 0, hud: { bite: null, chevron: null, gauge: null, sonar: null, underwater: null, snagPop: null } };
 const bgCache = { key: '', cv: null };
 
 const depthCol = (d) => {
@@ -107,7 +107,7 @@ export function drawSpot(ctx, R, SR, dt, opts) {
   const L = getLake(D.lake); const spot = L.spot(F.spot); const sc = sceneFor(spot);
   const gen = genAt(D.gen, D.clock) && spot.type === 'tailrace';
   FX.time += dt;
-  FX.hud.chevron = null; FX.hud.gauge = null; FX.hud.sonar = null; FX.hud.underwater = null; FX.hud.snagPop = null;
+  FX.hud.bite = null; FX.hud.chevron = null; FX.hud.gauge = null; FX.hud.sonar = null; FX.hud.underwater = null; FX.hud.snagPop = null;
   if (opts.overlay) { drawSpotHud(ctx, R, SR, F, sc, opts); return; }
   const X = (x) => R.x + x * R.w, Y = (y) => R.y + y * R.h;
   ctx.drawImage(background(sc, R, opts.dpr, D.month, gen, D.weather.clarity), R.x, R.y, R.w, R.h);
@@ -200,12 +200,7 @@ export function drawSpot(ctx, R, SR, dt, opts) {
     drawLine(ctx, FX.line, 'rgba(246,243,236,0.85)', 1.3);
     drawLureDot(ctx, lx, ly, F, F.lureP.depth);
     if (F.fouled) { ctx.strokeStyle = '#5C7A3A'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(lx - 8, ly - 4); ctx.lineTo(lx + 8, ly + 5); ctx.moveTo(lx - 6, ly + 6); ctx.lineTo(lx + 7, ly - 6); ctx.stroke(); }
-    if (F.phase === 'bite') {
-      ctx.fillStyle = '#F2A541'; ctx.strokeStyle = '#14283A'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(lx, ly - 34, 17, 0, 7); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#14283A'; ctx.font = '900 24px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('!', lx, ly - 33); ctx.textBaseline = 'alphabetic';
-      ctx.strokeStyle = 'rgba(242,165,65,0.8)'; ctx.lineWidth = 3; const k = (FX.time * 3) % 1; ctx.beginPath(); ctx.arc(lx, ly, 10 + k * 26, 0, 7); ctx.stroke();
-    }
+    if (F.phase === 'bite') drawBiteCue(ctx, lx, ly, 34, 17, 24, false, opts.reduced);
     if (F.phase === 'snag' && F.snag && !F.snag.missed) drawSnagCue(ctx, R, lx, ly, F.snag, opts.reduced);
   }
   // fight
@@ -331,6 +326,43 @@ function drawSnagCue(ctx, R, lx, ly, sg, reduced) {
   FX.hud.snagPop = { cx: Math.round(cx), cy: Math.round(cy), frac: Math.round(frac * 100) / 100 };
 }
 
+// Unified Strike Coral Canvas BITE! '!' badge matching #action.ph-bite (#F06E5B light / #FF7B6B dark, #14283A ink, #E85D4A non-text ring/starburst, W5-S2-02 / CD-WF5-03).
+function drawBiteCue(ctx, lx, ly, offsetY, r, fontSize, is3D, reduced) {
+  const dark = !!(G.S && G.S.ui && G.S.ui.theme === 'dark');
+  const fill = dark ? '#FF7B6B' : '#F06E5B';
+  const ink = '#14283A';
+  const stroke = '#E85D4A';
+  const cy = ly - offsetY;
+  ctx.save();
+  // Non-text Strike Coral starburst & ring (#E85D4A strictly for non-text geometry)
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 3;
+  if (reduced) {
+    if (is3D) { ctx.beginPath(); ctx.ellipse(lx, ly, 24, 10, 0, 0, 7); ctx.stroke(); }
+    else { ctx.beginPath(); ctx.arc(lx, ly, 22, 0, 7); ctx.stroke(); }
+  } else {
+    const k = (FX.time * 3) % 1;
+    const rad = (is3D ? 12 + k * 30 : 10 + k * 26);
+    if (is3D) { ctx.beginPath(); ctx.ellipse(lx, ly, rad, rad * 0.4, 0, 0, 7); ctx.stroke(); }
+    else { ctx.beginPath(); ctx.arc(lx, ly, rad, 0, 7); ctx.stroke(); }
+  }
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(lx, cy, r, 0, 7);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = ink;
+  ctx.font = `900 ${fontSize}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('!', lx, cy + 1);
+  ctx.textBaseline = 'alphabetic';
+  ctx.restore();
+  FX.hud.bite = { cx: Math.round(lx), cy: Math.round(cy), fill, ink, stroke, is3D };
+}
+
 // The HUD layer over the 3D spot: aim hint, bite cue, snag pop cue, fight arrow, gauge, sonar.
 function drawSpotHud(ctx, R, SR, F, sc, opts) {
   const pr = opts.overlay.project;
@@ -339,13 +371,8 @@ function drawSpotHud(ctx, R, SR, F, sc, opts) {
     const p = pr(F.aim.x, F.aim.y); if (p) { ctx.fillStyle = '#F2A541'; ctx.strokeStyle = 'rgba(14,34,51,0.8)'; ctx.lineWidth = 3; ctx.font = '800 15px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.strokeText('RELEASE', p[0], p[1] - 42); ctx.fillText('RELEASE', p[0], p[1] - 42); }
   }
   if (F.phase === 'bite' && F.lureP) {
-    const p = pr(F.lureP.x, F.lureP.y, 0); if (p) {
-      const [lx, ly] = p;
-      ctx.fillStyle = '#F2A541'; ctx.strokeStyle = '#14283A'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(lx, ly - 46, 19, 0, 7); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#14283A'; ctx.font = '900 26px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('!', lx, ly - 45); ctx.textBaseline = 'alphabetic';
-      ctx.strokeStyle = 'rgba(242,165,65,0.85)'; ctx.lineWidth = 3; const k = (FX.time * 3) % 1; ctx.beginPath(); ctx.ellipse(lx, ly, 12 + k * 30, (12 + k * 30) * 0.4, 0, 0, 7); ctx.stroke();
-    }
+    const p = pr(F.lureP.x, F.lureP.y, 0);
+    if (p) drawBiteCue(ctx, p[0], p[1], 46, 19, 26, true, opts.reduced);
   }
   if (F.phase === 'snag' && F.snag && !F.snag.missed && F.lureP) {
     const p = pr(F.lureP.x, F.lureP.y, 0);

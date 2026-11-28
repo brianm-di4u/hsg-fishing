@@ -786,4 +786,68 @@ export const tests = [
       await t.page.locator('#modal [data-act="stock"][data-v="no"]').click();
     },
   },
+  {
+    name: 'WCAG-verified color semantics across themes and unified Strike Coral Canvas/DOM bite cue (W5-S2-02)',
+    async run(t) {
+      // 1. Light & Dark --primary, dark .btn.primary brass border, and dark .chip.on #2C5677 + brass
+      await t.game('setState', { settings: { theme: 'light' } });
+      await t.game('scene', 'title');
+      const lightPrimary = await t.page.evaluate(() => {
+        const b = document.querySelector('#scene-title .btn.primary');
+        const cs = getComputedStyle(b);
+        return { bg: cs.backgroundColor, color: cs.color };
+      });
+      t.equal(lightPrimary, { bg: 'rgb(142, 54, 34)', color: 'rgb(255, 255, 255)' }, 'Light --primary locked to #8E3622 with #FFFFFF ink (7.78:1)');
+
+      await t.game('setState', { settings: { theme: 'dark' } });
+      await t.game('scene', 'title');
+      const darkPrimary = await t.page.evaluate(() => {
+        const b = document.querySelector('#scene-title .btn.primary');
+        const cs = getComputedStyle(b);
+        return { bg: cs.backgroundColor, color: cs.color, border: cs.borderTopColor };
+      });
+      t.equal(darkPrimary, { bg: 'rgb(181, 71, 42)', color: 'rgb(255, 255, 255)', border: 'rgb(138, 106, 58)' }, 'Dark --primary locked to WCAG #B5472A + #8A6A3A brass border (never #F2A541 or #C95D3E)');
+
+      await t.game('scene', 'settings');
+      const darkChip = await t.page.evaluate(() => {
+        const c = document.querySelector('#scene-settings .chip.on');
+        const cs = getComputedStyle(c);
+        return { bg: cs.backgroundColor, color: cs.color, border: cs.borderTopColor };
+      });
+      t.equal(darkChip, { bg: 'rgb(44, 86, 119)', color: 'rgb(246, 243, 236)', border: 'rgb(138, 106, 58)' }, 'Dark .chip.on uses #2C5677 + #8A6A3A brass border with #F6F3EC ink (7.01:1)');
+
+      // 2. Unified Strike Coral Canvas BITE! '!' AND #action.ph-bite in Light 3D, Dark 3D, and 2D fallback (zero Gold/Coral split)
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, settings: { theme: 'light', graphics: 'auto' } });
+      await fishAt(t, 'h-docks');
+      await t.game('pause');
+      await castTo(t, 0.5, 0.38);
+      await t.game('act', 'forceBite', 'largemouth', 3.0);
+      const layLight = await t.game('act', 'layout');
+      const domLightBite = await t.page.evaluate(() => {
+        const b = document.getElementById('action');
+        const cs = getComputedStyle(b);
+        return { bg: cs.backgroundColor, color: cs.color };
+      });
+      t.equal(domLightBite, { bg: 'rgb(240, 110, 91)', color: 'rgb(20, 40, 58)' }, 'Light #action.ph-bite uses WCAG Strike Coral #F06E5B + #14283A ink (5.08:1)');
+      t.expect(layLight.fishHud.bite && layLight.fishHud.bite.fill === '#F06E5B' && layLight.fishHud.bite.ink === '#14283A' && layLight.fishHud.bite.stroke === '#E85D4A', `Light 3D Canvas BITE! cue unifies onto Strike Coral (${JSON.stringify(layLight.fishHud.bite)})`);
+      await t.shot('11b-bite-unified-coral');
+
+      await t.game('setState', { settings: { theme: 'dark' } });
+      const layDark = await t.game('act', 'layout');
+      const domDarkBite = await t.page.evaluate(() => {
+        const b = document.getElementById('action');
+        const cs = getComputedStyle(b);
+        return { bg: cs.backgroundColor, color: cs.color };
+      });
+      t.equal(domDarkBite, { bg: 'rgb(255, 123, 107)', color: 'rgb(20, 40, 58)' }, 'Dark #action.ph-bite uses WCAG Strike Coral #FF7B6B + #14283A ink (5.95:1)');
+      t.expect(layDark.fishHud.bite && layDark.fishHud.bite.fill === '#FF7B6B' && layDark.fishHud.bite.ink === '#14283A' && layDark.fishHud.bite.stroke === '#E85D4A', `Dark 3D Canvas BITE! cue unifies onto Strike Coral (${JSON.stringify(layDark.fishHud.bite)})`);
+
+      // 2D fallback parity
+      await t.game('setState', { settings: { theme: 'light', graphics: '2d' } });
+      const lay2d = await t.game('act', 'layout');
+      t.expect(lay2d.fishHud.bite && lay2d.fishHud.bite.is3D === false && lay2d.fishHud.bite.fill === '#F06E5B' && lay2d.fishHud.bite.stroke === '#E85D4A', `2D fallback Canvas BITE! cue unifies onto Strike Coral (${JSON.stringify(lay2d.fishHud.bite)})`);
+      await t.game('setState', { settings: { graphics: 'auto' } });
+      await t.game('resume');
+    },
+  },
 ];
