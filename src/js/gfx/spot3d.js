@@ -1540,28 +1540,40 @@ export function renderSpot3D(o) {
   }
   const tip = s.rod.pose(rodButt, rodDir, 2.1, bend, s.reelAngle || 0, s.animTime, rs);
   let lineWidth = 1.5;
-  let lineHex = tension > 0.85 ? 0xff6b5a : 0xf6f3ec;
+  let lineHex = 0xf6f3ec;
+  let lineAlpha = 0.90;
+  let lineDangerPulse = 0;
   if (hasTarget) {
     if (hookLockActive) {
       sag = 0;
       lineWidth = 2.3;
       lineHex = 0xfff4d2;
+      lineAlpha = 0.96;
     } else if (inFight && F.fight.jumpWindup > 0) {
       const wk = 1 - clamp(F.fight.jumpWindup / 0.4, 0, 1);
       sag = Math.min(sag, lerp(sag, 0.04, wk));
       lineWidth = 1.85;
       lineHex = 0xf2a541;
+      lineAlpha = 0.95;
+    } else if (tension > 0.85) {
+      const over = clamp((tension - 0.85) / 0.25, 0, 1);
+      lineDangerPulse = o.reduced ? 0.5 : (0.5 + 0.5 * Math.sin(s.animTime * 22));
+      lineHex = 0xe85d4a;
+      lineWidth = Math.round((1.85 + over * 0.45 + lineDangerPulse * 0.35) * 100) / 100;
+      lineAlpha = 0.96;
     }
     s.line.visible = true; s.line.set(tip, targetV, sag);
     s.line.material.uniforms.res.value.set(o.W, o.H);
     s.line.material.uniforms.width.value = lineWidth;
     s.line.material.uniforms.col.value.set(lineHex);
+    s.line.material.uniforms.alpha.value = lineAlpha;
   } else {
     s.line.visible = false;
   }
   s.lastLineSag = Math.round(sag * 1000) / 1000;
   s.lastLineWidth = lineWidth;
   s.lastLineHex = lineHex;
+  s.lastLineDangerPulse = Math.round(lineDangerPulse * 1000) / 1000;
   // ripples, spray, and world-first ecological sightlines (W2-S5-01: eagle, breaking shad schools, freshwater jellyfish)
   if (o.eagle) {
     if (!s.eagle) { s.eagle = makeEagle3D(); s.scene.add(s.eagle); s.scene.userData.noRefl.push(s.eagle); }
@@ -2053,6 +2065,7 @@ export function spotDebug() {
       lineSag: S3.lastLineSag ?? 0,
       lineWidth: S3.lastLineWidth ?? 1.5,
       lineHex: S3.lastLineHex ?? 0xf6f3ec,
+      lineDangerPulse: S3.lastLineDangerPulse ?? 0,
       sockets: S3.rod.userData.sockets ? { ...S3.rod.userData.sockets } : null,
       tip: S3.rod.userData.tip ? S3.rod.userData.tip.slice() : null,
     },

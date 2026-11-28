@@ -1649,4 +1649,98 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'VFX Shape Language, Dogwood Cream/Strike Coral 3D line escalation, and 64-piece Golden-Hour Pavilion foil (W4-S3-03)',
+    async run(t) {
+      // 1. Resting .seg.on stepped down from Gold + angular 6-point Strike Coral BITE! starburst + Dogwood Cream -> Strike Coral line escalation
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'stained' }, settings: { theme: 'light', motion: 'full' }, seed: 91 });
+      await ready3d(t);
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(3);
+      await t.game('pause');
+      const segBg = await t.page.evaluate(() => getComputedStyle(document.querySelector('#fishbar .seg.on')).backgroundColor);
+      t.equal(segBg, 'rgb(30, 78, 121)', `resting .seg.on stepped down from Alert Gold (${segBg})`);
+
+      await castTo(t, 0.5, 0.38);
+      await t.waitFrames(2);
+      let s = await t.state();
+      t.equal(s.gfx.spot.rod.lineHex, 0xf6f3ec, 'default 3D fishing line uses crisp Dogwood Cream 0xf6f3ec (never yellow 0xf5e9a8)');
+      t.equal(s.gfx.spot.rod.lineWidth, 1.5, 'default 3D fishing line stays at calm 1.5 width');
+
+      await t.game('act', 'forceBite', 'largemouth', 4.4);
+      await t.waitFrames(2);
+      const biteLay = await t.game('act', 'layout');
+      t.expect(biteLay.fishHud.bite && biteLay.fishHud.bite.starburstPoints === 6 && biteLay.fishHud.bite.stroke === '#E85D4A' && biteLay.fishHud.bite.curve === 'easeOutExpo', `BITE! uses 6-point Strike Coral starburst + easeOutExpo ring (${JSON.stringify(biteLay.fishHud.bite)})`);
+
+      // Hook fish -> tension <= 0.85 stays Dogwood Cream; tension > 0.85 shifts to Strike Coral 0xe85d4a with pulsing width escalation
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { tension: 0.55, dist: 38, x: 0.5, y: 0.44, jump: 0, jumpWindup: 0, surge: 0, surgeT: 99, jumpT: 99 } } });
+      await t.waitFrames(5);
+      const sGood = (await t.state()).gfx.spot.rod;
+      t.equal(sGood.lineHex, 0xf6f3ec, 'GOOD-zone fight line stays Dogwood Cream 0xf6f3ec');
+      t.equal(sGood.lineWidth, 1.5, 'GOOD-zone fight line stays 1.5 width');
+
+      await t.game('setState', { fish: { fight: { tension: 0.94 } } });
+      const widths = [];
+      let dHex = 0;
+      for (let i = 0; i < 8; i++) {
+        await t.waitFrames(2);
+        const r = (await t.state()).gfx.spot.rod;
+        dHex = r.lineHex;
+        widths.push(r.lineWidth);
+      }
+      const wMin = Math.min(...widths), wMax = Math.max(...widths);
+      t.equal(dHex, 0xe85d4a, 'tension > 0.85 shifts 3D line cleanly to Strike Coral 0xe85d4a');
+      t.expect(wMin >= 1.85 && wMax > wMin + 0.05, `tension > 0.85 escalates and pulses 3D line width (range ${wMin}..${wMax})`);
+      varied(t, await t.shot('52h-w4-s3-03-danger-line', { wait: false }), 'Strike Coral tension > 0.85 escalated 3D line');
+
+      // Reduced motion holds static escalated Strike Coral width without pulse oscillation
+      await t.game('setState', { settings: { motion: 'reduced' } });
+      await t.waitFrames(2);
+      const rRed1 = (await t.state()).gfx.spot.rod;
+      await t.waitFrames(4);
+      const rRed2 = (await t.state()).gfx.spot.rod;
+      t.equal([rRed1.lineHex, rRed2.lineHex], [0xe85d4a, 0xe85d4a], 'reduced-motion danger line keeps Strike Coral 0xe85d4a');
+      t.expect(rRed1.lineWidth >= 1.9 && rRed1.lineWidth === rRed2.lineWidth, `reduced-motion danger line holds static escalated width (${rRed1.lineWidth})`);
+      await t.game('setState', { settings: { motion: 'full' } });
+      await t.game('resume');
+
+      // 2. 64-piece Golden-Hour Pavilion foil (analogous brass/gold/ivory/bronze, 350 ms eased burst -> decelerating flutter, static corners in reduced motion)
+      await t.game('setState', { profile: { campaign: { unlocked: ['ch1', 'ch2', 'ch3', 'ch4'] } } });
+      await t.seed(5);
+      await t.game('newGame', { mode: 'campaign', chapter: 'ch4', seed: 5, start: true });
+      for (let d = 0; d < 2; d++) {
+        for (const w of [7, 7, 7, 7, 7]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+        await t.game('act', 'endDay'); await t.game('act', 'finishAnim');
+        if (d === 0) { await t.page.locator('[data-act="nextDay"]').click(); await t.game('act', 'start'); }
+      }
+      await t.page.locator('[data-act="finish"]').click();
+      await waitFor(t, (q) => q.scene === 'results', 2000, 'Champion! results open');
+      await t.game('act', 'animAt', 120);
+      await t.waitFrames(2);
+      const cBurst = (await t.state()).ui.confetti;
+      t.equal(cBurst && cBurst.count, 64, 'Pavilion foil uses 64 pieces (replacing 110 rainbow confetti)');
+      t.equal(cBurst && cBurst.palette, ['#D4AF37', '#F2A541', '#F6F3EC', '#9C7A55'], 'Pavilion foil locks analogous antique brass, luminous gold, ivory, and lodge bronze palette');
+      t.equal([cBurst && cBurst.mode, cBurst && cBurst.burstDurMs], ['burst', 350], 'Pavilion foil launches in a 350 ms eased burst');
+
+      await t.game('act', 'animAt', 750);
+      await t.waitFrames(2);
+      const cFlut = (await t.state()).ui.confetti;
+      t.equal(cFlut && cFlut.mode, 'flutter', 'Pavilion foil transitions into decelerating flutter after 350 ms');
+      varied(t, await t.shot('46d-w4-s3-03-pavilion-foil', { wait: false }), '64-piece Golden-Hour Pavilion foil');
+
+      // Reduced motion renders static corner-framed accents (zero frame drift)
+      await t.game('setState', { settings: { motion: 'reduced' } });
+      await t.game('act', 'animAt', 120);
+      await t.waitFrames(2);
+      const cRed1 = (await t.state()).ui.confetti;
+      await t.game('act', 'animAt', 900);
+      await t.waitFrames(2);
+      const cRed2 = (await t.state()).ui.confetti;
+      t.equal([cRed1 && cRed1.mode, cRed1 && cRed1.cornerFramed, cRed2 && cRed2.mode], ['static-corners', true, 'static-corners'], 'reduced-motion renders static corner-framed Pavilion foil accents');
+      await t.shot('46e-w4-s3-03-pavilion-foil-reduced', { wait: false });
+      await t.game('act', 'animAt', null);
+      await t.game('setState', { settings: { motion: 'auto' } });
+    },
+  },
 ];

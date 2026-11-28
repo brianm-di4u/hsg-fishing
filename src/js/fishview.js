@@ -268,7 +268,9 @@ export function drawSpot(ctx, R, SR, dt, opts) {
       if (f.surge > 0 && !opts.reduced) { ctx.strokeStyle = 'rgba(246,243,236,0.5)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(fx, fy, len * 0.6, 0, 7); ctx.stroke(); }
     }
     updateLine(FX.line, tip, lureS, f.tension, 0.3);
-    drawLine(ctx, FX.line, f.tension > 0.85 ? '#FF8A7A' : f.jumpWindup > 0 ? '#F2A541' : 'rgba(246,243,236,0.95)', 1.6);
+    const dangerLine = f.tension > 0.85 && !(f.jumpWindup > 0);
+    const lineW2d = dangerLine ? (2.1 + (opts.reduced ? 0.2 : (0.5 + 0.5 * Math.sin(FX.time * 22)) * 0.5)) : 1.6;
+    drawLine(ctx, FX.line, f.jumpWindup > 0 ? '#F2A541' : dangerLine ? '#E85D4A' : 'rgba(246,243,236,0.95)', lineW2d);
     // opposing-action pull cue (previews nextHeading during surgeWindup), clamped inside R
     drawPullCue(ctx, R, fx, fy, f, dt, opts.reduced);
   }

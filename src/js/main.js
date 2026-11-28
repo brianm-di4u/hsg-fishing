@@ -25,7 +25,7 @@ const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 const L = { W: 0, H: 0, dpr: 1, portrait: false, wide: true, shortLand: false, compactHud: false, hud: 56, mapBottom: 0, fishbarH: 0, safe: { t: 0, r: 0, b: 0, l: 0 }, view: null, map: null, mapKey: '', R: null, SR: null, pts: [] };
 let safeProbe = null;
-const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false, lastPtr: null, uwExpanded: false, reelPhase: 0, prevFightDist: null, mapLabels: [], mapExclusions: null, routePreview: null, mapPins: [], mapLandmarks: [], mapMarkers: [], boatOverlay: null };
+const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false, lastPtr: null, uwExpanded: false, reelPhase: 0, prevFightDist: null, confettiStart: 0, confettiInfo: null, mapLabels: [], mapExclusions: null, routePreview: null, mapPins: [], mapLandmarks: [], mapMarkers: [], boatOverlay: null };
 G.paused = false;
 
 // ---------- boot ----------
@@ -364,8 +364,8 @@ function render(dt) {
     drawSpot(ctx, L.R, L.SR, dt, { dpr: L.dpr, reduced: S.ui.reduced, overlay: { project: spotToScreen, underwater: underwaterRect() } });
   }
   else if (sc === 'fish' && S.fish) { syncUwBtn(false, false); ctx.fillStyle = '#0E2233'; ctx.fillRect(0, 0, L.W, L.H); drawSpot(ctx, L.R, L.SR, dt, { dpr: L.dpr, reduced: S.ui.reduced }); }
-  else if (sc === 'weighin' || sc === 'results') { syncUwBtn(false, false); drawWeighIn(ctx, L.W, L.H, st.t, S.ui.reduced); if (sc === 'results' && winning()) confetti(); }
-  else { syncUwBtn(false, false); drawTitle(ctx, L.W, L.H, st.t, S.ui.reduced || sc !== 'title'); }
+  else if (sc === 'weighin' || sc === 'results') { syncUwBtn(false, false); drawWeighIn(ctx, L.W, L.H, st.t, S.ui.reduced); if (sc === 'results' && winning()) confetti(); else st.confettiInfo = null; }
+  else { syncUwBtn(false, false); st.confettiInfo = null; drawTitle(ctx, L.W, L.H, st.t, S.ui.reduced || sc !== 'title'); }
   if (sc === 'fish' && S.fish && S.fish.phase === 'fight') statusHint();
   if (sc === 'map' || sc === 'fish') {
     const h = JSON.stringify([S.day && S.day.clock, S.day && S.day.boat.at, S.day && S.day.livewell.length, S.day && S.day.culled.length, S.fish && S.fish.phase]);
@@ -880,14 +880,73 @@ function pinIcon(type, x, y, col) {
   ctx.restore();
 }
 function winning() { const E = G.S.event; return !!(E && E.outcome && (E.outcome.champion || E.outcome.rank === 1)); }
-const CONF = ['#F2A541', '#B5568F', '#4C8FA8', '#F6F3EC', '#5FD38A', '#C8452B'];
+// 64-piece Golden-Hour Pavilion foil in analogous antique brass, luminous gold, ivory, and lodge bronze (W4-S3-03 / CD-WF4-05).
+const PAVILION_FOIL = ['#D4AF37', '#F2A541', '#F6F3EC', '#9C7A55'];
+const FOIL_COUNT = 64;
+const FOIL_BURST_S = 0.35;
 function confetti() {
-  const red = G.S.ui.reduced, t = st.frozen != null ? st.frozen / 1000 : st.t;
-  for (let i = 0; i < 110; i++) {
-    const x = ((i * 97.3) % L.W) + (red ? 0 : Math.sin(t * 1.7 + i) * 18);
-    const y = red ? ((i * 53.7) % L.H) : ((t * (60 + (i % 7) * 12) + i * 37) % (L.H + 40)) - 20;
-    ctx.save(); ctx.translate(x, y); ctx.rotate(red ? i : t * 3 + i); ctx.fillStyle = CONF[i % CONF.length]; ctx.fillRect(-4, -2.5, 8, 5); ctx.restore();
+  const red = G.S.ui.reduced;
+  const age = st.frozen != null ? Math.max(0, st.frozen / 1000) : Math.max(0, st.t - (st.confettiStart || 0));
+  const corners = [];
+  for (let i = 0; i < FOIL_COUNT; i++) {
+    const h1 = ((i * 2654435761) >>> 0) / 4294967295;
+    const h2 = (((i + 17) * 2246822519) >>> 0) / 4294967295;
+    const h3 = (((i + 53) * 3266489917) >>> 0) / 4294967295;
+    const col = PAVILION_FOIL[(i + (i >> 2)) % PAVILION_FOIL.length];
+    const fw = 5.5 + h3 * 4.5, fh = 3.0 + h2 * 2.2;
+    let x, y, rot, sy = 1, alpha = 0.92;
+    if (red) {
+      // Static corner-framed accents (16 per corner, framing the central Pavilion card cleanly)
+      const q = i & 3;
+      const idx = i >> 2;
+      const gx = (idx % 4 + 0.35 + h1 * 0.45) / 4;
+      const gy = (Math.floor(idx / 4) + 0.35 + h2 * 0.45) / 4;
+      const mx = Math.max(56, L.W * 0.20), my = Math.max(68, L.H * 0.22);
+      x = (q & 1) ? L.W - 10 - gx * mx : 10 + gx * mx;
+      y = (q & 2) ? L.H - 10 - gy * my : 10 + gy * my;
+      rot = (h3 - 0.5) * 1.4;
+      alpha = 0.82;
+      corners.push([Math.round(x), Math.round(y)]);
+    } else {
+      // 350 ms cubic ease-out launch burst from left/right pavilion eaves -> decelerating flutter
+      const side = i % 2 === 0 ? -1 : 1;
+      const ox = (side < 0 ? 0.14 : 0.86) * L.W;
+      const oy = Math.min(L.H * 0.28, 220);
+      const uBurst = clamp(age / FOIL_BURST_S, 0, 1);
+      const easeBurst = 1 - Math.pow(1 - uBurst, 3);
+      const fanAng = (side < 0 ? -Math.PI * 0.18 : -Math.PI * 0.82) + (h1 - 0.5) * 1.55;
+      const burstR = (0.14 + h2 * 0.34) * Math.min(L.W, L.H * 1.25);
+      const bx = ox + Math.cos(fanAng) * burstR * easeBurst;
+      const by = oy + Math.sin(fanAng) * burstR * 0.72 * easeBurst;
+      const tF = Math.max(0, age - FOIL_BURST_S);
+      const damp = 1 - Math.exp(-tF * 0.72);
+      const fallDist = (44 + h3 * 36) * (damp * 1.55 + tF * 0.36);
+      const driftX = side * (12 + h2 * 24) * damp + Math.sin(tF * (1.8 + h1 * 1.4) + i) * (14 * Math.exp(-tF * 0.18) + 6);
+      x = ((bx + driftX) % (L.W + 40) + (L.W + 40)) % (L.W + 40) - 20;
+      y = ((by + fallDist) % (L.H + 40) + (L.H + 40)) % (L.H + 40) - 20;
+      rot = h3 * Math.PI * 2 + age * (1.4 + h1 * 1.8) * (0.45 + 0.55 * Math.exp(-tF * 0.5));
+      sy = 0.35 + 0.65 * Math.abs(Math.cos(age * (2.6 + h2 * 2.4) + i));
+      alpha = clamp(0.25 + uBurst * 0.70, 0, 0.94);
+    }
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.scale(1, sy);
+    ctx.fillStyle = col;
+    ctx.fillRect(-fw * 0.5, -fh * 0.5, fw, fh);
+    ctx.restore();
   }
+  st.confettiInfo = {
+    active: true,
+    count: FOIL_COUNT,
+    palette: PAVILION_FOIL.slice(),
+    reduced: !!red,
+    mode: red ? 'static-corners' : (age < FOIL_BURST_S ? 'burst' : 'flutter'),
+    burstDurMs: Math.round(FOIL_BURST_S * 1000),
+    age: Math.round(age * 1000) / 1000,
+    cornerFramed: !!red && corners.length === FOIL_COUNT,
+  };
 }
 const easeIO = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 function drawStar(c, x, y, rOut, rIn, col) {
@@ -1028,6 +1087,8 @@ function goScene(name) {
   if (leaving && (name === 'title' || name === 'campaign')) { dropMap(); st.glDrawn = ''; }
   if (['campaign', 'setup', 'briefing', 'map', 'fish', 'journal', 'weighin', 'results'].includes(name)) ensureFishPlates();
   S.scene = name;
+  if (name === 'results') st.confettiStart = st.t;
+  else st.confettiInfo = null;
   syncAudioSpace();
   if (name !== 'fish') stopDrag();
   if (name !== 'map') stopMotor();
@@ -1731,7 +1792,7 @@ function snapshot() {
   s.storage = G.storage; s.newerSave = G.newerSave; s.paused = G.paused; s.hidden = !!(document.hidden || st.hidden); s.rng = G.rng.state; s.looping = !!st.raf;
   s.gfx = { mode: GFX.mode, ready: GFX.ready, loading: GFX.loading, plates: PLATE_STATE.ready, scenesReady: PLATE_STATE.scenesReady, fishReady: PLATE_STATE.fishReady, tier: GFX.tier, gpu: GFX.gpu, error: GFX.error, contextLost: !!GFX.contextLost, restores: GFX.restores || 0, map3d: !!(S.day && gl3d()), dbg: mapDebug(), spot: spotDebug(), fish3d: fishDebug(), mem: glMemory(), gpuStats: { ...GPU_STATS }, shared: { models: modelsDebug(), fishTex: fishTexDebug(), lakeRes: lakeResDebug(), shoreTex: shoreTexDebug() } };
   s.audio = audioDebug();
-  s.ui.card = ui.UI.cardFor; s.ui.sel = st.sel; s.ui.wi = ui.UI.wi; s.ui.catchPending = !!st.catchT;
+  s.ui.card = ui.UI.cardFor; s.ui.sel = st.sel; s.ui.wi = ui.UI.wi; s.ui.catchPending = !!st.catchT; s.ui.confetti = st.confettiInfo;
   s.ui.inputs = { ptr: st.ptr != null, btnPtr: st.btnPtr != null, steerPtr: st.steerPtr != null, keysLeft: !!st.keys.left, keysRight: !!st.keys.right, chargeStart: fishing.CHARGE.start != null };
   if (S.day && S.event) {
     const bag = game.playerBag();
