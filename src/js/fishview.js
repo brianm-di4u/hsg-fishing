@@ -243,7 +243,8 @@ export function drawSpot(ctx, R, SR, dt, opts) {
   let lureS = null;
   if (F.phase === 'flight' && F.flight) {
     const f = F.flight, u = clamp(f.t / f.dur, 0, 1);
-    const x = X(lerp(f.x0, f.x1, u)), yb = Y(lerp(f.y0, f.y1, u)), h = Math.sin(u * Math.PI) * Math.min(160, R.h * 0.3);
+    const uX = 1 - Math.pow(1 - u, 1.45);
+    const x = X(lerp(f.x0, f.x1, uX)), yb = Y(lerp(f.y0, f.y1, uX)), h = 4 * u * (1 - u) * Math.min(160, R.h * 0.3);
     ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(x, yb, 5, 2.5, 0, 0, 7); ctx.fill();
     lureS = { x, y: yb - h };
     ctx.strokeStyle = 'rgba(246,243,236,0.8)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(tip.x, tip.y); ctx.quadraticCurveTo((tip.x + x) / 2, Math.min(tip.y, yb - h) - 30, x, yb - h); ctx.stroke();

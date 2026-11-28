@@ -1982,4 +1982,61 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'W4-S1-03: aerodynamic cast drag uX, gravity jump apex-hang & velocity stretch, fish-mass flexExp/CoG, and 6-archetype surge tremor',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' }, seed: 95 });
+      await ready3d(t);
+      await fishAt(t, 'h-channel');
+      await t.waitFrames(3);
+      await t.game('pause');
+
+      // 1. Aerodynamic drag cast easing u_x = 1 - (1 - u)^1.45 (at u=0.5, uX ~= 0.634 > 0.50 linear)
+      await t.game('act', 'cast', 0.5, 0.25, 1);
+      await t.game('setState', { fish: { flight: { t: 0.35, dur: 0.70 } } });
+      await t.waitFrames(2);
+      const sFl = (await t.state()).gfx.spot;
+      const fa = sFl.flightAnim;
+      const wantUx = 1 - Math.pow(1 - 0.5, 1.45);
+      t.expect(!!fa && fa.curve === 'aero_1.45' && Math.abs(fa.uX - wantUx) < 0.015 && fa.uX > fa.u + 0.10, `cast flight uses aerodynamic drag easing uX=${fa && fa.uX} vs linear u=${fa && fa.u}`);
+      t.expect(sFl.b[2] < -11.5, `aerodynamic drag carries 3D lure past linear midpoint along -Z (z=${sFl.b[2].toFixed(2)})`);
+
+      // 2. Gravity apex-hang jump easing + velocity-coupled launch/plunge stretch vs neutral apex (1.0/1.0)
+      await t.game('act', 'finishAnim');
+      await t.game('act', 'forceBite', 'largemouth', 6.2);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { tension: 0.55, dist: 38, x: 0.5, y: 0.44, heading: 1, stamina: 0.85, jump: 0.665, jumpWindup: 0, surge: 0, surgeT: 99, jumpT: 99 } } }); // u=0.05 (launch)
+      await t.waitFrames(2);
+      const fLaunch = (await t.state()).gfx.fish3d;
+      await t.game('setState', { fish: { fight: { jump: 0.35 } } }); // u=0.50 (apex hang)
+      await t.waitFrames(2);
+      const fApex = (await t.state()).gfx.fish3d;
+      await t.game('setState', { fish: { fight: { jump: 0.035 } } }); // u=0.95 (plunge)
+      await t.waitFrames(2);
+      const fPlunge = (await t.state()).gfx.fish3d;
+      t.expect(fLaunch.jumpStretch[0] > 1.05 && fLaunch.jumpStretch[1] < 0.98, `jump launch applies velocity stretch (${JSON.stringify(fLaunch.jumpStretch)})`);
+      t.expect(Math.abs(fApex.jumpStretch[0] - 1) < 0.015 && Math.abs(fApex.jumpStretch[1] - 1) < 0.015, `jump apex hangs at neutral 1.0 scale (${JSON.stringify(fApex.jumpStretch)})`);
+      t.expect(fPlunge.jumpStretch[0] > 1.05 && fPlunge.jumpStretch[1] < 0.98, `jump plunge re-engages velocity stretch (${JSON.stringify(fPlunge.jumpStretch)})`);
+      // Reduced motion disables jump squash/stretch cleanly
+      await t.game('setState', { settings: { motion: 'reduced' }, fish: { fight: { jump: 0.665 } } });
+      await t.waitFrames(2);
+      const fRedJ = (await t.state()).gfx.fish3d;
+      t.equal(fRedJ.jumpStretch, [1, 1], 'reduced motion zeroes jump velocity stretch cleanly');
+      await t.game('setState', { settings: { motion: 'full' } });
+
+      // 3. Fish-mass parabolic flexExp (0.4 lb bluegill vs 24 lb striper) + CoG butt brace + archetype surge-tremor (12-38 Hz during active surge)
+      await t.game('setState', { fish: { fight: { sp: 'bluegill', w: 0.4, tension: 0.65, surge: 0.8, surgeWindup: 0, jump: 0 } } });
+      await t.waitFrames(3);
+      const sBg = await t.state();
+      await t.game('setState', { fish: { fight: { sp: 'flathead', w: 24.0, tension: 0.80, surge: 0.8, surgeWindup: 0, jump: 0 } } });
+      await t.waitFrames(3);
+      const sCat = await t.state();
+      t.expect(sBg.gfx.spot.rod.sockets.flexExp >= 2.34 && sCat.gfx.spot.rod.sockets.flexExp <= 1.56, `rod flexExp scales dynamically by fish weight (${sBg.gfx.spot.rod.sockets.flexExp} -> ${sCat.gfx.spot.rod.sockets.flexExp})`);
+      t.expect(sCat.gfx.spot.rod.buttOff[1] < sBg.gfx.spot.rod.buttOff[1] - 0.02 && sCat.gfx.spot.rod.buttOff[2] > sBg.gfx.spot.rod.buttOff[2] + 0.03, `heavy fish pulls rodButt inward/down toward CoG (${JSON.stringify(sBg.gfx.spot.rod.buttOff)} -> ${JSON.stringify(sCat.gfx.spot.rod.buttOff)})`);
+      t.equal([sBg.gfx.spot.rod.surgeFreqHz, sCat.gfx.spot.rod.surgeFreqHz], [38, 12], 'active surge drives archetype tremor cadence (38 Hz panfish vs 12 Hz bulldog)');
+      t.expect(sCat.gfx.spot.rod.surgeAmp > sBg.gfx.spot.rod.surgeAmp + 0.03, `active surge tremor amplitude scales with mass (${sBg.gfx.spot.rod.surgeAmp} -> ${sCat.gfx.spot.rod.surgeAmp})`);
+      t.expect(sBg.gfx.fish3d.uniforms.uFreq === 15.5 && sCat.gfx.fish3d.uniforms.uFreq === 6.2 && sBg.gfx.fish3d.uniforms.uAmp === 0.07 && sCat.gfx.fish3d.uniforms.uAmp === 0.13, `fish shader uFreq/uAmp/uHeadLock differentiate panfish vs bottom_bulldog`);
+      await t.game('resume');
+    },
+  },
 ];
