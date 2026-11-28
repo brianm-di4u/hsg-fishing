@@ -417,10 +417,11 @@ function drawSpotHud(ctx, R, SR, F, sc, opts) {
 // Radial tension gauge beside the reel (3D view): a 240° arc with hatched SLACK, solid GOOD and striped DANGER
 // zones, each labelled, a marker for the tension, the fish's stamina as an inner ring and the line out in the centre.
 function drawGaugeRadial(ctx, R, f, reduced) {
-  const small = R.w < 600;
-  const rad = small ? 52 : 74;
-  const marginR = small ? 30 : 32;
-  const marginB = small ? 18 : 26;
+  const shortLand = R.h <= 410 && R.w > R.h * 1.1;
+  const small = R.w < 600 || shortLand;
+  const rad = shortLand ? 48 : small ? 52 : 74;
+  const marginR = shortLand ? 28 : small ? 30 : 32;
+  const marginB = shortLand ? 16 : small ? 18 : 26;
   const cx = R.x + R.w - rad - marginR, cy = R.y + R.h - rad - marginB;
   const a0 = Math.PI * 0.75, span = Math.PI * 1.5; const ang = (v) => a0 + clamp(v / 1.1, 0, 1) * span;
   ctx.save();

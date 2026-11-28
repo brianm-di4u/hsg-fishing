@@ -251,7 +251,7 @@ body:not(.scene-fish):not(.scene-map) #status { display: none; }
 body:not(.scene-fish) .btn-uw { display: none; }
 
 /* desktop: right-hand column under the sonar */
-@media (min-width: 900px) {
+@media (min-width: 900px) and (min-height: 461px) {
   #fishbar { right: calc(10px + var(--sar)); top: calc(var(--hud-h) + var(--sat) + 220px); width: 310px; flex-direction: column; }
   #fishbar .fight-row { display: flex; flex-direction: column; gap: 8px; }
   #fishbar.in-fight .fight-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -471,8 +471,8 @@ body:not(.scene-fish) .btn-uw { display: none; }
 .title-wrap h1 { font-family: var(--font-display); font-weight: 800; letter-spacing: 0.02em; text-transform: uppercase; font-stretch: condensed; }
 .title-wrap h1 .t2 { font-style: italic; font-size: 1.12em; }
 
-/* compact phone-landscape title layout (<= 460 px height): keeps all menu buttons inside 844x390 frame (W2-S4-11) */
-@media (max-height: 460px) {
+/* compact phone-landscape layout (<= 460 px height & >= 11/10 aspect): 2-column Title + 220px right-rail fishing cockpit (W5-S3-01) */
+@media (max-height: 460px) and (min-aspect-ratio: 11/10) {
   #scene-title { align-items: flex-start; }
   .title-wrap {
     display: grid;
@@ -508,4 +508,56 @@ body:not(.scene-fish) .btn-uw { display: none; }
   .title-wrap .menu .row .btn { min-height: 44px; padding: 6px 6px; font-size: 0.86em; white-space: nowrap; }
   .title-wrap .note { grid-column: 1 / -1; grid-row: 5; max-width: 520px; justify-self: start; margin: 6px 0 0; padding: 6px 10px; font-size: 0.8em; }
   .title-wrap .note p { margin: 2px 0; }
+
+  /* 220px right-rail fishing cockpit preserving >= 300px vertical casting water */
+  #fishbar {
+    left: auto;
+    right: calc(8px + var(--sar));
+    top: calc(var(--hud-h) + var(--sat) + 100px);
+    bottom: auto;
+    width: 220px;
+    height: auto;
+    padding: 0;
+    background: transparent;
+    border-top: none;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  #fishbar .fight-row { display: flex; flex-direction: column; gap: 5px; }
+  #fishbar .btn.lure {
+    min-width: 0;
+    min-height: 44px;
+    padding: 4px 10px;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 1px;
+    line-height: 1.1;
+  }
+  #fishbar .segs { width: 100%; }
+  #fishbar .seg { flex: 1; min-width: 44px; min-height: 44px; padding: 0 4px; font-size: 0.88em; }
+  #fishbar .btn.action { min-height: 64px; height: 64px; width: 100%; font-size: 1.04em; padding: 6px 8px; }
+  #fishbar .btn.leave { min-height: 44px; width: 100%; padding: 6px 10px; }
+  #fishbar.in-fight { display: flex; flex-direction: column; gap: 6px; }
+  #fishbar.in-fight .fight-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  #fishbar.in-fight .btn.action { grid-column: 1 / -1; order: -1; min-height: 68px; height: 68px; font-size: 1.04em; }
+  #fishbar.in-fight .btn.steer { flex-direction: row; gap: 4px; min-height: 52px; padding: 6px 4px; font-size: 0.86em; }
+  #fishbar.in-fight .btn.steer-r { flex-direction: row; }
+  .scene-fish #status {
+    left: calc((100vw - 236px - var(--sar) + var(--sal)) / 2);
+    max-width: min(calc(100vw - 260px - var(--sal) - var(--sar)), 540px);
+    font-size: 0.86em;
+    padding: 5px 10px;
+  }
+  .scene-fish #toast {
+    left: calc((100vw - 236px - var(--sar) + var(--sal)) / 2);
+    top: calc(var(--hud-h) + var(--sat) + 64px);
+    max-width: min(calc(100vw - 260px - var(--sal) - var(--sar)), 460px);
+  }
+  #mapbar { left: calc(10px + var(--sal)); right: auto; bottom: calc(8px + var(--sab)); flex-direction: row; align-items: center; gap: 6px; }
+  #mapbar .lakename { align-self: auto; font-size: 0.82em; padding: 8px 10px; }
+  #mapbar .mapbar-btns { display: contents; }
+  #mapbar .mapbar-btns .btn { flex: none; padding: 6px 10px; font-size: 0.88em; }
+  #card { left: auto; right: calc(10px + var(--sar)); top: calc(var(--hud-h) + var(--sat) + 8px); bottom: auto; width: 300px; max-height: calc(100vh - var(--hud-h) - var(--sat) - var(--sab) - 16px); }
 }

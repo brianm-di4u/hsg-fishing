@@ -1420,4 +1420,74 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'phone-landscape 844x390 Title grid and 220px right-rail fishing cockpit (W5-S3-01)',
+    viewports: ['mobile'],
+    async run(t) {
+      const orig = t.page.viewportSize();
+      try {
+        // 1. Stylesheet declares @media (max-height: 460px) and (min-aspect-ratio: 11/10)
+        const hasShortLandQuery = await t.page.evaluate(() => {
+          for (const sheet of document.styleSheets) {
+            try {
+              for (const r of sheet.cssRules) {
+                if (r.conditionText && /max-height:\s*460px/.test(r.conditionText) && /min-aspect-ratio:\s*11\s*\/\s*10/.test(r.conditionText)) return true;
+              }
+            } catch (e) { /* ignore */ }
+          }
+          return false;
+        });
+        t.equal(hasShortLandQuery, true, 'stylesheet defines @media (max-height: 460px) and (min-aspect-ratio: 11/10)');
+
+        await t.page.setViewportSize({ width: 844, height: 390 });
+        await t.waitFrames(3);
+
+        // 2. Title at 844x390: all 6 buttons fit cleanly with >= 44px touch targets
+        const titleBtns = await t.page.evaluate(() => [...document.querySelectorAll('#scene-title .menu button')].map((b) => {
+          const r = b.getBoundingClientRect();
+          return { text: b.textContent.trim().replace(/\s+/g, ' '), w: Math.round(r.width), h: Math.round(r.height), inside: r.top >= 0 && r.bottom <= window.innerHeight && r.left >= 0 && r.right <= window.innerWidth };
+        }));
+        t.equal(titleBtns.length, 6, 'Title renders 6 buttons at 844x390');
+        t.equal(titleBtns.filter((b) => !b.inside), [], 'all 6 Title buttons fit inside 844x390');
+        t.equal(titleBtns.filter((b) => b.w < 44 || b.h < 44), [], 'all 6 Title buttons >= 44px at 844x390');
+
+        // 3. Fishing spot at 844x390: 220px right rail for SONAR + #fishbar, >= 300px vertical water
+        await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+        await fishAt(t, 'h-docks');
+        await t.waitFrames(3);
+        let lay = await t.game('act', 'layout');
+        t.equal([lay.shortLand, lay.wide, lay.portrait], [true, false, false], '844x390 activates shortLand mode');
+        t.expect(lay.water.h >= 300, `844x390 preserves >= 300px vertical casting water (got ${lay.water.h}px)`);
+        t.equal(lay.sonar.w, 220, 'short-landscape SONAR sits in 220px right rail');
+        t.expect(lay.sonar.x >= lay.water.x + lay.water.w, `SONAR sits strictly right of water (${lay.sonar.x} >= ${lay.water.x + lay.water.w})`);
+        t.expect(lay.fishbar && Math.round(lay.fishbar.w) === 220, `short-landscape #fishbar sits in 220px right rail (${JSON.stringify(lay.fishbar)})`);
+        t.expect(lay.fishbar.x >= lay.water.x + lay.water.w && lay.fishbar.y >= lay.sonar.y + lay.sonar.h, '#fishbar docks cleanly below SONAR in right rail');
+        t.expect(lay.fishbar.y + lay.fishbar.h <= 390, `right-rail #fishbar fits inside 390px height (bottom=${Math.round(lay.fishbar.y + lay.fishbar.h)})`);
+        t.equal(await touchTargets(t), [], 'all 844x390 fishing controls >= 44px');
+        t.expect(lay.action && lay.action.h >= 64, `844x390 #action >= 64px (${lay.action && lay.action.h})`);
+        await t.shot('42b-landscape-fish-844x390');
+
+        // 4. Retrieve auto-collapses UNDERWATER to 44px toggle pill; fight uses compact rad=48 gauge + right-rail steering pads
+        await t.game('pause');
+        await castTo(t, 0.5, 0.35);
+        lay = await t.game('act', 'layout');
+        t.equal(lay.underwater, null, 'UNDERWATER auto-collapses on 844x390 short-landscape');
+        t.expect(lay.uwBtn && lay.uwBtn.w >= 44 && lay.uwBtn.h >= 44, `844x390 UNDERWATER toggle pill >= 44px (${JSON.stringify(lay.uwBtn)})`);
+        await t.game('act', 'forceBite', 'largemouth', 4.0);
+        await t.game('act', 'setHook');
+        await t.game('setState', { fish: { fight: { dist: 55, stamina: 0.85, heading: 1, surge: 0, surgeT: 99, jumpT: 99 } } });
+        lay = await t.game('act', 'layout');
+        t.expect(lay.steerLeft && lay.steerLeft.w >= 48 && lay.steerLeft.h >= 48 && lay.steerRight && lay.steerRight.w >= 48 && lay.steerRight.h >= 48, '844x390 fight steering pads >= 48px in right rail');
+        t.expect(lay.fishbar.y + lay.fishbar.h <= 390, '844x390 fight rail fits inside 390px height');
+        if (lay.fishHud && lay.fishHud.gauge) {
+          t.equal(lay.fishHud.gauge.rad, 48, '844x390 radial gauge compacts to rad=48');
+          t.expect(lay.fishHud.gauge.marginR >= 24 && lay.fishHud.gauge.dangerLabel.right <= lay.water.x + lay.water.w - 7, `844x390 gauge stays clear of right rail (${JSON.stringify(lay.fishHud.gauge)})`);
+        }
+        await t.shot('42c-landscape-fight-844x390');
+        await t.game('resume');
+      } finally {
+        await t.page.setViewportSize(orig);
+      }
+    },
+  },
 ];

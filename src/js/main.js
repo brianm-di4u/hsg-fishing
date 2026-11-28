@@ -23,7 +23,7 @@ import { shoreTexDebug } from './gfx/props.js';
 const TICK = 1 / 60;
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
-const L = { W: 0, H: 0, dpr: 1, portrait: false, wide: true, hud: 56, view: null, map: null, mapKey: '', R: null, SR: null, pts: [] };
+const L = { W: 0, H: 0, dpr: 1, portrait: false, wide: true, shortLand: false, hud: 56, view: null, map: null, mapKey: '', R: null, SR: null, pts: [] };
 const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false, lastPtr: null, uwExpanded: false, mapLabels: [], mapExclusions: null, routePreview: null, mapPins: [], mapLandmarks: [], mapMarkers: [], boatOverlay: null };
 G.paused = false;
 
@@ -137,15 +137,28 @@ function applySettings() {
 
 function resize() {
   L.W = window.innerWidth; L.H = window.innerHeight; L.dpr = Math.min(2, window.devicePixelRatio || 1);
-  L.portrait = L.H > L.W * 1.05; L.wide = L.W >= 900;
+  L.shortLand = L.H <= 460 && L.W > L.H * 1.1;
+  L.portrait = !L.shortLand && L.H > L.W * 1.05;
+  L.wide = !L.shortLand && L.W >= 900;
   document.body.classList.toggle('portrait', L.portrait);
+  document.body.classList.toggle('short-land', L.shortLand);
   cv.width = Math.round(L.W * L.dpr); cv.height = Math.round(L.H * L.dpr);
   cv.style.width = L.W + 'px'; cv.style.height = L.H + 'px';
   L.hud = 56;
-  const mapBottom = L.wide ? 0 : 64;
+  const mapBottom = (L.wide || L.shortLand) ? 0 : 64;
   L.view = makeView({ x: 6, y: L.hud + 4, w: L.W - 12, h: L.H - L.hud - mapBottom - 10 }, L.portrait);
-  if (L.wide) { L.R = { x: 0, y: L.hud, w: L.W - 330, h: L.H - L.hud }; L.SR = { x: L.W - 320, y: L.hud + 10, w: 310, h: 200 }; }
-  else { const bottom = 228; L.R = { x: 0, y: L.hud, w: L.W, h: L.H - L.hud - bottom }; L.SR = { x: 8, y: L.H - bottom + 4, w: L.W - 16, h: 90 }; }
+  if (L.wide) {
+    L.R = { x: 0, y: L.hud, w: L.W - 330, h: L.H - L.hud };
+    L.SR = { x: L.W - 320, y: L.hud + 10, w: 310, h: 200 };
+  } else if (L.shortLand) {
+    const railW = 220;
+    L.R = { x: 0, y: L.hud, w: L.W - railW - 16, h: L.H - L.hud };
+    L.SR = { x: L.W - railW - 8, y: L.hud + 6, w: railW, h: 88 };
+  } else {
+    const bottom = 228;
+    L.R = { x: 0, y: L.hud, w: L.W, h: L.H - L.hud - bottom };
+    L.SR = { x: 8, y: L.H - bottom + 4, w: L.W - 16, h: 90 };
+  }
   if (L.H >= 700) st.uwExpanded = false;
   L.mapKey = '';
 }
@@ -1543,7 +1556,7 @@ function isIdle() {
 }
 function rects() {
   const r = (sel) => { const el = document.querySelector(sel); if (!el || el.hidden) return null; const b = el.getBoundingClientRect(); return b.width ? { x: b.x, y: b.y, w: b.width, h: b.height } : null; };
-  return { water: L.R, sonar: L.SR, points: L.pts.map((p) => ({ id: p.id, x: p.x, y: p.y })), action: r('#action'), steerLeft: r('#steer-left'), steerRight: r('#steer-right'), uwBtn: r('#btn-uw'), underwater: underwaterRect(), fishHud: clone(FX.hud), card: r('#card'), mapbar: r('#mapbar'), portrait: L.portrait, wide: L.wide,
+  return { water: L.R, sonar: L.SR, points: L.pts.map((p) => ({ id: p.id, x: p.x, y: p.y })), action: r('#action'), steerLeft: r('#steer-left'), steerRight: r('#steer-right'), uwBtn: r('#btn-uw'), underwater: underwaterRect(), fishHud: clone(FX.hud), card: r('#card'), mapbar: r('#mapbar'), fishbar: r('#fishbar'), portrait: L.portrait, wide: L.wide, shortLand: L.shortLand,
     mapOverlay: { labels: st.mapLabels, exclusions: st.mapExclusions, routePreview: st.routePreview, pins: st.mapPins, landmarks: st.mapLandmarks, markers: st.mapMarkers, boat: st.boatOverlay },
     toScreen: G.S.fish ? null : null };
 }
