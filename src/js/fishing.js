@@ -32,6 +32,10 @@ export const BITE_RELEASE_MIN = 0.08;
 export const FLIGHT_REEL_BUF = 0.20;
 export const HOOK_HOLD_CARRY = 0.12;
 export const RECOVERY_CANCEL_T = 0.55;
+// Skill beats (W1-S4-12): short status beats for cover-edge casts, follow reaction strikes and clean jump bows.
+export const BEAT_SEC = 1.4;
+export const FOLLOW_T = 1.6;
+export const JUMP_BOW_FLOOR = 0.25;
 const LAST_RUN_SPECIES = new Set(['striper', 'hybrid', 'pike', 'muskie']);
 export function qualifiesLastRun(spId, w) {
   const sp = SPECIES[spId];
@@ -107,16 +111,18 @@ export function sceneFor(spot) {
   };
   // which cover is the lure in / near
   sc.coverAt = (x, y, depth) => {
-    let inC = null, near = false;
+    let inC = null, near = false, foot = false, edge = null;
     const sy = sc.shoreY(x);
+    // edge: the closest cover whose near-halo (the 1.6x cover bonus) holds the lure while the lure sits outside every cover footprint; gap in local units
+    const halo = (k, gap) => { if (!edge || gap < edge.gap) edge = { k, gap }; };
     for (const c of sc.cover) {
-      if (c.k === 'dock') { if (Math.abs(x - c.x) < c.w / 2 && y < c.y1) inC = inC || 'dock'; if (Math.abs(x - c.x) < c.w / 2 + 0.07 && y < c.y1 + 0.07) near = true; }
-      else if (c.k === 'brush' || c.k === 'grass' || c.k === 'stump') { const d = dist(x, y, c.x, c.y); if (d < c.r && (c.k !== 'brush' || depth > sc.bottom(x, y) - 6)) inC = inC || c.k; if (d < c.r + 0.08) near = true; }
-      else if (c.k === 'laydown') { const ex = c.x + Math.cos(c.ang) * c.len, ey = sy + Math.sin(c.ang) * c.len; const t = clamp(((x - c.x) * (ex - c.x) + (y - sy) * (ey - sy)) / ((ex - c.x) ** 2 + (ey - sy) ** 2), 0, 1); const d = dist(x, y, c.x + t * (ex - c.x), sy + t * (ey - sy)); if (d < 0.03 && depth > 1) inC = inC || 'laydown'; if (d < 0.1) near = true; }
-      else if (c.k === 'rock') { if (y - sy < 0.06 && depth > sc.bottom(x, y) - 1.5) inC = inC || 'rock'; if (y - sy < 0.16) near = true; }
+      if (c.k === 'dock') { if (Math.abs(x - c.x) < c.w / 2 && y < c.y1) { inC = inC || 'dock'; foot = true; } if (Math.abs(x - c.x) < c.w / 2 + 0.07 && y < c.y1 + 0.07) { near = true; halo('dock', Math.max(Math.abs(x - c.x) - c.w / 2, y - c.y1)); } }
+      else if (c.k === 'brush' || c.k === 'grass' || c.k === 'stump') { const d = dist(x, y, c.x, c.y); if (d < c.r && (c.k !== 'brush' || depth > sc.bottom(x, y) - 6)) inC = inC || c.k; if (d < c.r) foot = true; if (d < c.r + 0.08) { near = true; halo(c.k, d - c.r); } }
+      else if (c.k === 'laydown') { const ex = c.x + Math.cos(c.ang) * c.len, ey = sy + Math.sin(c.ang) * c.len; const t = clamp(((x - c.x) * (ex - c.x) + (y - sy) * (ey - sy)) / ((ex - c.x) ** 2 + (ey - sy) ** 2), 0, 1); const d = dist(x, y, c.x + t * (ex - c.x), sy + t * (ey - sy)); if (d < 0.03 && depth > 1) inC = inC || 'laydown'; if (d < 0.03) foot = true; if (d < 0.1) { near = true; halo('laydown', d - 0.03); } }
+      else if (c.k === 'rock') { if (y - sy < 0.06 && depth > sc.bottom(x, y) - 1.5) inC = inC || 'rock'; if (y - sy < 0.06) foot = true; if (y - sy < 0.16) { near = true; halo('rock', y - sy - 0.06); } }
     }
     if (sc.ledgeY != null && Math.abs(y - sc.ledgeY) < 0.07) near = true;
-    return { inC, near };
+    return { inC, near, edge: foot ? null : edge };
   };
   scenes.set(spot.id, sc);
   return sc;
@@ -132,7 +138,7 @@ export function enterSpot(spot) {
     spot: spot.id, phase: 'aim', lure, color: prev ? prev.color : LURES[lure].colors[0], speed: prev ? prev.speed : 'med',
     aim: { x: 0.5, y: 0.45 }, charge: null, sweetPinged: false, lureP: null, flight: null, reel: false, rod: 0, wet: 0, stillT: 0, twitchCd: 0, grassT: 0, fouled: false,
     bite: null, biteGrace: null, biteGraceT: 0, flightBuf: 0, hookHoldT: 0, lostT: 0, snagMissT: 0,
-    snag: null, snagImmune: 0, fight: null, catch: null, msg: null, msgT: 0, follow: null, forced: null, t: 0, lastAcc: null,
+    snag: null, snagImmune: 0, fight: null, catch: null, msg: null, msgT: 0, follow: null, forced: null, t: 0, lastAcc: null, beat: null,
   };
   S.scene = 'fish';
   bus.emit('enter', spot);
@@ -238,7 +244,7 @@ export function cast(x, y, acc = 1) {
   ly = clamp(ly, 0.03, 0.9);
   F.lastAcc = Math.round(acc * 100) / 100;
   F.flight = { x0: ROD.x, y0: ROD.y, x1: lx, y1: ly, t: 0, dur: 0.45 + 0.45 * d / maxD, bank, d, acc: F.lastAcc };
-  F.phase = 'flight'; F.wet = 0; F.stillT = 0; F.twitchCd = 0; F.grassT = 0; F.fouled = false; F.snag = null; F.snagImmune = 0; F.follow = null; F.reel = false; F.rod = 0;
+  F.phase = 'flight'; F.wet = 0; F.stillT = 0; F.twitchCd = 0; F.grassT = 0; F.fouled = false; F.snag = null; F.snagImmune = 0; F.follow = null; F.reel = false; F.rod = 0; F.beat = null;
   F.biteGrace = null; F.biteGraceT = 0; F.flightBuf = 0; F.hookHoldT = 0; F.lostT = 0; F.snagMissT = 0;
   S.day.casts++;
   if (S.day.spots[F.spot]) S.day.spots[F.spot].fished = true;
@@ -251,6 +257,7 @@ export function tickFish(dt) {
   const S = G.S, F = S.fish; if (!F || S.scene !== 'fish') return;
   F.t += dt;
   if (F.msgT > 0) { F.msgT -= dt; if (F.msgT <= 0) F.msg = null; }
+  if (F.beat) { F.beat.t -= dt; if (F.beat.t <= 0) F.beat = null; }
   if (F.twitchCd > 0) F.twitchCd = Math.max(0, F.twitchCd - dt);
   if (F.snagImmune > 0) F.snagImmune = Math.max(0, F.snagImmune - dt);
   if (F.biteGraceT > 0) { F.biteGraceT = Math.max(0, F.biteGraceT - dt); if (F.biteGraceT === 0) F.biteGrace = null; }
@@ -275,8 +282,10 @@ export function tickFish(dt) {
         const lure = LURES[F.lure];
         bus.emit('splash', { ...F.lureP, bank: !!F.flight.bank, size: lure ? lure.size : 1.0 });
         const sc = sceneFor(getLake(S.day.lake).spot(F.spot));
-        const hit = sc.coverAt(F.lureP.x, F.lureP.y, 0.5).inC;
+        const cv = sc.coverAt(F.lureP.x, F.lureP.y, 0.5);
+        const hit = cv.inC;
         if ((F.flight.bank || hit === 'dock') && !lure.weedless && G.rng.chance(0.35)) snag(F.flight.bank ? 'bank' : 'dock');
+        if (F.phase === 'retrieve' && !F.flight.bank && cv.edge) beat('edge', { cover: cv.edge.k, gapFt: Math.round(cv.edge.gap * FT * 10) / 10 });
         if (F.phase === 'retrieve' && F.flightBuf > 0) { F.reel = true; F.flightBuf = 0; }
       }
       break;
@@ -331,6 +340,8 @@ export function tickFish(dt) {
 }
 
 function say(text, sec = 1.4) { const F = G.S.fish; F.msg = text; F.msgT = sec; bus.emit('say', text); }
+// A skill beat never replaces an urgent cue: main.js shows it only in place of the generic retrieve or fight hint.
+function beat(kind, data) { const F = G.S.fish; F.beat = { kind, t: BEAT_SEC, ...data }; bus.emit('beat', F.beat); }
 
 function endCast(extraMin, why) {
   const F = G.S.fish;
@@ -488,7 +499,7 @@ function retrieve(dt) {
   const speed = F.reel ? F.speed : 'pause';
   const tab = biteTable(ctxFor(F, p.x, p.y, p.depth, speed, cov.near));
   if (F.follow) { F.follow.t -= dt; if (F.follow.t <= 0) F.follow = null; }
-  else if (tab.total > 0.35 && G.rng.chance(0.25 * dt)) F.follow = { sp: tab.rows[0].sp, t: 1.6, ox: G.rng.range(-0.04, 0.04) };
+  else if (tab.total > 0.35 && G.rng.chance(0.25 * dt)) F.follow = { sp: tab.rows[0].sp, t: FOLLOW_T, ox: G.rng.range(-0.04, 0.04) };
   let p1 = BASE_TICK * tab.total * (dt * 60) * (F.follow ? 1.5 : 1);
   if (F.forced) p1 = 1;
   if (G.rng.next() < p1 && (tab.rows.length || F.forced)) {
@@ -503,7 +514,7 @@ function strike(sp, w) {
   const S = G.S, F = S.fish;
   F.bite = { sp, w, t: 0, win: 0.55 + (S.profile.upgrades.whetstone ? 0.2 : 0), heldBeforeBite: !!F.reel };
   F.biteGrace = null; F.biteGraceT = 0;
-  F.phase = 'bite'; F.follow = null;
+  F.phase = 'bite'; F.follow = null; F.beat = null; // a bite supersedes an edge-cast beat; the BITE cue stays clean
   bus.emit('bite', F.bite);
 }
 export function forceBite(sp, w) { const F = G.S.fish; if (!F) return false; if (F.phase === 'retrieve') { strike(sp, w); return true; } F.forced = { sp, w }; return true; }
@@ -541,6 +552,7 @@ export function setHook() {
   if (F.phase === 'retrieve') {
     if (F.fouled || (F.twitchCd || 0) > 0) return false;
     F.twitchCd = TWITCH_CD;
+    const pauseS = F.stillT || 0;
     F.stillT = 0;
     const lure = LURES[F.lure];
     const tp = twitchProfile(F.lure, lure);
@@ -549,8 +561,10 @@ export function setHook() {
     p.depth = lure.kind === 'top' ? 0 : Math.max(0, p.depth - tp.lift);
     if (F.follow && tp.strike > 0 && G.rng.chance(tp.strike)) {
       const spot = getLake(S.day.lake).spot(F.spot);
+      const followS = Math.max(0, FOLLOW_T - F.follow.t);
       const w = sampleWeight(G.rng, F.follow.sp, { lake: S.day.lake, month: S.day.month, lure: F.lure, color: F.color, hab: SPOT_TYPES[spot.type].hab });
       strike(F.follow.sp, w);
+      F.bite.reaction = { pauseS: Math.round(pauseS * 100) / 100, followS: Math.round(followS * 100) / 100 };
     }
     bus.emit('twitch', { kind: lure.kind, depth: p.depth, x: p.x, y: p.y });
     return false;
@@ -572,10 +586,12 @@ function startFight() {
     glide: 0, headShake: 0, softMouthWarn: false,
     lastRunDone: false, lastRun: false, lastRunAt: qualifiesLastRun(F.bite.sp, F.bite.w) ? G.rng.range(12, 18) : -1,
     lunge: false, lungeDone: false, lungeAt: prof.boatsideLunge ? G.rng.range(12, 18) : -1,
-    jumpT: prof.jumps ? G.rng.range(jumpWin[0], jumpWin[1]) : 1e9, jump: 0, jumpDur: prof.jumpDur || 0.7, jumpWindup: 0, jumpSlack: null, slackT: 0, overT: 0, spoolWarn: false, rodNow: 0, t: 0, x: F.lureP.x, y: F.lureP.y,
+    jumpT: prof.jumps ? G.rng.range(jumpWin[0], jumpWin[1]) : 1e9, jump: 0, jumpDur: prof.jumpDur || 0.7, jumpWindup: 0, jumpSlack: null, jumpMinT: null, slackT: 0, overT: 0, spoolWarn: false, rodNow: 0, t: 0, x: F.lureP.x, y: F.lureP.y,
     ang: Math.atan2(F.lureP.y - BOAT.y, F.lureP.x - BOAT.x) };
+  const reaction = F.bite.reaction;
   F.phase = 'fight'; F.bite = null; F.biteGrace = null; F.biteGraceT = 0; F.flightBuf = 0;
   bus.emit('hooked', F.fight);
+  if (reaction) beat('reaction', reaction);
 }
 
 // Gated release-to-set (CD-WF4-04): fires only if player was holding reel before the bite AND >= 80 ms elapsed
@@ -741,9 +757,10 @@ function fight(dt) {
   }
   if ((f.surge > 0 || f.surgeWindup > 0) && !F.reel && f.tension >= 0.15 && f.stamina > 0.15) target = Math.max(target, 0.20); // easing off during an active surge keeps light fish from going dead-slack
   if (f.jumpWindup > 0 && !F.reel && f.tension >= 0.15) target = Math.max(target, 0.24); // easing off during jumpWindup keeps a taut line from collapsing to slack before breach
-  if (jumping && !F.reel && !f.jumpSlack) target = Math.max(target, 0.25); // a taut line stays slack-free through a leap if you ease off
+  if (jumping && !F.reel && !f.jumpSlack) target = Math.max(target, JUMP_BOW_FLOOR); // a taut line stays slack-free through a leap if you ease off
   f.tension += (target - f.tension) * Math.min(1, dt / 0.12);
   if (jumping && F.reel && f.tension >= 0.15) f.jumpSlack = false;
+  if (jumping) f.jumpMinT = Math.min(f.jumpMinT ?? f.tension, f.tension); // measured: lowest line tension so far in this leap
   // Gentle soft-mouth over-tension warning on crappie
   const softWarn = !!(prof.softMouth && f.tension > (prof.softMouthAt || 0.56));
   if (softWarn && !f.softMouthWarn) bus.emit('softMouth', f);
@@ -776,8 +793,10 @@ function fight(dt) {
     f.jumpChecked = true;
     if (f.tension > 0.9 && G.rng.chance(assist ? 0.2 : 0.5)) return lose('pulled');
     if (f.tension < 0.15) return lose('thrown');
+    // Clean bow: eased off at the apex and the line never went slack through the leap
+    if (!F.reel && f.jumpMinT >= 0.15 && f.tension <= 0.9) beat('bow', { minTension: Math.round(f.jumpMinT * 1000) / 1000 });
   }
-  if (!jumping) { f.jumpChecked = false; f.jumpSlack = null; }
+  if (!jumping) { f.jumpChecked = false; f.jumpSlack = null; f.jumpMinT = null; }
   if (f.dist <= 4) land();
 }
 

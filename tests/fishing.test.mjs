@@ -2073,4 +2073,164 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'edge cast: the near-cover halo earns the 1.6x bonus with no snag risk, and says so (W1-S4-12)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5 });
+      await fishAt(t, 'h-docks');
+      await t.game('pause');
+      // no wind drift on a perfect cast; heavy spot pressure keeps random bites out of the snag sampling
+      await t.game('setState', { day: { weather: { wind: 0 }, spots: { 'h-docks': { pressure: 60 } } } });
+      await t.game('act', 'lure', 'crankS', 'shad');
+      const sc = await t.game('act', 'spotScene');
+      const dock = sc.cover.find((c) => c.k === 'dock');
+      const edge = [dock.x + dock.w / 2 + 0.03, dock.y1 - 0.1]; // 3 ft off the dock's side, inside its 7 ft halo
+      const inside = [dock.x, dock.y1 - 0.1]; // under the dock
+      const open = [0.5, 0.78]; // open water well past every dock's halo
+
+      // 1. The halo pays the cover bonus: largemouth odds at the edge are 1.6x the same water with no cover nearby
+      const oNear = await t.game('act', 'odds', { x: edge[0], y: edge[1], depth: 4, speed: 'slow' });
+      const oOpen = await t.game('act', 'odds', { x: edge[0], y: edge[1], depth: 4, speed: 'slow', nearCover: false });
+      const lmb = (o) => (o.rows.find((r) => r.sp === 'largemouth') || { v: 0 }).v;
+      const ratio = lmb(oNear) / lmb(oOpen);
+      t.expect(lmb(oOpen) > 0 && Math.abs(ratio - 1.6) < 1e-9, `edge water pays the 1.6x near-cover bonus (largemouth ${ratio.toFixed(4)}x)`);
+
+      // 2. Skimming the halo never snags a treble crankbait; the same lure under the dock does
+      const soak = async (pos, chunks) => {
+        await t.seed(11);
+        await t.game('setState', { fish: { phase: 'retrieve', lureP: { x: pos[0], y: pos[1], depth: 2 }, reel: false, bite: null, snag: null, follow: null, fouled: false, grassT: 0, snagImmune: 0, beat: null } });
+        let secs = 0;
+        for (let i = 0; i < chunks; i++) {
+          await t.game('step', 60); secs += 1;
+          const q = await t.state();
+          if (q.fish.phase !== 'retrieve') return { phase: q.fish.phase, secs };
+        }
+        return { phase: 'retrieve', secs };
+      };
+      const halo = await soak(edge, 12);
+      t.equal(halo, { phase: 'retrieve', secs: 12 }, 'a treble crankbait sitting 3 ft off a dock for 12 s never snags');
+      const under = await soak(inside, 20);
+      t.equal(under.phase, 'snag', `the same crankbait under the dock snags (after ${under.secs} s)`);
+      await t.game('setState', { fish: { phase: 'aim', lureP: null, snag: null, bite: null } });
+
+      // 3. Edge-cast beat: landing in the halo reports the measured gap; under the dock or in open water it stays quiet
+      const castBeat = async (pos) => {
+        await t.game('setState', { fish: { phase: 'aim', lureP: null, snag: null, bite: null, fight: null, msg: null, msgT: 0 } });
+        await t.seed(3);
+        await castTo(t, pos[0], pos[1], 1);
+        await t.game('step', 1);
+        return t.state();
+      };
+      let s = await castBeat(edge);
+      t.equal([s.fish.phase, s.fish.beat && s.fish.beat.kind, s.fish.beat && s.fish.beat.cover, s.fish.beat && s.fish.beat.gapFt], ['retrieve', 'edge', 'dock', 3], `edge cast beat measures a 3 ft gap to the dock (${JSON.stringify(s.fish.beat)})`);
+      t.expect(/^Edge cast! 3 ft off the dock\.$/.test(s.derived.status), `status shows the edge-cast beat (${s.derived.status})`);
+      await t.shot('w1-s4-12-edge-cast', { wait: false });
+      // the beat lasts 1.4 s, then the normal retrieve hint returns
+      await t.game('step', 90);
+      s = await t.state();
+      t.equal([s.fish.phase, s.fish.beat], ['retrieve', null], 'edge-cast beat expires after 1.4 s');
+      t.expect(s.derived.status && !/Edge cast/.test(s.derived.status), `retrieve hint returns after the beat (${s.derived.status})`);
+      s = await castBeat(inside);
+      t.equal(s.fish.beat, null, `no edge beat for a cast under the dock (phase ${s.fish.phase})`);
+      s = await castBeat(open);
+      t.equal([s.fish.phase, s.fish.beat], ['retrieve', null], 'no edge beat in open water');
+      await t.game('resume');
+    },
+  },
+  {
+    name: 'follow reaction strike: only a twitch over a following fish strikes, once, behind the twitch guards (W1-S4-12)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5 });
+      await fishAt(t, 'h-hump');
+      await t.game('pause');
+      await t.game('act', 'lure', 'crankS', 'shad');
+      const N = 30;
+      const trial = async (seed, o) => {
+        await t.seed(seed);
+        await t.game('setState', { fish: { phase: 'retrieve', lureP: { x: 0.5, y: 0.45, depth: 3 }, reel: false, bite: null, fight: null, snag: null, follow: o.follow ? { sp: 'largemouth', t: 0.9, ox: 0 } : null, twitchCd: o.cd || 0, fouled: !!o.fouled, stillT: 2.25, beat: null } });
+        await t.game('act', 'setHook');
+        const q = await t.state();
+        return { phase: q.fish.phase, follow: q.fish.follow, reaction: q.fish.bite && q.fish.bite.reaction, lureY: q.fish.lureP.y };
+      };
+      let noFollow = 0, withFollow = 0, cooled = 0, fouled = 0, cleared = 0, moved = 0;
+      let reaction = null;
+      for (let i = 1; i <= N; i++) {
+        if ((await trial(i, {})).phase === 'bite') noFollow++;
+        const r = await trial(i, { follow: true });
+        if (r.phase === 'bite') { withFollow++; if (r.follow === null) cleared++; reaction = reaction || r.reaction; }
+        const c = await trial(i, { follow: true, cd: 0.3 });
+        if (c.phase === 'bite') cooled++;
+        if (c.lureY !== 0.45) moved++;
+        if ((await trial(i, { follow: true, fouled: true })).phase === 'bite') fouled++;
+      }
+      t.log(`twitch strikes over ${N} seeds: no follow ${noFollow}, follow ${withFollow}, cooldown ${cooled}, fouled ${fouled}`);
+      t.equal(noFollow, 0, 'a twitch with no following fish never conjures a strike');
+      t.expect(withFollow >= N * 0.15 && withFollow <= N * 0.6, `a twitch over a following fish strikes at the crankbait's 0.35 rate (${withFollow}/${N})`);
+      t.equal(cleared, withFollow, 'the follow is spent by its one strike');
+      t.equal([cooled, moved], [0, 0], 'inside the 0.45 s twitch cooldown a tap neither strikes nor moves the lure');
+      t.equal(fouled, 0, 'a grass-fouled lure cannot twitch a strike');
+      t.equal(reaction, { pauseS: 2.25, followS: 0.7 }, `the reaction bite records the measured pause and follow time (${JSON.stringify(reaction)})`);
+
+      // hook-set on a reaction bite shows the beat in place of the plain steer hint, never over the BITE cue
+      let seed = 1, r = null;
+      for (; seed <= N; seed++) { r = await trial(seed, { follow: true }); if (r.phase === 'bite') break; }
+      let s = await t.state();
+      t.expect(/BITE/.test(s.derived.status) && !/Reaction/.test(s.derived.status), `bite cue stays clean (${s.derived.status})`);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { surgeT: 99, jumpT: 99 } } });
+      await t.game('step', 1);
+      s = await t.state();
+      t.equal([s.fish.phase, s.fish.beat && s.fish.beat.kind, s.fish.beat && s.fish.beat.pauseS], ['fight', 'reaction', 2.25], 'setting the hook on a reaction bite fires the reaction-strike beat');
+      t.expect(/^Reaction strike! Pull the rod (left|right)\.$/.test(s.derived.status), `status shows the beat with the steer direction (${s.derived.status})`);
+      // a plain forced bite earns no beat
+      await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null, bite: null, beat: null } });
+      await hookFish(t, 'largemouth', 2);
+      await t.game('setState', { fish: { fight: { surgeT: 99, jumpT: 99 } } });
+      await t.game('step', 1);
+      s = await t.state();
+      t.equal(s.fish.beat, null, 'an ordinary bite earns no reaction beat');
+      await t.game('resume');
+    },
+  },
+  {
+    name: 'clean jump bow: easing off holds the 0.25 tension floor through a leap (W1-S4-12)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5 });
+      await fishAt(t, 'h-hump');
+      await t.game('pause');
+      // a tired 2 lb bass pulls so lightly that drag alone would sit near 0.09: only the bow floor keeps the line at 0.25
+      const leap = async (reel) => {
+        await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null, bite: null, beat: null } });
+        await hookFish(t, 'largemouth', 2);
+        await t.game('setState', { fish: { hookHoldT: 0, rod: 0, fight: { jump: 0.7, jumpDur: 0.7, jumpT: 99, jumpWindup: 0, jumpChecked: false, jumpSlack: false, jumpMinT: null, surge: 0, surgeWindup: 0, surgeT: 99, stamina: 0.05, tension: 0.5, dist: 40, slackT: 0, overT: 0 } } });
+        await t.game('act', 'reel', reel);
+        return t.page.evaluate(() => {
+          const g = window.__game; const out = { min: 1, ticks: 0, beat: null, beatMin: null, status: [], after: null, phase: null };
+          for (let i = 0; i < 60; i++) {
+            g.step(1);
+            const s = g.getState(); const f = s.fish.fight;
+            if (s.fish.phase !== 'fight') { out.phase = s.fish.phase; break; }
+            if (f.jump > 0 || i === 0) { out.min = Math.min(out.min, f.tension); out.ticks++; }
+            else if (out.status.length < 2) out.status.push(s.derived.status); // first statuses after the leap ends
+            if (s.fish.beat && !out.beat) { out.beat = s.fish.beat; out.beatMin = out.min; } // the beat fires at the apex check
+          }
+          const s = g.getState();
+          out.phase = out.phase || s.fish.phase; out.after = s.fish.fight ? s.fish.fight.tension : null;
+          return out;
+        });
+      };
+      const bow = await leap(false);
+      t.log(`eased-off leap: ${bow.ticks} ticks, min tension ${bow.min.toFixed(3)}, after ${bow.after && bow.after.toFixed(3)}, beat ${JSON.stringify(bow.beat)}`);
+      t.equal(bow.phase, 'fight', 'easing off through the leap keeps the fish on');
+      t.expect(bow.ticks >= 40 && bow.min >= 0.25 - 1e-9, `line tension never drops below the 0.25 bow floor during the leap (min ${bow.min.toFixed(4)} over ${bow.ticks} ticks)`);
+      t.expect(bow.after < 0.25, `after the leap the same light fish lets tension sag below 0.25 (${bow.after && bow.after.toFixed(3)}): the floor, not the fish, held the line`);
+      t.equal(bow.beat && bow.beat.kind, 'bow', 'a clean eased-off leap fires the clean-bow beat');
+      t.expect(bow.beat && Math.abs(bow.beat.minTension - bow.beatMin) < 0.0011 && bow.beat.minTension >= 0.25, `the beat reports the minimum tension measured up to the apex (${bow.beat && bow.beat.minTension} vs ${bow.beatMin && bow.beatMin.toFixed(4)})`);
+      t.expect(/^Clean bow! Pull the rod (left|right)\.$/.test(bow.status[0] || ''), `after the JUMP cue the status shows the bow beat with the steer direction (${bow.status[0]})`);
+      // reeling straight through the leap is not a bow
+      const reeled = await leap(true);
+      t.equal(reeled.beat, null, `reeling through the leap earns no bow beat (${reeled.phase}, min ${reeled.min.toFixed(3)})`);
+      await t.game('resume');
+    },
+  },
 ];

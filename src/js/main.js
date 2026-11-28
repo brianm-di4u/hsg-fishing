@@ -361,6 +361,7 @@ function tick(dt) {
   if (S.scene === 'fish' && S.fish && !S.ui.modal) {
     const before = S.fish.phase;
     const wasStill = before === 'retrieve' && !S.fish.reel && (S.fish.stillT || 0) > 3.5;
+    const hadBeat = S.fish.beat;
     fishing.tickFish(dt);
     const F = S.fish;
     if (F) {
@@ -387,7 +388,7 @@ function tick(dt) {
       }
       const isStill = F.phase === 'retrieve' && !F.reel && (F.stillT || 0) > 3.5;
       if (before !== F.phase) { ui.renderFishbar(); statusHint(); syncAmbience(0.50); }
-      else if (wasStill !== isStill || F.phase === 'fight') statusHint();
+      else if (wasStill !== isStill || F.phase === 'fight' || hadBeat !== F.beat) statusHint(); // a skill beat starting or expiring refreshes the hint
     }
   } else if (S.scene === 'fish' && S.ui.modal) {
     stopDrag();
@@ -1252,6 +1253,7 @@ game.bus.on((type, d) => {
     case 'snagPop': sfx.snagPop(S.fish && S.fish.lureP ? { where: d, x: S.fish.lureP.x, y: S.fish.lureP.y, depth: S.fish.lureP.depth } : d); if (S.fish && S.fish.lureP) { addRipple(S.fish.lureP.x, S.fish.lureP.y, false, 'cream'); snag3D(S.fish.lureP.x, S.fish.lureP.y, 'pop', S.ui.reduced); } ui.announcePolite('Popped free! 1 minute.'); break;
     case 'snagMiss': sfx.snagMiss(S.fish && S.fish.lureP ? { where: d, x: S.fish.lureP.x, y: S.fish.lureP.y, depth: S.fish.lureP.depth } : d); ui.announcePolite('Untangled snag. 4 minutes.'); break;
     case 'say': ui.status(d); break;
+    case 'beat': ui.announcePolite(beatText(d)); break;
     case 'partner': { sfx.partner(d); const msg = `${S.event.partner.name} boated a ${fmtW(d.fish.w, S.settings.units)} ${SPECIES[d.fish.sp].name.toLowerCase()}${d.res.ok ? '' : ' (released: yours are bigger)'}.`; ui.toast(msg); ui.announcePolite(msg); break; }
     case 'scan': sfx.scan(d); if (d && d.found && d.found.length) sfx.reveal({ found: d.found, delay: 0.22 }); break;
     case 'reveal': { sfx.reveal(d); const msg = `Sonar: ${d.length === 1 ? 'a brush pile' : d.length + ' brush piles'} marked on your map.`; ui.toast(msg); ui.announcePolite(msg); break; }
@@ -1298,7 +1300,7 @@ game.bus.on((type, d) => {
     default: break;
   }
   if (['bite', 'hooked', 'ready', 'cast', 'splash', 'back', 'resolved', 'twitch', 'snag', 'snagPop', 'snagMiss', 'landed', 'lost', 'missed'].includes(type)) { statusHint(); ui.renderFishbar(); syncAmbience(); }
-  else if (['surgeWindup', 'surge', 'lastRun', 'jumpWindup', 'jump', 'softMouth', 'spoolWarn'].includes(type)) statusHint();
+  else if (['surgeWindup', 'surge', 'lastRun', 'jumpWindup', 'jump', 'softMouth', 'spoolWarn', 'beat'].includes(type)) statusHint();
 });
 
 function retrieveHint(F) {
@@ -1334,6 +1336,15 @@ function retrieveHint(F) {
   return `Hold to reel; let go to pause. ${tap} twitches the lure.`;
 }
 const onboardingActive = () => !!(G.S && G.S.event && G.S.event.chapter === 'ch1' && G.S.profile && !G.S.profile.onboarded);
+// Skill beats (W1-S4-12): one short line for an edge cast, a follow reaction strike or a clean jump bow.
+const BEAT_COVER = { dock: 'dock', brush: 'brush pile', grass: 'grass', stump: 'stumps', laydown: 'laydown', rock: 'rocks' };
+function beatText(b) {
+  if (!b) return '';
+  if (b.kind === 'edge') return `Edge cast! ${Math.max(1, Math.round(b.gapFt))} ft off the ${BEAT_COVER[b.cover] || 'cover'}.`;
+  if (b.kind === 'reaction') return 'Reaction strike!';
+  if (b.kind === 'bow') return 'Clean bow!';
+  return '';
+}
 function statusHint() {
   const S = G.S, F = S.fish;
   if (S.scene === 'map' && S.day) {
@@ -1385,6 +1396,8 @@ function statusHint() {
       ui.status(touch ? '4/4 Fight: Stay in GOOD; Pull Left/Right opposite the fish.' : '4/4 Fight: Stay in GOOD; pull rod opposite the fish.', { skip: true });
       return;
     }
+    const fightBeat = F.beat && (F.beat.kind === 'reaction' || F.beat.kind === 'bow') ? beatText(F.beat) : '';
+    if (fightBeat) { ui.status(`${fightBeat} Pull the rod ${dirH >= 0 ? 'left' : 'right'}.`); return; }
     ui.status(`Pull the rod ${dirH >= 0 ? 'left' : 'right'}, against the fish.`);
     return;
   }
@@ -1408,6 +1421,7 @@ function statusHint() {
       return;
     }
   }
+  if (F.phase === 'retrieve' && F.beat && F.beat.kind === 'edge') { ui.status(beatText(F.beat)); return; }
   const t = { aim: touch ? 'Hold on the water, release on the tight ring.' : 'Press and hold on the water, release when the ring is tightest.', flight: '', retrieve: retrieveHint(F), bite: 'BITE! Tap to set the hook!', fight: 'Keep tension in GOOD. Follow the PULL cue.', landed: '', lost: '', snag: '', back: '' }[F.phase];
   ui.status(t || '');
 }
