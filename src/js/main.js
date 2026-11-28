@@ -1282,6 +1282,18 @@ function doAct(a, ds = {}) {
     case 'skipTips': S.profile.onboarded = true; save(); statusHint(); if (S.scene === 'map') ui.renderCard(); kick(); break;
     case 'leave': if (S.fish && ['aim', 'back'].includes(S.fish.phase)) { S.fish = null; goScene('map'); afterAction(); } break;
     case 'toggleUw': st.uwExpanded = !st.uwExpanded; kick(); break;
+    case 'toggleTitleNote': {
+      const note = document.querySelector('#scene-title .title-note');
+      const btn = note && note.querySelector('.note-toggle');
+      if (note && btn) {
+        const open = note.dataset.expanded !== 'true';
+        note.dataset.expanded = String(open);
+        btn.setAttribute('aria-expanded', String(open));
+        btn.setAttribute('aria-label', open ? 'Collapse Dock Note' : 'Read full Dock Note');
+        btn.textContent = open ? 'Hide' : 'Read';
+      }
+      break;
+    }
     case 'speed': if (S.fish) { S.fish.speed = ds.v; ui.renderFishbar(); } break;
     case 'lureMenu': if (catchLocked() || !fishing.canSwapLure()) break; ui.lureMenu(); break;
     case 'livewell': if (catchLocked()) break; ui.livewellDrawer(); break;

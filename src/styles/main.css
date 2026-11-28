@@ -55,7 +55,7 @@ button { font: inherit; color: inherit; }
 .btn.primary small { color: var(--on-primary); opacity: 0.9; }
 .btn.ghost { background: transparent; }
 .btn:disabled { opacity: 0.55; cursor: not-allowed; }
-.btn:focus-visible, .chip:focus-visible, .seg:focus-visible, .tb:focus-visible, input:focus-visible { outline: 3px solid var(--alert-gold); outline-offset: 2px; }
+.btn:focus-visible, .chip:focus-visible, .seg:focus-visible, .tb:focus-visible, .note-toggle:focus-visible, input:focus-visible { outline: 3px solid var(--alert-gold); outline-offset: 2px; }
 .chip { min-height: 44px; min-width: 44px; padding: 6px 12px; border-radius: 999px; border: 2px solid var(--border); background: var(--panel); color: var(--text); font-weight: 600; cursor: pointer; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15; }
 .chip small { font-weight: 500; color: var(--muted); font-size: 0.78em; }
 .chip.on { background: var(--accent); color: var(--panel); border-color: var(--accent); }
@@ -105,6 +105,7 @@ legend { font-weight: 800; margin-bottom: 6px; }
 .menu { display: flex; flex-direction: column; gap: 10px; align-items: stretch; max-width: 360px; margin: 0 auto; }
 .menu .row { justify-content: center; margin: 0; }
 .title-wrap .note { text-align: left; }
+.title-note .note-preview, .title-note .note-toggle { display: none; }
 .save-notice { max-width: 460px; margin: 10px auto 0; padding: 8px 14px; border-radius: 10px; background: rgba(14, 34, 51, 0.92); color: #F6F3EC; border: 1.5px solid #8A6A3A; border-left: 5px solid var(--gold); font-size: 0.88em; font-weight: 600; line-height: 1.35; text-align: left; }
 .credit { font-size: 0.8em; color: #F6F3EC; text-shadow: 0 1px 2px #14283A; }
 
@@ -363,7 +364,7 @@ body:not(.scene-fish) .btn-uw { display: none; }
 .board th, .board td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--border); }
 .board td small { display: block; color: var(--muted); font-size: 0.8em; }
 .board tr.you { background: var(--panel-2); font-weight: 800; outline: 3px solid var(--gold); outline-offset: -3px; }
-.res { text-align: center; background: var(--bg-glass); color: #F6F3EC; border: 1.5px solid var(--border-brass); box-shadow: var(--shadow); max-width: 600px; min-height: auto; margin: 24px auto 32px; border-radius: 16px; }
+.page.res, .res { text-align: center; background: var(--bg-glass); color: #F6F3EC; border: 1.5px solid var(--border-brass); box-shadow: var(--shadow); max-width: 600px; min-height: auto; margin: 24px auto 32px; border-radius: 16px; }
 .res h2 { font-family: var(--font-display); letter-spacing: 0.02em; font-size: 2.1em; margin: 8px 0; color: #F6F3EC; }
 .res .big { font-size: 1.15em; font-weight: 700; color: #F6F3EC; }
 .res .sm { color: #C3D3DF; }
@@ -460,6 +461,40 @@ body:not(.scene-fish) .btn-uw { display: none; }
 .scene-fish #status { background: rgba(14, 34, 51, 0.90); border: 1.5px solid var(--border-brass); }
 @media (max-aspect-ratio: 10/11) {
   .scene-weighin .page.wi, .scene-results .page.wi { padding-top: 28vh; }
+  /* Portrait Title: top wordmark+menu, open golden-water middle band for painted bass boat & angler, bottom-docked compact single-line expandable Dock Note + credit (W5-S3-05) */
+  #scene-title { align-items: stretch; }
+  .title-wrap {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-height: 100%;
+    margin: 0 auto;
+    padding: 14px 16px 10px;
+  }
+  .title-wrap h1 { font-size: clamp(2.0em, 8.8vw, 3.3em); }
+  .title-wrap .sub { margin: 6px 0 12px; font-size: 0.94em; }
+  .title-wrap .menu { width: 100%; gap: 8px; }
+  .title-wrap .title-note {
+    margin: auto auto 6px;
+    width: 100%;
+    max-width: 460px;
+    padding: 4px 8px 4px 12px;
+  }
+  .title-wrap .title-note .note-head { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+  .title-wrap .title-note .note-head h3 { margin: 0; flex: none; white-space: nowrap; font-size: 0.9em; }
+  .title-wrap .title-note .note-preview { display: block; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.88em; color: var(--text); }
+  .title-wrap .title-note .note-toggle {
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+    min-width: 52px; min-height: 44px; padding: 0 10px; border-radius: 8px;
+    border: 1.5px solid var(--border-brass); background: var(--panel-2); color: var(--text);
+    font-family: var(--font); font-weight: 700; font-size: 0.85em; cursor: pointer;
+  }
+  .title-wrap .title-note[data-expanded="false"] .note-body { display: none; }
+  .title-wrap .title-note[data-expanded="true"] { padding: 8px 12px; }
+  .title-wrap .title-note[data-expanded="true"] .note-preview { display: none; }
+  .title-wrap .title-note[data-expanded="true"] .note-head { justify-content: space-between; margin-bottom: 4px; }
+  .title-wrap .credit { margin: auto auto 0; max-width: 460px; font-size: 0.74em; line-height: 1.28; }
+  .title-wrap .title-note + .credit { margin-top: 4px; }
 }
 #modal:has(.sheet.catch) { background: rgba(8, 18, 28, 0.55); backdrop-filter: blur(5px) saturate(1.1); }
 .sheet.catch { max-width: 680px; }
@@ -507,8 +542,21 @@ body:not(.scene-fish) .btn-uw { display: none; }
   .title-wrap .menu > [data-act="go"][data-to="campaign"] { grid-column: 1 / -1; }
   .title-wrap .menu .row { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0; }
   .title-wrap .menu .row .btn { min-height: 44px; padding: 6px 6px; font-size: 0.86em; white-space: nowrap; }
-  .title-wrap .note { grid-column: 1 / -1; grid-row: 5; max-width: 520px; justify-self: start; margin: 6px 0 0; padding: 6px 10px; font-size: 0.8em; }
+  .title-wrap .note { grid-column: 1 / -1; grid-row: 5; max-width: 520px; justify-self: start; margin: 6px 0 0; padding: 4px 8px 4px 10px; font-size: 0.8em; }
   .title-wrap .note p { margin: 2px 0; }
+  .title-wrap .title-note .note-head { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+  .title-wrap .title-note .note-head h3 { margin: 0; flex: none; white-space: nowrap; font-size: 0.92em; }
+  .title-wrap .title-note .note-preview { display: block; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+  .title-wrap .title-note .note-toggle {
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+    min-width: 48px; min-height: 44px; padding: 0 10px; border-radius: 8px;
+    border: 1.5px solid var(--border-brass); background: var(--panel-2); color: var(--text);
+    font-family: var(--font); font-weight: 700; font-size: 0.86em; cursor: pointer;
+  }
+  .title-wrap .title-note[data-expanded="false"] .note-body { display: none; }
+  .title-wrap .title-note[data-expanded="true"] { padding: 6px 10px; }
+  .title-wrap .title-note[data-expanded="true"] .note-preview { display: none; }
+  .title-wrap .title-note[data-expanded="true"] .note-head { justify-content: space-between; margin-bottom: 2px; }
 
   /* 220px right-rail fishing cockpit preserving >= 300px vertical casting water */
   #fishbar {

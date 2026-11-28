@@ -151,8 +151,9 @@ function cover(ctx, img, w, h, t = 0, reduced = true, ax = 0.5, ay = 0.5) {
 
 // Title backdrop: the painted key art (wide or tall by screen shape) with drifting glitter; else the vector scene.
 export function drawTitle(ctx, w, h, t, reduced) {
-  const art = h > w * 1.1 ? SCENES['title-tall'] || SCENES['title-wide'] : SCENES['title-wide'];
-  if (cover(ctx, art, w, h, t, reduced, h > w * 1.1 ? 0.72 : 0.5, 0.6)) {
+  const portrait = h > w * 1.1;
+  const art = portrait ? SCENES['title-tall'] || SCENES['title-wide'] : SCENES['title-wide'];
+  if (cover(ctx, art, w, h, t, reduced, portrait ? 0.58 : 0.5, portrait ? 0.56 : 0.6)) {
     const v = ctx.createLinearGradient(0, 0, 0, h); v.addColorStop(0, 'rgba(14,34,51,0.15)'); v.addColorStop(0.55, 'rgba(14,34,51,0)'); v.addColorStop(1, 'rgba(14,34,51,0.35)');
     ctx.fillStyle = v; ctx.fillRect(0, 0, w, h); return;
   }

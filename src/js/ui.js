@@ -81,6 +81,10 @@ function noteHTML(n) {
   if (!n) return '';
   return `<aside class="note"><h3>${uiSvg('anchor', 16)} Dock Note</h3><p class="q">${esc(n.q)} <b>${esc(n.a)}.</b></p><p>${esc(n.text)}</p><p class="src">Source: ${esc(n.source)}${n.claim ? ' <span class="badge">claim</span>' : ''}</p></aside>`;
 }
+function titleNoteHTML(n) {
+  if (!n) return '';
+  return `<aside class="note title-note" data-expanded="false"><div class="note-head"><h3>${uiSvg('anchor', 16)} Dock Note</h3><span class="note-preview">${esc(n.q)} <b>${esc(n.a)}.</b></span><button type="button" class="note-toggle" data-act="toggleTitleNote" aria-expanded="false" aria-label="Read full Dock Note">Read</button></div><div class="note-body"><p class="q">${esc(n.q)} <b>${esc(n.a)}.</b></p><p>${esc(n.text)}</p><p class="src">Source: ${esc(n.source)}${n.claim ? ' <span class="badge">claim</span>' : ''}</p></div></aside>`;
+}
 function aboutFactsCard() {
   return `<section class="card about-facts"><h3>About Facts &amp; Estimates</h3>
     <p><b>Real Hot Springs &amp; Arkansas facts:</b> lake sizes, dam history, climate normals, species lists, statewide limits, state records and Dock Notes come from the project's research files and audited trivia bank.</p>
@@ -136,7 +140,7 @@ R.title = () => {
       <div class="row"><button class="btn ghost" data-act="go" data-to="journal">Journal</button><button class="btn ghost" data-act="go" data-to="help">How to Play</button><button class="btn ghost" data-act="go" data-to="settings">Settings</button></div>
     </nav>
     ${saveNotice ? `<p class="save-notice" role="status">${saveNotice}</p>` : ''}
-    ${noteHTML(n)}
+    ${titleNoteHTML(n)}
     <p class="credit">Hot Springs Games · MIT · Facts from the project's research files; spots, ramps, rules, purses, anglers and estimates are game fiction. Species plates, title, weigh-in and dam art were generated with AI image tools.</p>
   </div>`;
 };

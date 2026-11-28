@@ -850,4 +850,107 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'Results .page.res pavilion reveal and portrait Title angler framing with compact expandable Dock Note (W5-S3-05)',
+    async run(t) {
+      // 1. Title screen framing
+      await t.game('setState', { settings: { theme: 'light' } });
+      await t.game('scene', 'title');
+      await t.waitFrames(2);
+      if (t.viewport === 'mobile') {
+        const pTitle = await t.page.evaluate(() => {
+          const menu = document.querySelector('#scene-title .menu').getBoundingClientRect();
+          const note = document.querySelector('#scene-title .title-note');
+          const nr = note.getBoundingClientRect();
+          const tog = note.querySelector('.note-toggle');
+          const tr = tog.getBoundingClientRect();
+          const bodyDisp = getComputedStyle(note.querySelector('.note-body')).display;
+          return {
+            menuBottom: Math.round(menu.bottom),
+            noteTop: Math.round(nr.top),
+            noteH: Math.round(nr.height),
+            openGap: Math.round(nr.top - menu.bottom),
+            expanded: note.dataset.expanded,
+            bodyDisp,
+            togW: Math.round(tr.width),
+            togH: Math.round(tr.height),
+            notesCount: Object.keys(window.__game.getState().profile.journal.notes).length,
+          };
+        });
+        t.equal([pTitle.expanded, pTitle.bodyDisp], ['false', 'none'], 'portrait Title Dock Note starts collapsed');
+        t.expect(pTitle.noteH <= 64, `collapsed portrait Dock Note stays compact single-line (${pTitle.noteH}px <= 64px)`);
+        t.expect(pTitle.openGap >= 220, `portrait Title leaves wide open golden-water band for painted bass boat & angler (${pTitle.openGap}px between menu ${pTitle.menuBottom} and note ${pTitle.noteTop})`);
+        t.expect(pTitle.togW >= 44 && pTitle.togH >= 44, `Dock Note Read toggle >= 44px (${pTitle.togW}x${pTitle.togH})`);
+        await t.shot('01d-title-portrait-framing');
+
+        // Tap Read -> expands in-place without burning a Dock Note; tap Hide -> collapses cleanly
+        await t.page.locator('#scene-title .note-toggle').click();
+        const expanded = await t.page.evaluate(() => {
+          const note = document.querySelector('#scene-title .title-note');
+          return {
+            expanded: note.dataset.expanded,
+            aria: note.querySelector('.note-toggle').getAttribute('aria-expanded'),
+            bodyDisp: getComputedStyle(note.querySelector('.note-body')).display,
+            h: Math.round(note.getBoundingClientRect().height),
+            notesCount: Object.keys(window.__game.getState().profile.journal.notes).length,
+          };
+        });
+        t.equal([expanded.expanded, expanded.aria, expanded.notesCount], ['true', 'true', pTitle.notesCount], 'tapping Read expands Dock Note in-place without burning notes');
+        t.expect(expanded.bodyDisp !== 'none' && expanded.h > pTitle.noteH + 30, `expanded Dock Note reveals full body (${expanded.h}px > ${pTitle.noteH}px)`);
+        await t.page.locator('#scene-title .note-toggle').click();
+        t.equal(await t.page.locator('#scene-title .title-note').getAttribute('data-expanded'), 'false', 'tapping Hide collapses Dock Note cleanly');
+
+        // Portrait tablet (768x1024) keeps painted angler band unobstructed
+        const orig = t.page.viewportSize();
+        try {
+          await t.page.setViewportSize({ width: 768, height: 1024 });
+          await t.waitFrames(3);
+          const tabGap = await t.page.evaluate(() => {
+            const m = document.querySelector('#scene-title .menu').getBoundingClientRect();
+            const n = document.querySelector('#scene-title .title-note').getBoundingClientRect();
+            return { gap: Math.round(n.top - m.bottom), noteH: Math.round(n.height) };
+          });
+          t.expect(tabGap.gap >= 260 && tabGap.noteH <= 64, `portrait tablet (768x1024) preserves open angler framing (${JSON.stringify(tabGap)})`);
+          await t.shot('01e-title-tablet-portrait');
+        } finally {
+          await t.page.setViewportSize(orig);
+          await t.waitFrames(2);
+        }
+      } else {
+        const dTitle = await t.page.evaluate(() => {
+          const note = document.querySelector('#scene-title .title-note');
+          return {
+            bodyDisp: getComputedStyle(note.querySelector('.note-body')).display,
+            togDisp: getComputedStyle(note.querySelector('.note-toggle')).display,
+          };
+        });
+        t.equal([dTitle.bodyDisp !== 'none', dTitle.togDisp], [true, 'none'], 'desktop wide Title displays full Dock Note without toggle chrome');
+      }
+
+      // 2. Results .page.res hugs content (min-height: auto) revealing painted dusk pavilion below
+      await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 91 });
+      await t.game('act', 'keepFish', { sp: 'largemouth', w: 3.5 });
+      await t.game('act', 'endDay');
+      await t.game('act', 'finishAnim');
+      await t.page.locator('[data-act="finish"]').click();
+      await waitFor(t, (q) => q.scene === 'results', 2000, 'results open');
+      const resBox = await t.page.evaluate(() => {
+        const el = document.querySelector('#scene-results .page.res');
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return {
+          minH: cs.minHeight,
+          marginTop: parseFloat(cs.marginTop),
+          marginBottom: parseFloat(cs.marginBottom),
+          h: Math.round(r.height),
+          bottom: Math.round(r.bottom),
+          vh: window.innerHeight,
+        };
+      });
+      t.expect(resBox.minH === 'auto' || resBox.minH === '0px', `.page.res overrides min-height: 100% (got ${resBox.minH})`);
+      t.equal([resBox.marginTop, resBox.marginBottom], [24, 32], '.page.res applies 24px top / 32px bottom margin');
+      t.expect(resBox.bottom < resBox.vh - 100, `.page.res hugs content and reveals painted dusk pavilion below (bottom=${resBox.bottom} < vh=${resBox.vh})`);
+      await t.shot('31c-results-pavilion-framing');
+    },
+  },
 ];
