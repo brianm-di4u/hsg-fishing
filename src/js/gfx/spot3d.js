@@ -1436,10 +1436,13 @@ export function renderSpot3D(o) {
   const windupHz = fightArch ? (fightArch.windupHz || 26) : 26;
   const fightMassK = inFight ? clamp(((F.fight.w || 2) - 1) / 11, 0, 1) : 0;
   const surgeAmp = inFight ? lerp(0.045, 0.095, fightMassK) : 0;
+  // tremor runs at windupHz * 2 rad/s, i.e. windupHz / PI Hz (about 3.8-12 Hz, below the 30 Hz Nyquist limit at 60 fps)
+  const surgeOmega = windupHz * 2.0;
   s.lastWindupHz = windupHz;
+  s.lastSurgeHz = surgeOmega / (2 * Math.PI);
   s.lastSurgeAmp = Math.round(surgeAmp * 10000) / 10000;
   const surgeShake = (inFight && !o.reduced)
-    ? (F.fight.surge > 0 ? Math.sin(s.animTime * windupHz * 2.0) * surgeAmp : F.fight.surgeWindup > 0 ? Math.sin(s.animTime * windupHz * 2.0) * 0.062 : 0)
+    ? (F.fight.surge > 0 ? Math.sin(s.animTime * surgeOmega) * surgeAmp : F.fight.surgeWindup > 0 ? Math.sin(s.animTime * surgeOmega) * 0.062 : 0)
     : 0;
   const rs = s.rodSockets;
   rs.rodYaw = s.rodYaw; rs.rodRoll = s.rodRoll; rs.basePitch = s.basePitch; rs.flexExp = flexExp;
@@ -1683,10 +1686,10 @@ export function renderSpot3D(o) {
       fm.position.set(X, yy, Z);
       if (jumping) {
         const k = fishLen(fi.sp, fi.w) * 1.35;
-        // Velocity-coupled launch/plunge stretch (+8% X / -4% Y at launch & plunge, neutral 1.0 at apex hang; W4-S1-03 / WF-4 §1.C)
+        // Velocity-coupled launch/plunge stretch (+-12%: +12% X / -12% Y at full launch & plunge speed, neutral 1.0 at apex hang; W4-S1-03 / WF-4 §1.C)
         const velK = o.reduced ? 0 : clamp(Math.abs(1 - 2 * uG), 0, 1);
-        const stretchX = 1 + 0.08 * velK;
-        const stretchY = 1 - 0.04 * velK;
+        const stretchX = 1 + 0.12 * velK;
+        const stretchY = 1 - 0.12 * velK;
         fm.scale.set(k * stretchX, k * stretchY, k);
         s.jumpStretch[0] = Math.round(stretchX * 1000) / 1000;
         s.jumpStretch[1] = Math.round(stretchY * 1000) / 1000;
@@ -2493,7 +2496,7 @@ export function spotDebug() {
       handleRotX: S3.rod.userData.handle ? Math.round(S3.rod.userData.handle.rotation.x * 1000) / 1000 : 0,
       landedLift: Math.round(clamp((S3.landedT || 0) / 0.35, 0, 1) * 1000) / 1000,
       windupHz: S3.lastWindupHz || 26,
-      surgeFreqHz: S3.lastWindupHz || 26,
+      surgeFreqHz: S3.lastSurgeHz || 26 / Math.PI, // real tremor frequency in Hz (windupHz / PI), unrounded so tests can rebuild the waveform
       surgeAmp: S3.lastSurgeAmp || 0,
       hookLockActive: !!S3.lastHookLockActive,
       hookLockT: Math.round((S3.hookLockT || 0) * 1000) / 1000,

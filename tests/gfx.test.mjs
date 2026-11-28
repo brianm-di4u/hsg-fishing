@@ -2019,6 +2019,11 @@ export const tests = [
       t.expect(fLaunch.jumpStretch[0] > 1.05 && fLaunch.jumpStretch[1] < 0.98, `jump launch applies velocity stretch (${JSON.stringify(fLaunch.jumpStretch)})`);
       t.expect(Math.abs(fApex.jumpStretch[0] - 1) < 0.015 && Math.abs(fApex.jumpStretch[1] - 1) < 0.015, `jump apex hangs at neutral 1.0 scale (${JSON.stringify(fApex.jumpStretch)})`);
       t.expect(fPlunge.jumpStretch[0] > 1.05 && fPlunge.jumpStretch[1] < 0.98, `jump plunge re-engages velocity stretch (${JSON.stringify(fPlunge.jumpStretch)})`);
+      // full launch speed (jump=0.699 -> u~0.001, velK~0.994) reaches the +-12% stretch (follow-up: was +8% / -4%)
+      await t.game('setState', { fish: { fight: { jump: 0.699 } } });
+      await t.waitFrames(2);
+      const fFull = (await t.state()).gfx.fish3d;
+      t.expect(Math.abs(fFull.jumpStretch[0] - 1.12) <= 0.005 && Math.abs(fFull.jumpStretch[1] - 0.88) <= 0.005, `jump launch at full speed stretches +-12% (${JSON.stringify(fFull.jumpStretch)} ~ [1.12, 0.88])`);
       // Reduced motion disables jump squash/stretch cleanly
       await t.game('setState', { settings: { motion: 'reduced' }, fish: { fight: { jump: 0.665 } } });
       await t.waitFrames(2);
@@ -2035,7 +2040,27 @@ export const tests = [
       const sCat = await t.state();
       t.expect(sBg.gfx.spot.rod.sockets.flexExp >= 2.34 && sCat.gfx.spot.rod.sockets.flexExp <= 1.56, `rod flexExp scales dynamically by fish weight (${sBg.gfx.spot.rod.sockets.flexExp} -> ${sCat.gfx.spot.rod.sockets.flexExp})`);
       t.expect(sCat.gfx.spot.rod.buttOff[1] < sBg.gfx.spot.rod.buttOff[1] - 0.02 && sCat.gfx.spot.rod.buttOff[2] > sBg.gfx.spot.rod.buttOff[2] + 0.03, `heavy fish pulls rodButt inward/down toward CoG (${JSON.stringify(sBg.gfx.spot.rod.buttOff)} -> ${JSON.stringify(sCat.gfx.spot.rod.buttOff)})`);
-      t.equal([sBg.gfx.spot.rod.surgeFreqHz, sCat.gfx.spot.rod.surgeFreqHz], [38, 12], 'active surge drives archetype tremor cadence (38 Hz panfish vs 12 Hz bulldog)');
+      t.equal([sBg.gfx.spot.rod.windupHz, sCat.gfx.spot.rod.windupHz], [38, 12], 'active surge picks the archetype windup constant (38 panfish vs 12 bulldog)');
+      // follow-up: surgeFreqHz must be the real tremor frequency. Rebuild the rod's surge-shake socket from
+      // amp * sin(2*PI * surgeFreqHz * animTime) over several live frames; a mislabelled frequency cannot match.
+      const tremorFit = async () => {
+        const pts = [];
+        for (let i = 0; i < 6; i++) {
+          await t.waitFrames(1);
+          const q = (await t.state()).gfx.spot;
+          pts.push({ at: q.animTime, shake: q.rod.sockets.surgeShake, amp: q.rod.surgeAmp, hz: q.rod.surgeFreqHz });
+        }
+        const err = Math.max(...pts.map((p) => Math.abs(p.shake - p.amp * Math.sin(2 * Math.PI * p.hz * p.at))));
+        return { hz: pts[pts.length - 1].hz, distinct: new Set(pts.map((p) => p.at)).size, maxShake: Math.max(...pts.map((p) => Math.abs(p.shake))), err: Math.round(err * 100000) / 100000 };
+      };
+      const fitCat = await tremorFit();
+      await t.game('setState', { fish: { fight: { sp: 'bluegill', w: 0.4, tension: 0.65, surge: 0.8, surgeWindup: 0, jump: 0 } } });
+      await t.waitFrames(3);
+      const fitBg = await tremorFit();
+      t.expect(Math.abs(fitBg.hz - 38 / Math.PI) < 0.01 && Math.abs(fitCat.hz - 12 / Math.PI) < 0.01, `surgeFreqHz reports the real tremor frequency, windupHz/PI (panfish ${fitBg.hz.toFixed(2)} Hz, bulldog ${fitCat.hz.toFixed(2)} Hz)`);
+      for (const [nm, f] of [['panfish', fitBg], ['bulldog', fitCat]]) {
+        t.expect(f.distinct >= 4 && f.maxShake > 0.005 && f.err <= 0.0015, `${nm} surge tremor matches amp*sin(2*PI*${f.hz.toFixed(2)} Hz*animTime) over ${f.distinct} frames (max err ${f.err}, max |shake| ${f.maxShake})`);
+      }
       t.expect(sCat.gfx.spot.rod.surgeAmp > sBg.gfx.spot.rod.surgeAmp + 0.03, `active surge tremor amplitude scales with mass (${sBg.gfx.spot.rod.surgeAmp} -> ${sCat.gfx.spot.rod.surgeAmp})`);
       t.expect(sBg.gfx.fish3d.uniforms.uFreq === 15.5 && sCat.gfx.fish3d.uniforms.uFreq === 6.2 && sBg.gfx.fish3d.uniforms.uAmp === 0.07 && sCat.gfx.fish3d.uniforms.uAmp === 0.13, `fish shader uFreq/uAmp/uHeadLock differentiate panfish vs bottom_bulldog`);
       await t.game('resume');
