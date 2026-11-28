@@ -271,9 +271,9 @@ legend { font-weight: 800; margin-bottom: 6px; }
 .btn.steer { flex-direction: row; gap: 6px; min-height: 48px; min-width: 48px; padding: 8px 10px; touch-action: none; user-select: none; -webkit-user-select: none; background: var(--bg-glass); color: #F6F3EC; border: 1.5px solid var(--border-brass); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); font-size: 0.95em; }
 .btn.steer.active { background: #1E4E79; color: #F6F3EC; border-color: #F2A541; }
 .btn.action { min-height: 68px; min-width: 120px; background: var(--primary); color: var(--on-primary); border: 1.5px solid var(--border-brass); font-size: 1.08em; touch-action: none; user-select: none; -webkit-user-select: none; }
-.btn.action.ph-bite { background: var(--strike-coral); color: #14283A; border-color: #14283A; animation: bite-ring 0.32s var(--ease-detent) infinite alternate; }
-.btn.action.ph-snag { background: var(--strike-danger); color: #FFFFFF; border-color: var(--alert-gold); }
-.btn.action.ph-snag-pop { animation: bite-ring 0.32s var(--ease-detent) infinite alternate; }
+.btn.action.ph-bite { background: var(--strike-coral); color: #14283A; border-color: #14283A; animation: bite-ring 0.32s var(--ease-detent) infinite alternate; transition: transform var(--t-press) var(--ease-detent); }
+.btn.action.ph-snag { background: var(--strike-danger); color: #FFFFFF; border-color: var(--alert-gold); transition: transform var(--t-press) var(--ease-detent); }
+.btn.action.ph-snag-pop { animation: bite-ring 0.32s var(--ease-detent) infinite alternate; transition: transform var(--t-press) var(--ease-detent); }
 @keyframes bite-ring {
   from { transform: scale(1); box-shadow: 0 0 0 2px #14283A, 0 0 0 4px rgba(232, 93, 74, 0.7); }
   to { transform: scale(1.03); box-shadow: 0 0 0 2px #14283A, 0 0 0 7px rgba(232, 93, 74, 0.95); }
