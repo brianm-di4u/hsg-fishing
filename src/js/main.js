@@ -1050,7 +1050,7 @@ function doEndDay() {
 function advanceWeigh() {
   const S = G.S, wi = ui.UI.wi, res = S.event.results[S.event.day - 1];
   wi.step++;
-  if (wi.step <= res.player.fish.length) sfx.tick();
+  if (wi.step <= res.player.fish.length) sfx.tick({ step: wi.step });
   else if (wi.step === res.player.fish.length + 1) sfx.fanfare();
   else { wi.done = true; wi.step = 99; const st2 = TIERS[S.event.tier].free ? null : game.standings(); if (st2 && st2.me.rank <= 3) sfx.cheer(); }
   ui.patchWeighin(false); if (wi.done) ui.focusScene();
@@ -1070,31 +1070,43 @@ function haptic(pattern) {
 game.bus.on((type, d) => {
   const S = G.S;
   switch (type) {
-    case 'cast': sfx.cast(); break;
-    case 'splash': sfx.plop(); addRipple(d.x, d.y); splash3D(d.x, d.y, false, S.ui.reduced); break;
-    case 'bite': sfx.bite(); ui.announce('Bite! Set the hook.'); haptic(40); break;
-    case 'hooked': sfx.hook(); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'hook', S.ui.reduced); } haptic([30, 20, 50]); ui.announce(`Fish on! Keep the tension in the good zone.`); break;
-    case 'surgeWindup': sfx.surgeWindup(); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'surge', S.ui.reduced); } break;
-    case 'lastRun': ui.announce('Boat-side last run! Ease off the reel.'); break;
-    case 'softMouth': ui.announce('Soft mouth! Ease off to keep crappie hooked.'); break;
-    case 'jumpWindup': sfx.jumpWindup(); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'jump', S.ui.reduced); } break;
-    case 'jump': sfx.splash(); haptic([35]); { const F = S.fish; if (F && F.fight) { addRipple(F.fight.x, F.fight.y, true); const [x, y] = [L.R.x + F.fight.x * L.R.w, L.R.y + F.fight.y * L.R.h]; if (!S.ui.reduced) for (let i = 0; i < 14; i++) FX.drops.push({ x, y, vx: (Math.random() - 0.5) * 220, vy: -Math.random() * 260, t: 0 }); } ui.announce('It jumped! Ease off but stay tight.'); } break;
-    case 'lost': sfx[d === 'snap' ? 'snap' : 'lost'](); if (d === 'snap') haptic([60, 30, 80]); break;
-    case 'spoolWarn': sfx.warn(); ui.announce('Low line! Almost spooled.'); break;
+    case 'castSweetSpot': sfx.castSweetSpot(d); break;
+    case 'cast': sfx.cast(d); break;
+    case 'splash': sfx.plop(d); addRipple(d.x, d.y); splash3D(d.x, d.y, false, S.ui.reduced); break;
+    case 'twitch': sfx.twitch(d); break;
+    case 'bite': sfx.bite(d); ui.announce('Bite! Set the hook.'); haptic(40); break;
+    case 'missed': sfx.missed(); break;
+    case 'hooked': sfx.hook(d); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'hook', S.ui.reduced); } haptic([30, 20, 50]); ui.announce(`Fish on! Keep the tension in the good zone.`); break;
+    case 'surgeWindup': sfx.surgeWindup(d); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'surge', S.ui.reduced); } break;
+    case 'lastRun': sfx.lastRun(d); ui.announce('Boat-side last run! Ease off the reel.'); break;
+    case 'softMouth': sfx.softMouth(d); ui.announce('Soft mouth! Ease off to keep crappie hooked.'); break;
+    case 'jumpWindup': sfx.jumpWindup(d); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'jump', S.ui.reduced); } break;
+    case 'jump': sfx.splash(d); haptic([35]); { const F = S.fish; if (F && F.fight) { addRipple(F.fight.x, F.fight.y, true); const [x, y] = [L.R.x + F.fight.x * L.R.w, L.R.y + F.fight.y * L.R.h]; if (!S.ui.reduced) for (let i = 0; i < 14; i++) FX.drops.push({ x, y, vx: (Math.random() - 0.5) * 220, vy: -Math.random() * 260, t: 0 }); } ui.announce('It jumped! Ease off but stay tight.'); } break;
+    case 'lost': sfx[d === 'snap' || d === 'spooled' ? 'snap' : 'lost'](); if (d === 'snap') haptic([60, 30, 80]); break;
+    case 'spoolWarn': sfx.spoolWarn(d); ui.announce('Low line! Almost spooled.'); break;
     case 'landed':
       if (S.scene !== 'fish' || !S.fish || S.fish.phase !== 'landed') break;
-      sfx.catch(); haptic([25, 40, 45]); clearCatchTimer();
+      sfx.catch(d); haptic([25, 40, 45]); clearCatchTimer();
       st.catchT = setTimeout(() => { st.catchT = 0; if (G.S.scene === 'fish' && !G.S.ui.modal && G.S.fish && G.S.fish.phase === 'landed') ui.catchCard(d); }, S.ui.reduced ? 0 : 350);
       ui.announcePolite(`Landed a ${SPECIES[d.sp].name}, ${fmtW(d.w)}.`);
       break;
-    case 'snag': sfx.hook(); ui.announce('Snagged! Tap or press Space to pop free.'); haptic(35); break;
-    case 'snagPop': sfx.plop(); if (S.fish && S.fish.lureP) { addRipple(S.fish.lureP.x, S.fish.lureP.y); splash3D(S.fish.lureP.x, S.fish.lureP.y, false, S.ui.reduced); } ui.announcePolite('Popped free! 1 minute.'); break;
-    case 'snagMiss': sfx.lost(); ui.announcePolite('Untangled snag. 4 minutes.'); break;
+    case 'resolved':
+      if (d && d.cull) sfx.livewellCull(d);
+      else if (d && d.kept) sfx.livewellKeep(d);
+      else sfx.livewellRelease(d);
+      break;
+    case 'foul': sfx.foul(); break;
+    case 'back': sfx.back(); break;
+    case 'snag': sfx.snag(d); ui.announce('Snagged! Tap or press Space to pop free.'); haptic(35); break;
+    case 'snagPop': sfx.snagPop(d); if (S.fish && S.fish.lureP) { addRipple(S.fish.lureP.x, S.fish.lureP.y); splash3D(S.fish.lureP.x, S.fish.lureP.y, false, S.ui.reduced); } ui.announcePolite('Popped free! 1 minute.'); break;
+    case 'snagMiss': sfx.snagMiss(d); ui.announcePolite('Untangled snag. 4 minutes.'); break;
     case 'say': ui.status(d); break;
-    case 'partner': { const msg = `${S.event.partner.name} boated a ${fmtW(d.fish.w, S.settings.units)} ${SPECIES[d.fish.sp].name.toLowerCase()}${d.res.ok ? '' : ' (released: yours are bigger)'}.`; ui.toast(msg); ui.announcePolite(msg); break; }
-    case 'reveal': { const msg = `Sonar: ${d.length === 1 ? 'a brush pile' : d.length + ' brush piles'} marked on your map.`; ui.toast(msg); ui.announcePolite(msg); break; }
+    case 'partner': { sfx.partner(d); const msg = `${S.event.partner.name} boated a ${fmtW(d.fish.w, S.settings.units)} ${SPECIES[d.fish.sp].name.toLowerCase()}${d.res.ok ? '' : ' (released: yours are bigger)'}.`; ui.toast(msg); ui.announcePolite(msg); break; }
+    case 'scan': sfx.scan(d); if (d && d.found && d.found.length) sfx.reveal(d.found); break;
+    case 'reveal': { sfx.reveal(d); const msg = `Sonar: ${d.length === 1 ? 'a brush pile' : d.length + ' brush piles'} marked on your map.`; ui.toast(msg); ui.announcePolite(msg); break; }
     case 'midday': {
       if (!d) break;
+      sfx.midday(d);
       const u = S.settings.units;
       const msg = d.isDay2
         ? `Midday Dock Report: Day 1 leader at ${fmtW(d.day1Leader, u)}; top-${d.cutRank} cut ~${fmtW(d.cutTarget, u)}. Your 2-day total: ${fmtW(d.liveTotal, u)}.`
@@ -1106,6 +1118,7 @@ game.bus.on((type, d) => {
       break;
     }
     case 'finalHour': {
+      sfx.midday(d);
       const msg = `Final hour: ${d.left} min until check-in (${Math.max(0, d.slack)} min to spare after the run home).`;
       ui.toast(msg, 3500);
       ui.announcePolite(msg);
@@ -1126,10 +1139,10 @@ game.bus.on((type, d) => {
       break;
     }
     case 'generation': sfx.siren(); game.journalEvent('generation'); if (S.scene === 'fish') { forceResolveLanded(); S.fish = null; goScene('map'); } ui.toast('Siren! Carpenter Dam is generating: leave the tailrace.', 4000); ui.announce(EVENT_TEXT.generation); break;
-    case 'jelly': ui.toast('A harmless freshwater jellyfish drifts past (journal).', 3500); break;
-    case 'lights': ui.toast('Garvan Holiday Lights glow across the water (journal).', 3500); break;
+    case 'jelly': sfx.shimmer(); ui.toast('A harmless freshwater jellyfish drifts past (journal).', 3500); break;
+    case 'lights': sfx.shimmer(); ui.toast('Garvan Holiday Lights glow across the water (journal).', 3500); break;
     case 'timeup': if (!st.suppressTimeup && S.scene === 'fish' && S.fish && ['aim', 'back', 'lost', 'snag'].includes(S.fish.phase) && !S.ui.modal) afterAction(); break;
-    case 'arrived': if (S.day.eagle && S.day.eagle.spot === d.id) { game.journalEvent('eagle'); ui.toast('A bald eagle circles here: baitfish below.'); } break;
+    case 'arrived': if (S.day.eagle && S.day.eagle.spot === d.id) { sfx.eagle(); game.journalEvent('eagle'); ui.toast('A bald eagle circles here: baitfish below.'); } break;
     default: break;
   }
   if (['bite', 'hooked', 'ready', 'cast', 'splash', 'back', 'resolved', 'twitch', 'snag', 'snagPop', 'snagMiss'].includes(type)) { statusHint(); ui.renderFishbar(); }
@@ -1263,8 +1276,8 @@ function playUiCue(a, ds = {}) {
       break;
     case 'quit': case 'confirmQuit': case 'closeCard':
       sfx.uiDeny(); break;
-    case 'buy': case 'stock': case 'fishHere':
-      // Outcome-specific cues (brass/cedar on success, damped cedar denial thud on blocked/unaffordable) fired inside doAct
+    case 'buy': case 'stock': case 'fishHere': case 'scan': case 'keep': case 'release':
+      // Outcome- and event-specific cues fired inside doAct / game.bus (scan, reveal, livewellKeep/Cull/Release, shopBuy/uiDeny)
       break;
     default:
       sfx.uiCedar(); break;
@@ -1380,8 +1393,8 @@ function doAct(a, ds = {}) {
     case 'nextDay': game.nextDay(); ui.UI.wi = null; goScene('briefing'); break;
     case 'finish': { const o = game.finishEvent(); goScene('results'); if (o.champion || o.rank === 1) sfx.cheer(); if (o.stockChoice) stockModal(); break; }
     case 'again': { const E = S.event; newGame({ mode: E.kind, lake: E.lake, month: E.month, tier: E.tier }); break; }
-    case 'buy': if (game.buy(ds.id)) { sfx.uiBrass(); ui.toast('Bought!'); } else sfx.uiDeny(); ui.patchShop(); break;
-    case 'stock': if (ds.v === 'yes') sfx.uiBrass(); else sfx.uiCedar(); game.stock(ds.v === 'yes'); ui.closeModal(false); ui.renderScene(); ui.focusScene(); ui.toast(ds.v === 'yes' ? 'Thanks: more stripers for Lake Ouachita.' : 'You kept the money.'); break;
+    case 'buy': if (game.buy(ds.id)) { sfx.shopBuy(); ui.toast('Bought!'); } else sfx.uiDeny(); ui.patchShop(); break;
+    case 'stock': if (ds.v === 'yes') sfx.shopBuy(); else sfx.uiCedar(); game.stock(ds.v === 'yes'); ui.closeModal(false); ui.renderScene(); ui.focusScene(); ui.toast(ds.v === 'yes' ? 'Thanks: more stripers for Lake Ouachita.' : 'You kept the money.'); break;
     case 'jtab': ui.UI.journalTab = ds.v; ui.patchJournal(); break;
     case 'set': {
       const s = S.settings; const k = ds.k;

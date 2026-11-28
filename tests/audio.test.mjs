@@ -266,4 +266,135 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: '29+ wired gameplay, world, livewell, shop, and weigh-in audio cues with zero silent/collapsed events (W4-S4-02)',
+    async run(t) {
+      await quick(t, { lake: 'ouachita', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 73 });
+      // 1. Scan fires distinct sonar ping (`scan`)
+      await t.page.locator('#mapbar [data-act="scan"]').click();
+      let s = await waitFor(t, (q) => q.audio && q.audio.created && q.audio.state === 'running', 3000, 'AudioContext running');
+      t.expect((s.audio.cueCounts.scan || 0) >= 1, `scan button fires distinct sonar ping (${JSON.stringify(s.audio.cueCounts)})`);
+
+      // 2. Fishing core loop cues: castSweetSpot, cast, plop, twitch (topwater & subsurface), missed, snag/snagPop/snagMiss, foul, back
+      await fishAt(t, 'o-milfoil');
+      await t.game('pause');
+      // castSweetSpot: charge past ringAt < 0.15 (half period ~ 0.55 s = 33 steps)
+      await t.game('act', 'charge', 0.5, 0.4, 0);
+      await t.game('step', 40);
+      s = await t.state();
+      t.expect((s.audio.cueCounts.castSweetSpot || 0) >= 1, `cast charge crossing sweet spot fires castSweetSpot (${s.audio.cueCounts.castSweetSpot})`);
+      await t.game('setState', { fish: { charge: null } });
+
+      // Cast + plop + topwater twitch
+      await t.game('act', 'lure', 'popper');
+      await castTo(t, 0.5, 0.35);
+      await t.game('act', 'setHook'); // twitch topwater popper
+      s = await t.state();
+      t.expect((s.audio.cueCounts.cast || 0) >= 1 && (s.audio.cueCounts.plop || 0) >= 1 && (s.audio.cueCounts.twitch || 0) >= 1,
+        `cast, plop, and topwater twitch all fire (${JSON.stringify(s.audio.cueCounts)})`);
+
+      // Subsurface twitch + grass foul + missed bite
+      await t.game('setState', { fish: { phase: 'aim', lureP: null } });
+      await t.game('act', 'lure', 'crankS');
+      await castTo(t, 0.5, 0.4);
+      const twBefore = (await t.state()).audio.cueCounts.twitch || 0;
+      await t.game('act', 'setHook'); // subsurface twitch
+      const twAfter = (await t.state()).audio.cueCounts.twitch || 0;
+      t.expect(twAfter > twBefore, 'subsurface twitch fires twitch cue');
+
+      // Missed bite fires distinct `missed` cue
+      await t.game('act', 'forceBite', 'largemouth', 2.5);
+      await t.game('step', 45); // > 0.55 s bite window expires
+      s = await t.state();
+      t.expect((s.audio.cueCounts.missed || 0) >= 1, `expired bite fires distinct missed cue (${s.audio.cueCounts.missed})`);
+
+      // Snag + Pop-Free success (`snag`, `snagPop`) and Snag miss (`snagMiss`) fire distinct cues (not hook/plop/lost)
+      const hookBefore = s.audio.cueCounts.hook || 0;
+      const plopBefore = s.audio.cueCounts.plop || 0;
+      const lostBefore = s.audio.cueCounts.lost || 0;
+      await t.game('act', 'forceSnag', 'brush');
+      await t.game('act', 'popSnag');
+      await t.game('setState', { fish: { snagImmune: 0 } });
+      await t.game('act', 'forceSnag', 'dock');
+      await t.game('step', 60); // > 0.90 s snag window expires -> snagMiss
+      s = await t.state();
+      t.expect((s.audio.cueCounts.snag || 0) >= 2 && (s.audio.cueCounts.snagPop || 0) >= 1 && (s.audio.cueCounts.snagMiss || 0) >= 1,
+        `snag, snagPop, and snagMiss fire their own distinct cues (${JSON.stringify(s.audio.cueCounts)})`);
+      t.equal([s.audio.cueCounts.hook || 0, s.audio.cueCounts.plop || 0, s.audio.cueCounts.lost || 0], [hookBefore, plopBefore, lostBefore],
+        'snag/snagPop/snagMiss no longer collapse onto generic hook/plop/lost');
+
+      // Grass foul fires distinct `foul` cue
+      await t.game('setState', { fish: { phase: 'aim', lureP: null, snag: null, fouled: false, grassT: 0 } });
+      const sc = await t.game('act', 'spotScene', 'o-milfoil');
+      const gCov = sc.cover.find((c) => c.k === 'grass');
+      await castTo(t, gCov.x, gCov.y);
+      await t.game('setState', { fish: { lureP: { x: gCov.x, y: gCov.y, depth: 2 }, grassT: 0.78, fouled: false, reel: false } });
+      await t.game('step', 4);
+      s = await t.state();
+      t.expect((s.audio.cueCounts.foul || 0) >= 1, `grass-fouled treble fires distinct foul cue (${s.audio.cueCounts.foul})`);
+
+      // Lure return to boat fires distinct `back` cue
+      await t.game('setState', { fish: { lureP: { x: 0.5, y: 0.94, depth: 1 }, reel: true } });
+      await t.game('step', 3);
+      s = await t.state();
+      t.expect((s.audio.cueCounts.back || 0) >= 1, `lure return to boat fires distinct back cue (${s.audio.cueCounts.back})`);
+
+      // Fight cues: bite, hook, spoolWarn (distinct from warn), catch, livewellKeep, livewellCull, livewellRelease
+      const warnBefore = s.audio.cueCounts.warn || 0;
+      await t.game('setState', { fish: { phase: 'aim', lureP: null, fouled: false } });
+      await castTo(t, 0.5, 0.35);
+      await t.game('act', 'forceBite', 'largemouth', 4.5);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { reel: false, fight: { dist: 158, spoolWarn: false, tension: 0.75, surge: 0.5, stamina: 0.9, jumpT: 99, surgeT: 99 } } });
+      await t.game('step', 3);
+      s = await t.state();
+      t.expect((s.audio.cueCounts.spoolWarn || 0) >= 1 && (s.audio.cueCounts.warn || 0) === warnBefore,
+        `low-line spool warning fires distinct spoolWarn without collapsing onto dockside warn (${JSON.stringify(s.audio.cueCounts)})`);
+
+      // Livewell keep, release, and cull all fire distinct cues
+      await t.game('act', 'land');
+      await t.game('act', 'keep');
+      await castTo(t, 0.5, 0.35);
+      await t.game('act', 'forceBite', 'largemouth', 2.2);
+      await t.game('act', 'setHook');
+      await t.game('act', 'land');
+      await t.game('act', 'release');
+      // Fill remaining livewell slots to trigger a cull
+      for (const w of [1.8, 2.0, 2.5, 3.0]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+      await castTo(t, 0.5, 0.35);
+      await t.game('act', 'forceBite', 'largemouth', 5.5);
+      await t.game('act', 'setHook');
+      await t.game('act', 'land');
+      await t.game('act', 'keep');
+      s = await t.state();
+      t.expect((s.audio.cueCounts.catch || 0) >= 3 && (s.audio.cueCounts.livewellKeep || 0) >= 1 && (s.audio.cueCounts.livewellRelease || 0) >= 1 && (s.audio.cueCounts.livewellCull || 0) >= 1,
+        `catch + livewellKeep/Release/Cull all fire distinct cues (${JSON.stringify(s.audio.cueCounts)})`);
+
+      // World/tournament cues: midday
+      await t.game('act', 'leave');
+      await t.game('act', 'spend', 120, 'test'); // crosses midday without jumping past D.end
+      s = await t.state();
+      t.expect((s.audio.cueCounts.midday || 0) >= 1, `Midday Dock Report fires distinct midday bronze chime (${s.audio.cueCounts.midday})`);
+
+      // Verify audioList exposes >= 32 cues and EVERY cue renders cleanly at vol=1.0 with 0 clipping
+      const list = await t.game('audioList');
+      const required29 = [
+        'castSweetSpot', 'cast', 'plop', 'reel', 'twitch', 'bite', 'missed', 'hook',
+        'surgeWindup', 'jumpWindup', 'splash', 'snap', 'lost', 'snag', 'snagPop', 'snagMiss',
+        'foul', 'back', 'catch', 'livewellKeep', 'livewellCull', 'livewellRelease',
+        'scan', 'reveal', 'partner', 'midday', 'warn', 'spoolWarn', 'siren',
+        'tick', 'fanfare', 'cheer', 'eagle', 'shimmer', 'shopBuy',
+        'uiCedar', 'uiBrass', 'uiCeramic', 'uiBrush', 'uiDeny', 'drag', 'dragDanger', 'dragSlack', 'motor',
+      ];
+      for (const req of required29) {
+        t.expect(list.cues.includes(req), `audioList includes ${req}`);
+      }
+      for (const n of required29) {
+        const r = await t.game('audioRender', n, n === 'siren' || n === 'fanfare' || n === 'cheer' ? 1.5 : 0.6, false, { vol: 1.0, acc: 0.92, bank: true, kind: 'top', w: 5.0 });
+        t.expect(r && r.clippedSamples === 0 && r.peak > 0.008 && r.peak < 0.92,
+          `audioRender(${n}) clean at vol=1.0 (peak=${r && r.peak}, clipped=${r && r.clippedSamples})`);
+      }
+      await t.game('resume');
+    },
+  },
 ];

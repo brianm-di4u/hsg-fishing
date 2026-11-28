@@ -130,7 +130,7 @@ export function enterSpot(spot) {
   const lure = prev && lures.includes(prev.lure) ? prev.lure : lures[0];
   S.fish = {
     spot: spot.id, phase: 'aim', lure, color: prev ? prev.color : LURES[lure].colors[0], speed: prev ? prev.speed : 'med',
-    aim: { x: 0.5, y: 0.45 }, charge: null, lureP: null, flight: null, reel: false, rod: 0, wet: 0, stillT: 0, twitchCd: 0, grassT: 0, fouled: false,
+    aim: { x: 0.5, y: 0.45 }, charge: null, sweetPinged: false, lureP: null, flight: null, reel: false, rod: 0, wet: 0, stillT: 0, twitchCd: 0, grassT: 0, fouled: false,
     bite: null, biteGrace: null, biteGraceT: 0, flightBuf: 0, hookHoldT: 0, lostT: 0, snagMissT: 0,
     snag: null, snagImmune: 0, fight: null, catch: null, msg: null, msgT: 0, follow: null, forced: null, t: 0, lastAcc: null,
   };
@@ -210,7 +210,7 @@ export function aimAt(x, y) {
 // A real press measures the hold in wall-clock time (fair on slow frames); main.js shifts the start across pauses.
 export const CHARGE = { start: null };
 // `at` is the input event's timestamp, so a busy frame between the event and its handler doesn't shorten the hold.
-export function beginCharge(real = false, at = performance.now()) { const F = G.S.fish; if (!F || F.phase !== 'aim' || F.charge != null) return false; F.charge = 0; CHARGE.start = real ? at : null; return true; }
+export function beginCharge(real = false, at = performance.now()) { const F = G.S.fish; if (!F || F.phase !== 'aim' || F.charge != null) return false; F.charge = 0; F.sweetPinged = false; CHARGE.start = real ? at : null; return true; }
 export function releaseCharge(at = performance.now()) {
   const F = G.S.fish; if (!F || F.charge == null) return false;
   if (CHARGE.start != null) { F.charge = Math.max(0, (at - CHARGE.start) / 1000); CHARGE.start = null; }
@@ -237,7 +237,7 @@ export function cast(x, y, acc = 1) {
   if (ly < sy + 0.015) { ly = sy + 0.015; bank = true; }
   ly = clamp(ly, 0.03, 0.9);
   F.lastAcc = Math.round(acc * 100) / 100;
-  F.flight = { x0: ROD.x, y0: ROD.y, x1: lx, y1: ly, t: 0, dur: 0.45 + 0.45 * d / maxD, bank };
+  F.flight = { x0: ROD.x, y0: ROD.y, x1: lx, y1: ly, t: 0, dur: 0.45 + 0.45 * d / maxD, bank, d, acc: F.lastAcc };
   F.phase = 'flight'; F.wet = 0; F.stillT = 0; F.twitchCd = 0; F.grassT = 0; F.fouled = false; F.snag = null; F.snagImmune = 0; F.follow = null; F.reel = false; F.rod = 0;
   F.biteGrace = null; F.biteGraceT = 0; F.flightBuf = 0; F.hookHoldT = 0; F.lostT = 0; F.snagMissT = 0;
   S.day.casts++;
@@ -255,16 +255,26 @@ export function tickFish(dt) {
   if (F.snagImmune > 0) F.snagImmune = Math.max(0, F.snagImmune - dt);
   if (F.biteGraceT > 0) { F.biteGraceT = Math.max(0, F.biteGraceT - dt); if (F.biteGraceT === 0) F.biteGrace = null; }
   if (F.flightBuf > 0) F.flightBuf = Math.max(0, F.flightBuf - dt);
-  if (F.charge != null) F.charge = CHARGE.start != null ? (performance.now() - CHARGE.start) / 1000 : F.charge + dt;
+  if (F.charge != null) {
+    F.charge = CHARGE.start != null ? (performance.now() - CHARGE.start) / 1000 : F.charge + dt;
+    const rNow = ringAt(F.charge);
+    const sw = sweetSpot();
+    if (rNow < sw && !F.sweetPinged) {
+      F.sweetPinged = true;
+      bus.emit('castSweetSpot', { r: rNow, acc: 1 - rNow });
+    } else if (rNow >= sw + 0.08) {
+      F.sweetPinged = false;
+    }
+  }
   switch (F.phase) {
     case 'flight': {
       F.flight.t += dt;
       if (F.flight.t >= F.flight.dur) {
         F.lureP = { x: F.flight.x1, y: F.flight.y1, depth: 0 };
         F.phase = 'retrieve'; F.flight.done = true;
-        bus.emit('splash', F.lureP);
-        const sc = sceneFor(getLake(S.day.lake).spot(F.spot));
         const lure = LURES[F.lure];
+        bus.emit('splash', { ...F.lureP, bank: !!F.flight.bank, size: lure ? lure.size : 1.0 });
+        const sc = sceneFor(getLake(S.day.lake).spot(F.spot));
         const hit = sc.coverAt(F.lureP.x, F.lureP.y, 0.5).inC;
         if ((F.flight.bank || hit === 'dock') && !lure.weedless && G.rng.chance(0.35)) snag(F.flight.bank ? 'bank' : 'dock');
         if (F.phase === 'retrieve' && F.flightBuf > 0) { F.reel = true; F.flightBuf = 0; }
@@ -542,7 +552,7 @@ export function setHook() {
       const w = sampleWeight(G.rng, F.follow.sp, { lake: S.day.lake, month: S.day.month, lure: F.lure, color: F.color, hab: SPOT_TYPES[spot.type].hab });
       strike(F.follow.sp, w);
     }
-    bus.emit('twitch');
+    bus.emit('twitch', { kind: lure.kind, depth: p.depth, x: p.x, y: p.y });
     return false;
   }
   return false;
