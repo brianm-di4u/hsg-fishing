@@ -11,9 +11,18 @@ const DUCK_GAIN = 0.5; // -6 dB sidechain duck on ambienceBus
 
 let ac = null, master = null, graph = null, drag = null, motor = null;
 let lastGainTarget = null, gainWrites = 0, bufferAllocs = 0, duckCount = 0;
+let reelClicks = 0, lastReelPitch = 1, lastReelGain = 1;
+let motorMph = 50, motorTargetHz = 88;
+let dragStats = { pawlCount: 0, pawlQ: 7.0, pawlHz: 0, dangerCount: 0, slackCount: 0, spoolTickCount: 0, lineSingHz: 0 };
+let lastUiCue = null;
+const uiCueCounts = {};
 let suspended = false, suspendTimer = 0;
 const ambientNodes = new Set();
 export const AUDIO = { on: true, vol: 0.5, ambVol: 0.55 };
+
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const jit = (rnd, pct) => 1 + (rnd() * 2 - 1) * pct;
+const motorHzForMph = (mph = 50) => (mph >= 70 ? 108 : mph >= 60 ? 98 : 88);
 
 function seededPrng(seed = 7) {
   let s = (seed >>> 0) || 1;
@@ -282,13 +291,19 @@ function applyAmbienceGain() {
 function fadeAndStop(node, fadeSec = FADE_CONT) {
   if (!node) return;
   if (!ac) {
-    try { if (node.stop) node.stop(); else if (node.o) node.o.stop(); } catch (e) { /* already stopped */ }
+    try {
+      if (node.stop) node.stop();
+      else if (node.o) node.o.stop();
+      if (node.nodes) for (const n of node.nodes) try { n.stop(); } catch (e) { /* ignore */ }
+    } catch (e) { /* already stopped */ }
     return;
   }
   const now = ac.currentTime;
   try {
-    if (node.g) {
-      const g = node.g.gain;
+    const gains = node.gains || (node.g ? [node.g] : []);
+    for (const gn of gains) {
+      if (!gn || !gn.gain) continue;
+      const g = gn.gain;
       const cur = Math.max(MUTE_GAIN, g.value || MUTE_GAIN);
       if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(now);
       else g.cancelScheduledValues(now);
@@ -298,6 +313,7 @@ function fadeAndStop(node, fadeSec = FADE_CONT) {
     const stopAt = now + fadeSec + 0.005;
     if (node.stop) node.stop(stopAt);
     else if (node.o) node.o.stop(stopAt);
+    if (node.nodes) for (const n of node.nodes) try { n.stop(stopAt); } catch (e) { /* already stopped */ }
   } catch (e) { /* already stopped */ }
 }
 
@@ -397,6 +413,14 @@ export function audioDebug() {
     sharedBuffers: graph ? Object.keys(graph.noise) : [],
     bufferAllocs,
     duckCount,
+    reelClicks,
+    lastReelPitch: +lastReelPitch.toFixed(4),
+    lastReelGain: +lastReelGain.toFixed(4),
+    motorMph,
+    motorTargetHz,
+    dragInfo: { ...dragStats },
+    lastUiCue,
+    uiCueCounts: { ...uiCueCounts },
   };
 }
 
@@ -480,6 +504,11 @@ function riseNoiseOn(gph, dst, t0, f0, f1, dur, attackFrac = 0.80, peakGain = 0.
 
 const CUE_BUS = {
   click: 'ui',
+  uiCedar: 'ui',
+  uiBrass: 'ui',
+  uiCeramic: 'ui',
+  uiBrush: 'ui',
+  uiDeny: 'ui',
   cast: 'foley',
   plop: 'foley',
   reel: 'foley',
@@ -498,8 +527,98 @@ const CUE_BUS = {
   siren: 'cue',
 };
 
+// 4-Material Lodge UI Palette (W4-S4-03 / WF-4 §4.C)
+function buildUiCedar(g, dst, t0, rnd) {
+  const j = jit(rnd, 0.06);
+  // Woody cedar dock knock: warm body (240->155 Hz) + crisp 4 ms knock transient
+  toneOn(g.ac, dst, t0, 240 * j, 0.055, 'triangle', 0.16, 0.65, 0, 0.002);
+  noiseOn(g, dst, t0, 0.018, 1250 * j, 0.12, 2.2, 0.85, 0, rnd, 'pink', 'bandpass', 0.0015);
+}
+function buildUiBrass(g, dst, t0, rnd) {
+  const j = jit(rnd, 0.05);
+  // Antique brass tackle latch: 1650 Hz + 2900 Hz double-clack (25 ms spacing, 65 ms metallic release)
+  toneOn(g.ac, dst, t0, 1650 * j, 0.038, 'triangle', 0.11, 0.94, 0, 0.0015);
+  noiseOn(g, dst, t0, 0.014, 2400 * j, 0.09, 3.2, 0.9, 0, rnd, 'white', 'bandpass', 0.001);
+  toneOn(g.ac, dst, t0, 2900 * j, 0.065, 'sine', 0.10, 0.96, 0.025, 0.0015);
+  toneOn(g.ac, dst, t0, 1450 * j, 0.045, 'triangle', 0.06, 0.92, 0.025, 0.0015);
+}
+function buildUiCeramic(g, dst, t0, rnd, opt = {}) {
+  const j = jit(rnd, 0.05);
+  const spd = typeof opt === 'string' ? opt : (opt && opt.speed);
+  const baseHz = spd === 'slow' ? 1800 : spd === 'fast' ? 2550 : 2150;
+  // Ceramic guide detent: 1.5 ms A / 18 ms D
+  toneOn(g.ac, dst, t0, baseHz * j, 0.026, 'sine', 0.12, 0.98, 0, 0.0015);
+  noiseOn(g, dst, t0, 0.014, baseHz * 1.15 * j, 0.07, 4.5, 0.9, 0, rnd, 'white', 'bandpass', 0.0015);
+}
+function buildUiBrush(g, dst, t0, rnd) {
+  const j = jit(rnd, 0.06);
+  // Field-guide page brush: soft filtered pink-noise sweep 1300 -> 2500 Hz
+  noiseOn(g, dst, t0, 0.075, 1300 * j, 0.36, 1.3, 1.9, 0, rnd, 'pink', 'bandpass', 0.008);
+}
+function buildUiDeny(g, dst, t0, rnd) {
+  const j = jit(rnd, 0.04);
+  // Damped cedar denial thud: muted low double-thud 155 -> 100 Hz
+  toneOn(g.ac, dst, t0, 155 * j, 0.07, 'triangle', 0.16, 0.65, 0, 0.003);
+  toneOn(g.ac, dst, t0, 128 * j, 0.09, 'triangle', 0.15, 0.62, 0.065, 0.003);
+}
+
+// Single Baitcaster slipping-drag metallic pawl impulse (2.8-4.4 kHz BPF, Q 7 standard / Q 4.5 Smooth-Drag, +-4% pitch jitter)
+function triggerDragPawl(g, dst, t0, tension, smoothDrag, rnd) {
+  const j = jit(rnd, 0.04);
+  const fc = (2800 + clamp(tension, 0, 1.1) * 1450) * j;
+  const q = smoothDrag ? 4.5 : 7.0;
+  noiseOn(g, dst, t0, 0.015, fc, 0.16, q, 0.92, 0, rnd, 'white', 'bandpass', 0.0008);
+  toneOn(g.ac, dst, t0, fc * 0.62, 0.014, 'sine', 0.055, 0.88, 0, 0.0008);
+  if (g.isLive) {
+    dragStats.pawlCount++;
+    dragStats.pawlQ = q;
+    dragStats.pawlHz = Math.round(fc);
+  }
+}
+
+// Hollow 380 Hz SLACK double-rattle pulse
+function triggerSlackRattle(g, dst, t0, rnd) {
+  const j = jit(rnd, 0.05);
+  toneOn(g.ac, dst, t0, 380 * j, 0.045, 'triangle', 0.13, 0.82, 0, 0.002);
+  toneOn(g.ac, dst, t0, 355 * j, 0.055, 'triangle', 0.11, 0.78, 0.048, 0.002);
+  if (g.isLive) dragStats.slackCount++;
+}
+
+// Spool-warning tick at dist >= 155 ft
+function triggerSpoolTick(g, dst, t0, rnd) {
+  const j = jit(rnd, 0.03);
+  toneOn(g.ac, dst, t0, 2650 * j, 0.025, 'triangle', 0.15, 0.9, 0, 0.001);
+  toneOn(g.ac, dst, t0, 3300 * j, 0.022, 'sine', 0.11, 0.95, 0.032, 0.001);
+  if (g.isLive) dragStats.spoolTickCount++;
+}
+
+// Graphite DANGER creak burst (210-340 Hz FM wood/carbon groan, 35 ms A / 140 ms R)
+function triggerGraphiteCreak(g, dst, t0, tension, rnd) {
+  const a = g.ac;
+  const j = jit(rnd, 0.06);
+  const fCar = (210 + clamp((tension - 0.84) / 0.25, 0, 1) * 120) * j;
+  const car = a.createOscillator(), mod = a.createOscillator(), modG = a.createGain(), gn = a.createGain();
+  car.type = 'triangle';
+  car.frequency.setValueAtTime(fCar, t0);
+  car.frequency.exponentialRampToValueAtTime(fCar * 0.84, t0 + 0.18);
+  mod.type = 'sine';
+  mod.frequency.setValueAtTime(36 * j, t0);
+  modG.gain.setValueAtTime(fCar * 0.28, t0);
+  mod.connect(modG); modG.connect(car.frequency);
+  applyAdsr(gn.gain, t0, 0.16, 0.035, 0.03, 0.45, 0.14);
+  car.connect(gn); gn.connect(dst);
+  car.start(t0); mod.start(t0);
+  car.stop(t0 + 0.23); mod.stop(t0 + 0.23);
+  if (g.isLive) dragStats.dangerCount++;
+}
+
 const CUE_BUILDERS = {
-  click: (g, dst, t0) => toneOn(g.ac, dst, t0, 660, 0.05, 'triangle', 0.08, 1, 0, 0.002),
+  click: buildUiCedar,
+  uiCedar: buildUiCedar,
+  uiBrass: buildUiBrass,
+  uiCeramic: buildUiCeramic,
+  uiBrush: buildUiBrush,
+  uiDeny: buildUiDeny,
   cast: (g, dst, t0, rnd) => noiseOn(g, dst, t0, 0.35, 2500, 0.18, 0.8, 0.3, 0, rnd, 'pink', 'bandpass', 0.025),
   // Physically accurate upward Minnaert bubble chirp (240 -> 620 Hz) + sculpted water-entry splash burst
   plop: (g, dst, t0, rnd, opt = {}) => {
@@ -509,7 +628,19 @@ const CUE_BUILDERS = {
     toneOn(g.ac, dst, t0, f0, 0.18, 'sine', 0.26, f1 / f0, 0, 0.003);
     noiseOn(g, dst, t0, 0.14, 1100, 0.14, 1.2, 0.65, 0.002, rnd, 'pink', 'bandpass', 0.003);
   },
-  reel: (g, dst, t0) => toneOn(g.ac, dst, t0, 1800, 0.02, 'square', 0.03, 1, 0, 0.0015),
+  // Speed-synced mechanical gear-tooth pawl micro-click (+-9% pitch, +-15% gain) + 600 Hz bearing whisper (NO 1800 Hz square!)
+  reel: (g, dst, t0, rnd) => {
+    const pj = jit(rnd, 0.09);
+    const gj = jit(rnd, 0.15);
+    if (g.isLive) {
+      reelClicks++;
+      lastReelPitch = pj;
+      lastReelGain = gj;
+    }
+    noiseOn(g, dst, t0, 0.015, 1750 * pj, 0.13 * gj, 3.2, 0.85, 0, rnd, 'white', 'bandpass', 0.0015);
+    toneOn(g.ac, dst, t0, 950 * pj, 0.014, 'sine', 0.075 * gj, 0.9, 0, 0.0015);
+    noiseOn(g, dst, t0, 0.028, 600 * pj, 0.045 * gj, 1.8, 0.95, 0, rnd, 'pink', 'bandpass', 0.003);
+  },
   bite: (g, dst, t0) => {
     duckAmbience(g, t0, 0.22);
     toneOn(g.ac, dst, t0, 110, 0.18, 'sine', 0.45, 0.56, 0, 0.002);
@@ -517,7 +648,7 @@ const CUE_BUILDERS = {
   },
   hook: (g, dst, t0, rnd) => {
     noiseOn(g, dst, t0, 0.12, 3000, 0.25, 2, 0.7, 0, rnd, 'white', 'bandpass', 0.002);
-    toneOn(g.ac, dst, t0, 220, 0.11, 'sawtooth', 0.12, 0.52, 0, 0.002);
+    toneOn(g.ac, dst, t0, 220, 0.11, 'triangle', 0.16, 0.52, 0, 0.002);
   },
   snap: (g, dst, t0, rnd) => {
     duckAmbience(g, t0, 0.20);
@@ -538,7 +669,7 @@ const CUE_BUILDERS = {
   },
   catch: (g, dst, t0) => { [523, 659, 784].forEach((f, i) => toneOn(g.ac, dst, t0, f, 0.24, 'triangle', 0.18, 1, i * 0.09, 0.006)); },
   lost: (g, dst, t0) => toneOn(g.ac, dst, t0, 300, 0.35, 'triangle', 0.18, 0.5, 0, 0.008),
-  tick: (g, dst, t0) => toneOn(g.ac, dst, t0, 1200, 0.03, 'square', 0.05, 1, 0, 0.002),
+  tick: (g, dst, t0) => toneOn(g.ac, dst, t0, 1200, 0.03, 'triangle', 0.08, 1, 0, 0.002),
   fanfare: (g, dst, t0, rnd) => {
     [392, 523, 659, 784, 1046].forEach((f, i) => toneOn(g.ac, dst, t0, f, 0.32, 'triangle', 0.2, 1, i * 0.12, 0.006));
     noiseOn(g, dst, t0, 1.2, 1800, 0.08, 0.5, 0.6, 0.5, rnd, 'pink', 'bandpass', 0.04);
@@ -546,13 +677,13 @@ const CUE_BUILDERS = {
   cheer: (g, dst, t0, rnd) => noiseOn(g, dst, t0, 1.4, 1500, 0.14, 0.4, 0.8, 0, rnd, 'pink', 'bandpass', 0.05),
   warn: (g, dst, t0) => {
     duckAmbience(g, t0, 0.45);
-    toneOn(g.ac, dst, t0, 700, 0.15, 'square', 0.1, 1, 0, 0.005);
-    toneOn(g.ac, dst, t0, 700, 0.15, 'square', 0.1, 1, 0.25, 0.005);
+    toneOn(g.ac, dst, t0, 680, 0.15, 'triangle', 0.16, 1, 0, 0.005);
+    toneOn(g.ac, dst, t0, 680, 0.15, 'triangle', 0.16, 1, 0.24, 0.005);
   },
   siren: (g, dst, t0) => {
     duckAmbience(g, t0, 1.15);
-    toneOn(g.ac, dst, t0, 500, 0.6, 'sawtooth', 0.08, 1.6, 0, 0.06);
-    toneOn(g.ac, dst, t0, 800, 0.6, 'sawtooth', 0.08, 0.6, 0.6, 0.04);
+    toneOn(g.ac, dst, t0, 480, 0.55, 'sawtooth', 0.08, 1.62, 0, 0.08);
+    toneOn(g.ac, dst, t0, 780, 0.65, 'sawtooth', 0.08, 0.65, 0.55, 0.04);
   },
 };
 
@@ -561,24 +692,124 @@ function busFor(g, name) {
   return g.buses[b] || g.buses.foley;
 }
 
+const UI_CUE_SET = new Set(['click', 'uiCedar', 'uiBrass', 'uiCeramic', 'uiBrush', 'uiDeny']);
 const CUE_NAMES = Object.keys(CUE_BUILDERS);
 export const sfx = Object.fromEntries(CUE_NAMES.map((name) => [name, (opt) => {
   const a = ctx(); if (!a || !graph) return;
+  if (UI_CUE_SET.has(name)) {
+    lastUiCue = name;
+    uiCueCounts[name] = (uiCueCounts[name] || 0) + 1;
+  }
   CUE_BUILDERS[name](graph, busFor(graph, name), a.currentTime, Math.random, opt);
 }]));
 
-// continuous drag buzz while fighting: pitch and level rise with tension
-export function setDrag(tension, active) {
+// ---------- Signature Foley Engine 1: Baitcaster Drag & Graphite Creaker ----------
+// Replaces raw sawtooth buzz (CD-WF4-07):
+// (1) Payout-coupled metallic clicker pawl (18-55 Hz, BPF 2.8-4.4 kHz, Q 7 / Q 4.5 Smooth-Drag, +-4% jitter)
+// (2) Taut line sing (looped pink noise BPF 550->1350 Hz, Q 14 over tension 0.65..1.05)
+// (3) Graphite DANGER creak (tension > 0.84, 210-340 Hz FM triangle/sine groan bursts)
+// (4) SLACK drop-out (tension < 0.15 for > 0.25 s: line sing muted + hollow 380 Hz double-rattle)
+// (5) Spool-warning tick at dist >= 155 ft
+export function setDrag(tension, active, opts = {}) {
   const a = ctx(); if (!a || !graph) return;
   if (!active) { stopDrag(); return; }
+  const now = a.currentTime;
+  const dt = clamp(opts.dt ?? (1 / 60), 0.001, 0.1);
+  const payout = Math.max(0, opts.payout || 0);
+  const surge = !!opts.surge;
+  const smoothDrag = !!opts.smoothDrag;
+  const distFt = opts.dist || 0;
+  const slackT = opts.slackT || 0;
   if (!drag) {
-    const o = a.createOscillator(), g = a.createGain(), f = a.createBiquadFilter();
-    o.type = 'sawtooth'; f.type = 'lowpass'; f.frequency.setValueAtTime(900, a.currentTime); g.gain.setValueAtTime(MUTE_GAIN, a.currentTime);
-    o.connect(f); f.connect(g); g.connect(graph.buses.foley); o.start();
-    drag = { o, g, f };
+    // Continuous Layer 2: Taut line sing (looped shared pink noise -> BPF 550-1350 Hz, Q 14)
+    const singSrc = a.createBufferSource();
+    singSrc.buffer = graph.noise.pink;
+    singSrc.loop = true;
+    const singF = a.createBiquadFilter();
+    singF.type = 'bandpass';
+    singF.frequency.setValueAtTime(550, now);
+    singF.Q.setValueAtTime(14, now);
+    const singG = a.createGain();
+    singG.gain.setValueAtTime(MUTE_GAIN, now);
+    singSrc.connect(singF); singF.connect(singG); singG.connect(graph.buses.foley);
+    singSrc.start(now, Math.random() * 0.5 * NOISE_SEC);
+
+    // Continuous subtle graphite tension carrier (triangle + sine FM bed, zero sawtooth!)
+    const bedO = a.createOscillator();
+    bedO.type = 'triangle';
+    bedO.frequency.setValueAtTime(220, now);
+    const bedF = a.createBiquadFilter();
+    bedF.type = 'bandpass';
+    bedF.frequency.setValueAtTime(280, now);
+    bedF.Q.setValueAtTime(2.0, now);
+    const bedG = a.createGain();
+    bedG.gain.setValueAtTime(MUTE_GAIN, now);
+    bedO.connect(bedF); bedF.connect(bedG); bedG.connect(graph.buses.foley);
+    bedO.start(now);
+
+    drag = {
+      o: bedO,
+      g: singG,
+      gains: [singG, bedG],
+      nodes: [singSrc, bedO],
+      singF, singG, bedO, bedF, bedG,
+      pawlPhase: 0,
+      creakCd: 0,
+      slackCd: 0,
+      spoolCd: 0,
+      lowSlackT: 0,
+    };
   }
-  drag.o.frequency.setTargetAtTime(60 + tension * 160, a.currentTime, 0.05);
-  drag.g.gain.setTargetAtTime(tension > 0.6 ? 0.02 + (tension - 0.6) * 0.12 : 0.008, a.currentTime, 0.05);
+  const slack = tension < 0.15;
+  drag.lowSlackT = slack ? (slackT > 0 ? slackT : drag.lowSlackT + dt) : 0;
+
+  // Layer 2: Taut line sing rises smoothly over tension 0.65..1.05; drops to 0 on SLACK
+  const singHz = 550 + clamp((tension - 0.55) / 0.5, 0, 1) * 800;
+  const singLvl = slack ? MUTE_GAIN : (tension > 0.65 ? 0.015 + clamp((tension - 0.65) / 0.4, 0, 1) * 0.14 : 0.008);
+  drag.singF.frequency.setTargetAtTime(singHz, now, 0.04);
+  drag.singG.gain.setTargetAtTime(singLvl, now, 0.04);
+  dragStats.lineSingHz = Math.round(singHz);
+
+  // Continuous low graphite resonance hum (triangle, strictly non-sawtooth)
+  const bedHz = 210 + clamp(tension, 0, 1.1) * 115;
+  const bedLvl = tension > 0.78 ? 0.012 + clamp((tension - 0.78) / 0.3, 0, 1) * 0.045 : MUTE_GAIN;
+  drag.bedO.frequency.setTargetAtTime(bedHz, now, 0.05);
+  drag.bedF.frequency.setTargetAtTime(bedHz * 1.1, now, 0.05);
+  drag.bedG.gain.setTargetAtTime(bedLvl, now, 0.05);
+
+  // Layer 1: Payout-coupled metallic slipping-drag clicker pawl (18-55 Hz)
+  const slipping = payout > 0.25 || tension > 0.55 || surge;
+  if (slipping && !slack) {
+    const rateHz = clamp(18 + clamp(payout / 14, 0, 1) * 26 + (surge ? 11 : 0) + Math.max(0, tension - 0.65) * 18, 18, 55);
+    drag.pawlPhase += dt * rateHz;
+    if (drag.pawlPhase >= 1) {
+      drag.pawlPhase = drag.pawlPhase % 1;
+      triggerDragPawl(graph, graph.buses.foley, now, tension, smoothDrag, Math.random);
+    }
+  } else {
+    drag.pawlPhase = 0;
+  }
+
+  // Layer 3: Graphite DANGER creak bursts (tension > 0.84)
+  drag.creakCd = Math.max(0, drag.creakCd - dt);
+  if (tension > 0.84 && drag.creakCd <= 0) {
+    triggerGraphiteCreak(graph, graph.buses.cue, now, tension, Math.random);
+    drag.creakCd = 0.24 + Math.random() * 0.16;
+  }
+
+  // Layer 4: SLACK hollow 380 Hz double-rattle pulse (tension < 0.15 for > 0.25 s)
+  drag.slackCd = Math.max(0, drag.slackCd - dt);
+  if (drag.lowSlackT > 0.25 && drag.slackCd <= 0) {
+    triggerSlackRattle(graph, graph.buses.cue, now, Math.random);
+    drag.slackCd = 0.45;
+  }
+
+  // Layer 5: Spool-warning tick at dist >= 155 ft
+  drag.spoolCd = Math.max(0, drag.spoolCd - dt);
+  if (distFt >= 155 && drag.spoolCd <= 0) {
+    triggerSpoolTick(graph, graph.buses.cue, now, Math.random);
+    drag.spoolCd = 0.35;
+  }
 }
 export function stopDrag(immediate = false) {
   if (!drag) return;
@@ -586,50 +817,164 @@ export function stopDrag(immediate = false) {
   fadeAndStop(d, FADE_CONT);
   void immediate;
 }
-export function startMotor() {
+
+// ---------- Signature Foley Engine 3: RPM-Ramped Dual-Osc Outboard + Bow-Wake Hull Spray ----------
+// Replaces flat 48 Hz sawtooth (CD-WF4-07): 44 Hz idle -> 88/98/108 Hz (50/60/70 mph) over 0.4 s + wake spray + 0.35 s decel
+export function startMotor(mph = 50) {
   const a = ctx(); if (!a || !graph || motor) return;
-  const o = a.createOscillator(), g = a.createGain(), f = a.createBiquadFilter();
-  o.type = 'sawtooth'; o.frequency.setValueAtTime(48, a.currentTime); f.type = 'lowpass'; f.frequency.setValueAtTime(400, a.currentTime); g.gain.setValueAtTime(MUTE_GAIN, a.currentTime);
-  g.gain.exponentialRampToValueAtTime(0.05, a.currentTime + 0.3);
-  o.connect(f); f.connect(g); g.connect(graph.buses.foley); o.start(); motor = { o, g };
+  const now = a.currentTime;
+  const targetHz = motorHzForMph(mph);
+  motorMph = mph;
+  motorTargetHz = targetHz;
+
+  const o1 = a.createOscillator(), o2 = a.createOscillator();
+  o1.type = 'triangle';
+  o2.type = 'sine';
+  o1.frequency.setValueAtTime(44, now);
+  o1.frequency.exponentialRampToValueAtTime(targetHz, now + 0.4);
+  o2.frequency.setValueAtTime(88.5, now);
+  o2.frequency.exponentialRampToValueAtTime(targetHz * 2.012, now + 0.4);
+
+  const lpf = a.createBiquadFilter();
+  lpf.type = 'lowpass';
+  lpf.frequency.setValueAtTime(240, now);
+  lpf.frequency.exponentialRampToValueAtTime(620, now + 0.4);
+  lpf.Q.setValueAtTime(0.9, now);
+
+  const engG = a.createGain();
+  engG.gain.setValueAtTime(MUTE_GAIN, now);
+  engG.gain.exponentialRampToValueAtTime(0.11, now + 0.4);
+
+  const o2Trim = a.createGain();
+  o2Trim.gain.setValueAtTime(0.45, now);
+  o1.connect(lpf);
+  o2.connect(o2Trim); o2Trim.connect(lpf);
+  lpf.connect(engG); engG.connect(graph.buses.foley);
+
+  // Bow-wake hull-slap spray (shared stereo pink noise BPF 900-2200 Hz)
+  const wakeSrc = a.createBufferSource();
+  wakeSrc.buffer = graph.noise.pink;
+  wakeSrc.loop = true;
+  const wakeF = a.createBiquadFilter();
+  wakeF.type = 'bandpass';
+  wakeF.frequency.setValueAtTime(950, now);
+  wakeF.frequency.exponentialRampToValueAtTime(1650 + (mph - 50) * 18, now + 0.4);
+  wakeF.Q.setValueAtTime(1.1, now);
+  const wakeG = a.createGain();
+  wakeG.gain.setValueAtTime(MUTE_GAIN, now);
+  wakeG.gain.exponentialRampToValueAtTime(0.085, now + 0.42);
+  wakeSrc.connect(wakeF); wakeF.connect(wakeG); wakeG.connect(graph.buses.foley);
+
+  o1.start(now); o2.start(now); wakeSrc.start(now, Math.random() * 0.5 * NOISE_SEC);
+  motor = { o: o1, g: engG, o1, o2, lpf, wakeF, gains: [engG, wakeG], nodes: [o1, o2, wakeSrc], mph, targetHz };
 }
 export function stopMotor(immediate = false) {
   if (!motor) return;
   const m = motor; motor = null;
-  fadeAndStop(m, immediate ? FADE_CONT : 0.12);
+  if (!immediate && ac && m.o1 && m.o2 && m.lpf) {
+    const now = ac.currentTime;
+    try {
+      m.o1.frequency.setTargetAtTime(46, now, 0.11);
+      m.o2.frequency.setTargetAtTime(92.5, now, 0.11);
+      m.lpf.frequency.setTargetAtTime(220, now, 0.11);
+    } catch (e) { /* ignore */ }
+  }
+  fadeAndStop(m, immediate ? FADE_CONT : 0.35);
 }
 
 // ---------- offline verification hooks (render-audio.mjs / full-volume.mjs) ----------
 // Soundscape-first design (CD-WF6-03): no continuous synthesized music loops; exposes cues + continuous beds.
 export function audioList() {
-  return { music: [], ambience: [], cues: [...CUE_NAMES, 'drag', 'motor'] };
+  return { music: [], ambience: [], cues: [...CUE_NAMES, 'drag', 'dragDanger', 'dragSlack', 'motor'] };
 }
 
-function scheduleOfflineDrag(g, t0, dur, tension = 0.85) {
+function scheduleOfflineDrag(g, t0, dur, opt = {}) {
   const oc = g.ac;
-  const o = oc.createOscillator(), gn = oc.createGain(), f = oc.createBiquadFilter();
-  o.type = 'sawtooth'; o.frequency.setValueAtTime(60 + tension * 160, t0);
-  f.type = 'lowpass'; f.frequency.setValueAtTime(900, t0);
-  const lvl = tension > 0.6 ? 0.02 + (tension - 0.6) * 0.12 : 0.008;
-  gn.gain.setValueAtTime(MUTE_GAIN, t0);
-  gn.gain.linearRampToValueAtTime(lvl, t0 + 0.04);
-  gn.gain.setValueAtTime(lvl, Math.max(t0 + 0.05, t0 + dur - 0.05));
-  gn.gain.exponentialRampToValueAtTime(MUTE_GAIN, t0 + dur);
-  o.connect(f); f.connect(gn); gn.connect(g.buses.foley);
-  o.start(t0); o.stop(t0 + dur + 0.02);
+  const tension = typeof opt === 'number' ? opt : (opt.tension ?? 0.85);
+  const smoothDrag = !!(opt && opt.smoothDrag);
+  const surge = opt && opt.surge !== undefined ? !!opt.surge : tension >= 0.80;
+  const slack = tension < 0.15;
+  const rnd = seededPrng((opt && opt.seed) || 41);
+
+  // Layer 2: Taut line sing (pink noise BPF 550->1350 Hz, Q 14)
+  if (!slack) {
+    const singSrc = oc.createBufferSource();
+    singSrc.buffer = g.noise.pink;
+    singSrc.loop = true;
+    const singF = oc.createBiquadFilter();
+    singF.type = 'bandpass';
+    singF.frequency.setValueAtTime(550 + clamp((tension - 0.55) / 0.5, 0, 1) * 800, t0);
+    singF.Q.setValueAtTime(14, t0);
+    const singG = oc.createGain();
+    const lvl = tension > 0.65 ? 0.015 + clamp((tension - 0.65) / 0.4, 0, 1) * 0.14 : 0.01;
+    singG.gain.setValueAtTime(MUTE_GAIN, t0);
+    singG.gain.linearRampToValueAtTime(lvl, t0 + 0.03);
+    singG.gain.setValueAtTime(lvl, Math.max(t0 + 0.04, t0 + dur - 0.05));
+    singG.gain.exponentialRampToValueAtTime(MUTE_GAIN, t0 + dur);
+    singSrc.connect(singF); singF.connect(singG); singG.connect(g.buses.foley);
+    singSrc.start(t0, 0.1, dur + 0.02);
+
+    // Layer 1: Payout-coupled metallic clicker pawl train (18-55 Hz)
+    const rateHz = clamp(18 + (surge ? 16 : 6) + Math.max(0, tension - 0.65) * 20, 18, 55);
+    const step = 1 / rateHz;
+    for (let t = t0; t < t0 + dur - 0.02; t += step) {
+      triggerDragPawl(g, g.buses.foley, t, tension, smoothDrag, rnd);
+    }
+    // Layer 3: Graphite DANGER creak if tension > 0.84
+    if (tension > 0.84) {
+      for (let t = t0 + 0.04; t < t0 + dur - 0.2; t += 0.28) {
+        triggerGraphiteCreak(g, g.buses.cue, t, tension, rnd);
+      }
+    }
+  } else {
+    // Layer 4: SLACK hollow 380 Hz double-rattle
+    for (let t = t0 + 0.03; t < t0 + dur - 0.1; t += 0.45) {
+      triggerSlackRattle(g, g.buses.cue, t, rnd);
+    }
+  }
 }
 
-function scheduleOfflineMotor(g, t0, dur) {
+function scheduleOfflineMotor(g, t0, dur, opt = {}) {
   const oc = g.ac;
-  const o = oc.createOscillator(), gn = oc.createGain(), f = oc.createBiquadFilter();
-  o.type = 'sawtooth'; o.frequency.setValueAtTime(48, t0);
-  f.type = 'lowpass'; f.frequency.setValueAtTime(400, t0);
-  gn.gain.setValueAtTime(MUTE_GAIN, t0);
-  gn.gain.exponentialRampToValueAtTime(0.05, t0 + Math.min(0.3, dur * 0.4));
-  gn.gain.setValueAtTime(0.05, Math.max(t0 + 0.31, t0 + dur - 0.06));
-  gn.gain.exponentialRampToValueAtTime(MUTE_GAIN, t0 + dur);
-  o.connect(f); f.connect(gn); gn.connect(g.buses.foley);
-  o.start(t0); o.stop(t0 + dur + 0.02);
+  const mph = (opt && opt.mph) || 50;
+  const targetHz = motorHzForMph(mph);
+  const rampT = Math.min(0.4, dur * 0.35);
+  const o1 = oc.createOscillator(), o2 = oc.createOscillator();
+  o1.type = 'triangle'; o2.type = 'sine';
+  o1.frequency.setValueAtTime(44, t0);
+  o1.frequency.exponentialRampToValueAtTime(targetHz, t0 + rampT);
+  o2.frequency.setValueAtTime(88.5, t0);
+  o2.frequency.exponentialRampToValueAtTime(targetHz * 2.012, t0 + rampT);
+  const lpf = oc.createBiquadFilter();
+  lpf.type = 'lowpass';
+  lpf.frequency.setValueAtTime(240, t0);
+  lpf.frequency.exponentialRampToValueAtTime(620, t0 + rampT);
+  const engG = oc.createGain();
+  engG.gain.setValueAtTime(MUTE_GAIN, t0);
+  engG.gain.exponentialRampToValueAtTime(0.11, t0 + rampT);
+  engG.gain.setValueAtTime(0.11, Math.max(t0 + rampT + 0.02, t0 + dur - 0.12));
+  engG.gain.exponentialRampToValueAtTime(MUTE_GAIN, t0 + dur);
+  const o2Trim = oc.createGain(); o2Trim.gain.setValueAtTime(0.45, t0);
+  o1.connect(lpf); o2.connect(o2Trim); o2Trim.connect(lpf);
+  lpf.connect(engG); engG.connect(g.buses.foley);
+
+  const wakeSrc = oc.createBufferSource();
+  wakeSrc.buffer = g.noise.pink;
+  wakeSrc.loop = true;
+  const wakeF = oc.createBiquadFilter();
+  wakeF.type = 'bandpass';
+  wakeF.frequency.setValueAtTime(950, t0);
+  wakeF.frequency.exponentialRampToValueAtTime(1650 + (mph - 50) * 18, t0 + rampT);
+  wakeF.Q.setValueAtTime(1.1, t0);
+  const wakeG = oc.createGain();
+  wakeG.gain.setValueAtTime(MUTE_GAIN, t0);
+  wakeG.gain.exponentialRampToValueAtTime(0.085, t0 + rampT);
+  wakeG.gain.setValueAtTime(0.085, Math.max(t0 + rampT + 0.02, t0 + dur - 0.12));
+  wakeG.gain.exponentialRampToValueAtTime(MUTE_GAIN, t0 + dur);
+  wakeSrc.connect(wakeF); wakeF.connect(wakeG); wakeG.connect(g.buses.foley);
+
+  o1.start(t0); o2.start(t0); wakeSrc.start(t0, 0.2, dur + 0.02);
+  o1.stop(t0 + dur + 0.02); o2.stop(t0 + dur + 0.02);
 }
 
 export async function audioRender(name, seconds = 2, wantWav = false, opt = {}) {
@@ -637,7 +982,7 @@ export async function audioRender(name, seconds = 2, wantWav = false, opt = {}) 
   if (!OC || !name) return null;
   const raw = String(name);
   const cueName = raw.startsWith('cue:') ? raw.slice(4) : raw;
-  const known = cueName === 'mix' || cueName === 'drag' || cueName === 'motor' || cueName === 'duckProbe' || !!CUE_BUILDERS[cueName];
+  const known = cueName === 'mix' || cueName === 'drag' || cueName === 'dragDanger' || cueName === 'dragSlack' || cueName === 'motor' || cueName === 'duckProbe' || !!CUE_BUILDERS[cueName];
   if (!known) return null;
   const rate = opt.rate || 44100;
   const secs = Math.max(0.25, Math.min(64, Number(seconds) || 2));
@@ -655,7 +1000,7 @@ export async function audioRender(name, seconds = 2, wantWav = false, opt = {}) 
     for (const n of list) {
       if (CUE_BUILDERS[n]) CUE_BUILDERS[n](offGraph, busFor(offGraph, n), t0, rnd, opt);
     }
-    if (opt.drag !== false) scheduleOfflineDrag(offGraph, t0, Math.max(0.4, secs - 0.1), opt.tension ?? 0.95);
+    if (opt.drag !== false) scheduleOfflineDrag(offGraph, t0, Math.max(0.4, secs - 0.1), { tension: opt.tension ?? 0.95, surge: true, seed: opt.seed ?? 41 });
   } else if (cueName === 'duckProbe') {
     // Constant 500 Hz bed on ambienceBus with a -6 dB duck triggered at t=0.25s to verify sidechain attenuation
     const o = oc.createOscillator(), gn = oc.createGain();
@@ -665,9 +1010,13 @@ export async function audioRender(name, seconds = 2, wantWav = false, opt = {}) 
     o.start(0); o.stop(secs);
     duckAmbience(offGraph, 0.25, 0.25, 0.015, 0.28);
   } else if (cueName === 'drag') {
-    scheduleOfflineDrag(offGraph, t0, Math.max(0.2, secs - 0.06), opt.tension ?? 0.85);
+    scheduleOfflineDrag(offGraph, t0, Math.max(0.2, secs - 0.06), { tension: opt.tension ?? 0.82, smoothDrag: !!opt.smoothDrag, surge: opt.surge ?? true, seed: opt.seed ?? 41 });
+  } else if (cueName === 'dragDanger') {
+    scheduleOfflineDrag(offGraph, t0, Math.max(0.3, secs - 0.06), { tension: opt.tension ?? 0.94, smoothDrag: !!opt.smoothDrag, surge: true, seed: opt.seed ?? 41 });
+  } else if (cueName === 'dragSlack') {
+    scheduleOfflineDrag(offGraph, t0, Math.max(0.3, secs - 0.06), { tension: 0.08, surge: false, seed: opt.seed ?? 41 });
   } else if (cueName === 'motor') {
-    scheduleOfflineMotor(offGraph, t0, Math.max(0.2, secs - 0.06));
+    scheduleOfflineMotor(offGraph, t0, Math.max(0.2, secs - 0.06), { mph: opt.mph ?? 50 });
   } else {
     CUE_BUILDERS[cueName](offGraph, busFor(offGraph, cueName), t0, rnd, opt);
   }

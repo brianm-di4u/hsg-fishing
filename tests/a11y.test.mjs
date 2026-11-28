@@ -384,8 +384,10 @@ export const tests = [
       let s = await waitFor(t, (q) => q.ui.modal === 'pause', 2000, 'pause modal open');
       t.equal(s.audio.dragActive, false, 'pauseMenu() stops fight drag oscillator');
       let spy = await t.page.evaluate(() => window.__lifeSpy);
-      const dragStop = spy.oscStops.find((x) => x.type === 'sawtooth');
-      t.expect(dragStop && dragStop.hasWhen && dragStop.dt >= 0.035, `stopDrag() fades before osc.stop (got ${JSON.stringify(dragStop)})`);
+      const sawtoothDrag = spy.oscStops.find((x) => x.type === 'sawtooth');
+      t.equal(!!sawtoothDrag, false, 'W4-S4-03 / CD-WF4-07: drag uses non-sawtooth Baitcaster Drag & Graphite Creaker');
+      const dragStop = spy.oscStops.find((x) => x.hasWhen && x.dt >= 0.035);
+      t.expect(!!dragStop, `stopDrag() fades before osc.stop (got ${JSON.stringify(spy.oscStops)})`);
       const dragFade = spy.expFades.find((x) => x.val <= 0.0002 && x.dt >= 0.035 && x.dt <= 0.05);
       t.expect(!!dragFade, `stopDrag() applies ~40 ms exponential fade (got ${JSON.stringify(spy.expFades)})`);
       // Resume fight -> drag restarts; opening Livewell Drawer (showModal) stops it again (Tackle Box is phase-locked out of fight per W1-S2-04)

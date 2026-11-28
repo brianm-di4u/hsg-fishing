@@ -132,4 +132,138 @@ export const tests = [
         `worst-case 7-cue + drag mix at vol=1.0 never clips (peak=${worstMix && worstMix.peak}, clipped=${worstMix && worstMix.clippedSamples})`);
     },
   },
+  {
+    name: '4 signature procedural Foley engines: Baitcaster Drag & Creaker, speed-synced retrieve, RPM outboard, and 4-material UI (W4-S4-03)',
+    initScript: () => {
+      const spy = { oscTypes: [] };
+      window.__foleySpy = spy;
+      const Base = window.AudioContext || window.webkitAudioContext;
+      if (!Base) return;
+      class FoleySpyContext extends Base {
+        createOscillator() {
+          const o = super.createOscillator();
+          const origStart = o.start.bind(o);
+          o.start = (...args) => { spy.oscTypes.push(o.type); return origStart(...args); };
+          return o;
+        }
+      }
+      window.AudioContext = FoleySpyContext;
+      if (window.webkitAudioContext) window.webkitAudioContext = FoleySpyContext;
+    },
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 61 });
+      // Unlock AudioContext via scan click
+      await t.page.locator('#mapbar [data-act="scan"]').click();
+      await waitFor(t, (q) => q.audio && q.audio.created && q.audio.state === 'running', 3000, 'AudioContext running');
+
+      // 1. 4-Material Lodge UI Palette: ceramic (speed/pins), brass (lure menu), brush (pause/help), cedar (primary nav), deny (blocked/ramp fishHere)
+      // Attempting fishHere at the ramp triggers uiDeny (cannot fish at ramp)
+      await t.game('act', 'fishHere');
+      let s = await t.state();
+      t.equal(s.audio.lastUiCue, 'uiDeny', 'blocked fishHere at ramp plays Damped Cedar Denial Thud (uiDeny)');
+      // Pause button triggers uiBrush
+      await t.page.locator('#btn-menu').click();
+      await waitFor(t, (q) => q.ui.modal === 'pause', 2000, 'pause modal open');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+      s = await t.state();
+      t.expect((s.audio.uiCueCounts.uiBrush || 0) >= 1, `modal close/nav fires Field-Guide Page Brush (${JSON.stringify(s.audio.uiCueCounts)})`);
+
+      // 2. RPM-ramped dual-osc outboard + bow-wake hull spray across 50 / 60 / 70 mph tiers (zero raw sawtooth!)
+      await t.page.evaluate(() => { window.__foleySpy.oscTypes.length = 0; });
+      await t.game('act', 'select', 'h-docks');
+      await t.page.locator('#card [data-act="runTo"][data-id="h-docks"]').click();
+      s = await waitFor(t, (q) => q.audio.motorActive === true, 2000, '50 mph outboard running');
+      t.equal([s.audio.motorMph, s.audio.motorTargetHz], [50, 88], 'base 50 mph outboard ramps to 88 Hz');
+      const motorTypes = await t.page.evaluate(() => [...window.__foleySpy.oscTypes]);
+      t.equal(motorTypes.includes('sawtooth'), false, `RPM outboard uses zero raw sawtooth oscillators (${JSON.stringify(motorTypes)})`);
+      await t.game('act', 'finishAnim');
+
+      // 60 mph motor upgrade -> 98 Hz; 70 mph proMotor upgrade -> 108 Hz
+      await t.game('setState', { profile: { upgrades: { motor: true } } });
+      await t.game('act', 'select', 'h-channel');
+      await t.page.locator('#card [data-act="runTo"][data-id="h-channel"]').click();
+      s = await waitFor(t, (q) => q.audio.motorActive === true, 2000, '60 mph outboard running');
+      t.equal([s.audio.motorMph, s.audio.motorTargetHz], [60, 98], '60 mph outboard upgrade ramps to 98 Hz');
+      await t.game('act', 'finishAnim');
+
+      await t.game('setState', { profile: { upgrades: { motor: true, proMotor: true } } });
+      await t.game('act', 'select', 'h-docks');
+      await t.page.locator('#card [data-act="runTo"][data-id="h-docks"]').click();
+      s = await waitFor(t, (q) => q.audio.motorActive === true, 2000, '70 mph outboard running');
+      t.equal([s.audio.motorMph, s.audio.motorTargetHz], [70, 108], '70 mph pro outboard ramps to 108 Hz');
+      await t.game('act', 'finishAnim');
+
+      // 3. Deterministic speed-synced mechanical retrieve (6 / 10 / 15 Hz, zero 1800 Hz square ticks!) + brass & ceramic UI cues
+      await fishAt(t, 'h-docks');
+      await t.page.locator('#fishbar [data-act="lureMenu"]').click();
+      await waitFor(t, (q) => !!q.ui.modal, 2000, 'tackle box open');
+      s = await t.state();
+      t.expect((s.audio.uiCueCounts.uiBrass || 0) >= 1, 'Tackle Box fires Antique Brass Latch (uiBrass)');
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+
+      await t.page.locator('#fishbar [data-act="speed"][data-v="slow"]').click();
+      s = await t.state();
+      t.expect((s.audio.uiCueCounts.uiCeramic || 0) >= 1, 'speed toggle fires Ceramic Guide Detent (uiCeramic)');
+
+      await t.game('pause');
+      await castTo(t, 0.5, 0.15);
+      await t.page.evaluate(() => { window.__foleySpy.oscTypes.length = 0; });
+      const measureSpeed = async (spd) => {
+        await t.game('setState', { fish: { speed: spd, lureP: { x: 0.5, y: 0.15, depth: 3 }, reel: true } });
+        const before = (await t.state()).audio.reelClicks;
+        await t.game('step', 60); // exactly 1.0 s at 60 Hz
+        const after = (await t.state()).audio.reelClicks;
+        return after - before;
+      };
+      const cSlow = await measureSpeed('slow');
+      const cMed = await measureSpeed('med');
+      const cFast = await measureSpeed('fast');
+      const reelTypes = await t.page.evaluate(() => [...window.__foleySpy.oscTypes]);
+      t.equal(reelTypes.includes('square'), false, `mechanical retrieve uses zero 1800 Hz square waves (${JSON.stringify(reelTypes)})`);
+      t.expect(cSlow >= 5 && cSlow <= 7 && cMed >= 9 && cMed <= 11 && cFast >= 14 && cFast <= 16 && cSlow < cMed && cMed < cFast,
+        `deterministic REEL_CADENCE retrieve clicks scale cleanly with speed (slow=${cSlow}, med=${cMed}, fast=${cFast})`);
+
+      // Verify reel pitch/gain anti-repetition jitter across seeds in offline audioRender
+      const r1 = await t.game('audioRender', 'reel', 0.25, false, { vol: 0.8, seed: 11 });
+      const r2 = await t.game('audioRender', 'reel', 0.25, false, { vol: 0.8, seed: 29 });
+      t.expect(r1 && r2 && r1.peak > 0.005 && r2.peak > 0.005 && r1.peak !== r2.peak,
+        `reel click applies anti-repetition gain/pitch jitter (seed11=${r1 && r1.peak}, seed29=${r2 && r2.peak})`);
+
+      // 4. Baitcaster Drag & Graphite Creaker (zero raw sawtooth; pawl Q 7.0 -> 4.5 Smooth-Drag; DANGER creak; SLACK rattle; spool >= 155 ft tick)
+      await t.game('setState', { profile: { upgrades: { reel: false, carbonReel: false } }, fish: { reel: false } });
+      await t.game('act', 'forceBite', 'largemouth', 6.5);
+      await t.game('act', 'setHook');
+      await t.page.evaluate(() => { window.__foleySpy.oscTypes.length = 0; });
+      // Standard drag while reeling into a surge pushes tension > 0.84 (DANGER) + spool warning distance
+      await t.game('setState', { fish: { reel: true, fight: { tension: 0.92, surge: 0.8, dist: 162, stamina: 0.9, jumpT: 99, surgeT: 99, overT: 0, slackT: 0 } } });
+      await t.game('step', 12);
+      const sDragStd = await t.state();
+      const dragTypes = await t.page.evaluate(() => [...window.__foleySpy.oscTypes]);
+      t.equal(dragTypes.includes('sawtooth'), false, `Baitcaster Drag & Creaker uses zero raw sawtooth oscillators (${JSON.stringify(dragTypes)})`);
+      t.expect(sDragStd.audio.dragInfo.pawlCount >= 3 && sDragStd.audio.dragInfo.pawlQ === 7.0 && sDragStd.audio.dragInfo.pawlHz >= 2500,
+        `standard slipping-drag clicker pawl fires at Q=7.0 (${JSON.stringify(sDragStd.audio.dragInfo)})`);
+      t.expect(sDragStd.audio.dragInfo.dangerCount >= 1, `tension > 0.84 triggers Graphite DANGER creak (${JSON.stringify(sDragStd.audio.dragInfo)})`);
+      t.expect(sDragStd.audio.dragInfo.spoolTickCount >= 1, `dist >= 155 ft triggers spool-warning tick (${JSON.stringify(sDragStd.audio.dragInfo)})`);
+
+      // Smooth-Drag Reel upgrade softens pawl Q from 7.0 -> 4.5
+      await t.game('setState', { profile: { upgrades: { reel: true } }, fish: { fight: { tension: 0.80, surge: 0.5, dist: 80, overT: 0, slackT: 0 } } });
+      await t.game('step', 10);
+      const sDragSmooth = await t.state();
+      t.equal(sDragSmooth.audio.dragInfo.pawlQ, 4.5, 'Smooth-Drag Reel softens clicker pawl filter Q to 4.5');
+
+      // SLACK drop-out (tension < 0.15 for > 0.25 s) triggers hollow 380 Hz double-rattle
+      await t.game('setState', { fish: { reel: false, fight: { tension: 0.06, surge: 0, surgeWindup: 0, jump: 0, jumpWindup: 0, dist: 50, slackT: 0.35, overT: 0 } } });
+      await t.game('step', 8);
+      const sSlack = await t.state();
+      t.expect(sSlack.audio.dragInfo.slackCount >= 1, `SLACK tension < 0.15 triggers hollow 380 Hz double-rattle (${JSON.stringify(sSlack.audio.dragInfo)})`);
+
+      // Offline renders of new drag/danger/slack/motor/UI engines all clean and non-clipping at vol=1.0
+      for (const n of ['drag', 'dragDanger', 'dragSlack', 'motor', 'uiCedar', 'uiBrass', 'uiCeramic', 'uiBrush', 'uiDeny']) {
+        const r = await t.game('audioRender', n, 0.7, false, { vol: 1.0, mph: 70 });
+        t.expect(r && r.clippedSamples === 0 && r.peak > 0.01 && r.peak < 0.92,
+          `offline audioRender(${n}) clean at vol=1.0 (peak=${r && r.peak}, clipped=${r && r.clippedSamples})`);
+      }
+      await t.game('resume');
+    },
+  },
 ];

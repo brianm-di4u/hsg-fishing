@@ -1,6 +1,6 @@
 // Entry: loop, layout, input, scene glue, map drawing and the window.__game hooks.
 import { G, load, save, freshState, validResume } from './state.js';
-import { LAKES, SPECIES, LURES, SPOT_TYPES, TIERS, CHAPTERS, ANGLERS, EVENT_TEXT } from './data.js';
+import { LAKES, SPECIES, LURES, SPOT_TYPES, TIERS, CHAPTERS, ANGLERS, EVENT_TEXT, REEL_CADENCE } from './data.js';
 import { getLake, makeView, renderMap, pathPoint, loadDem, demHeights, route } from './lakes.js';
 import { clamp, deepMerge, clone, lerp, fmtW, fmtClock, makeRng } from './util.js';
 import * as game from './game.js';
@@ -25,7 +25,7 @@ const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 const L = { W: 0, H: 0, dpr: 1, portrait: false, wide: true, shortLand: false, compactHud: false, hud: 56, mapBottom: 0, fishbarH: 0, safe: { t: 0, r: 0, b: 0, l: 0 }, view: null, map: null, mapKey: '', R: null, SR: null, pts: [] };
 let safeProbe = null;
-const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false, lastPtr: null, uwExpanded: false, mapLabels: [], mapExclusions: null, routePreview: null, mapPins: [], mapLandmarks: [], mapMarkers: [], boatOverlay: null };
+const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false, lastPtr: null, uwExpanded: false, reelPhase: 0, prevFightDist: null, mapLabels: [], mapExclusions: null, routePreview: null, mapPins: [], mapLandmarks: [], mapMarkers: [], boatOverlay: null };
 G.paused = false;
 
 // ---------- boot ----------
@@ -90,6 +90,7 @@ function flushInputs() {
   st.steerPtr = null;
   st.steerDir = 0;
   st.downAt = 0;
+  st.reelPhase = 0;
   st.keys = {};
   fishing.CHARGE.start = null;
   const F = G.S && G.S.fish;
@@ -276,8 +277,27 @@ function tick(dt) {
     fishing.tickFish(dt);
     const F = S.fish;
     if (F) {
-      if (F.phase === 'fight' && F.fight) setDrag(F.fight.tension, true); else stopDrag();
-      if (F.reel && (F.phase === 'retrieve' || F.phase === 'fight') && Math.random() < 0.25) sfx.reel();
+      if (F.phase === 'fight' && F.fight) {
+        const f = F.fight;
+        const payout = st.prevFightDist != null ? Math.max(0, (f.dist - st.prevFightDist) / Math.max(1e-4, dt)) : 0;
+        st.prevFightDist = f.dist;
+        const smoothDrag = !!(S.profile && S.profile.upgrades && (S.profile.upgrades.reel || S.profile.upgrades.carbonReel));
+        setDrag(f.tension, true, { dt, payout, surge: f.surge > 0, smoothDrag, dist: f.dist, slackT: f.slackT || 0 });
+      } else {
+        st.prevFightDist = null;
+        stopDrag();
+      }
+      if (F.reel && (F.phase === 'retrieve' || F.phase === 'fight')) {
+        const cad = REEL_CADENCE[F.speed] || REEL_CADENCE.med;
+        const damp = F.phase === 'fight' && F.fight ? Math.max(0.35, 1 - 0.55 * clamp(F.fight.tension || 0, 0, 1)) : 1;
+        st.reelPhase += dt * cad.hz * damp;
+        if (st.reelPhase >= 1) {
+          st.reelPhase = st.reelPhase % 1;
+          sfx.reel();
+        }
+      } else {
+        st.reelPhase = 0;
+      }
       const isStill = F.phase === 'retrieve' && !F.reel && (F.stillT || 0) > 3.5;
       if (before !== F.phase) { ui.renderFishbar(); statusHint(); }
       else if (wasStill !== isStill || F.phase === 'fight') statusHint();
@@ -949,7 +969,7 @@ function selectPoint(id, open = true, focusCard = false) {
 function mapPick(sx, sy) {
   let best = null, bd = 1e9;
   for (const p of L.pts) { const d = Math.hypot(p.x - sx, p.y - sy); if (d < p.r && d < bd) { bd = d; best = p; } }
-  if (best) { sfx.click(); selectPoint(best.id); } else { selectPoint(null, false); }
+  if (best) { sfx.uiCeramic(); selectPoint(best.id); } else { selectPoint(null, false); }
 }
 
 // ---------- scene changes ----------
@@ -1228,9 +1248,31 @@ function statusHint() {
 }
 
 // ---------- DOM actions ----------
+function playUiCue(a, ds = {}) {
+  switch (a) {
+    case 'speed': sfx.uiCeramic(ds.v); break;
+    case 'pick': case 'selectPt': case 'pickSpotFromList': case 'set': case 'toggleUw': case 'toggleTitleNote':
+      sfx.uiCeramic(); break;
+    case 'lureMenu': case 'pickLure': case 'livewell':
+      sfx.uiBrass(); break;
+    case 'jtab': case 'spotList': case 'pause': case 'closeModal':
+      sfx.uiBrush(); break;
+    case 'go':
+      if (ds.to === 'journal' || ds.to === 'help' || ds.to === 'settings') sfx.uiBrush();
+      else sfx.uiCedar();
+      break;
+    case 'quit': case 'confirmQuit': case 'closeCard':
+      sfx.uiDeny(); break;
+    case 'buy': case 'stock': case 'fishHere':
+      // Outcome-specific cues (brass/cedar on success, damped cedar denial thud on blocked/unaffordable) fired inside doAct
+      break;
+    default:
+      sfx.uiCedar(); break;
+  }
+}
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
-  const a = b.dataset.act; sfx.click(); doAct(a, b.dataset);
+  const a = b.dataset.act; playUiCue(a, b.dataset); doAct(a, b.dataset);
   if (G.S.scene === 'fish' && !G.S.ui.modal && e.detail > 0 && (b.classList.contains('seg') || b.id === 'btn-uw' || b.classList.contains('skip-tips'))) {
     try { cv.focus({ preventScroll: true }); } catch (err) { /* ignore */ }
   }
@@ -1274,8 +1316,8 @@ function doAct(a, ds = {}) {
       clearCatchTimer(); flushInputs(); dropSpot(); dropMap(); st.glDrawn = ''; S.event = null; S.day = null; S.fish = null; stopAllContinuous(); save(); goScene('title'); break;
     case 'confirmQuit':
       clearCatchTimer(); flushInputs(); dropSpot(); dropMap(); st.glDrawn = ''; S.event = null; S.day = null; S.fish = null; stopAllContinuous(); ui.closeModal(false); save(); goScene('title'); break;
-    case 'runTo': if (game.beginRun(ds.id)) { startMotor(); ui.UI.cardFor = null; ui.renderCard(); kick(); } break;
-    case 'fishHere': { if (S.scene !== 'map' || !S.day || S.day.done) break; const sp = getLake(S.day.lake).spot(S.day.boat.at); const c = game.canFish(sp.id); if (!c.ok) { ui.toast(c.why); break; } fishing.enterSpot(sp); FX.line.init = false; ui.UI.cardFor = null; st.sel = null; goScene('fish'); break; }
+    case 'runTo': if (game.beginRun(ds.id)) { startMotor(game.mph()); ui.UI.cardFor = null; ui.renderCard(); kick(); } break;
+    case 'fishHere': { if (S.scene !== 'map' || !S.day || S.day.done) break; const sp = getLake(S.day.lake).spot(S.day.boat.at); const c = game.canFish(sp.id); if (!c.ok) { sfx.uiDeny(); ui.toast(c.why); break; } sfx.uiCedar(); fishing.enterSpot(sp); FX.line.init = false; ui.UI.cardFor = null; st.sel = null; goScene('fish'); break; }
     case 'closeCard': selectPoint(null, false); try { cv.focus({ preventScroll: true }); } catch (e) { /* ignore */ } break;
     case 'selectPt': if (ds.id) selectPoint(ds.id); break;
     case 'scan': {
@@ -1317,7 +1359,7 @@ function doAct(a, ds = {}) {
     case 'lureMenu': if (catchLocked() || !fishing.canSwapLure()) break; ui.lureMenu(); break;
     case 'livewell': if (catchLocked()) break; ui.livewellDrawer(); break;
     case 'pickLure': if (fishing.setLure(ds.id, ds.c)) { ui.patchLureMenu(); ui.renderFishbar(); } break;
-    case 'closeModal': if (S.ui.modal === 'catch' || S.ui.modal === 'stock') break; ui.closeModal(); if (S.scene === 'map' && S.day && S.day.run) startMotor(); statusHint(); kick(); break;
+    case 'closeModal': if (S.ui.modal === 'catch' || S.ui.modal === 'stock') break; ui.closeModal(); if (S.scene === 'map' && S.day && S.day.run) startMotor(game.mph()); statusHint(); kick(); break;
     case 'keep': case 'release': {
       clearCatchTimer();
       const wasOnboarding = onboardingActive();
@@ -1338,8 +1380,8 @@ function doAct(a, ds = {}) {
     case 'nextDay': game.nextDay(); ui.UI.wi = null; goScene('briefing'); break;
     case 'finish': { const o = game.finishEvent(); goScene('results'); if (o.champion || o.rank === 1) sfx.cheer(); if (o.stockChoice) stockModal(); break; }
     case 'again': { const E = S.event; newGame({ mode: E.kind, lake: E.lake, month: E.month, tier: E.tier }); break; }
-    case 'buy': if (game.buy(ds.id)) ui.toast('Bought!'); ui.patchShop(); break;
-    case 'stock': game.stock(ds.v === 'yes'); ui.closeModal(false); ui.renderScene(); ui.focusScene(); ui.toast(ds.v === 'yes' ? 'Thanks: more stripers for Lake Ouachita.' : 'You kept the money.'); break;
+    case 'buy': if (game.buy(ds.id)) { sfx.uiBrass(); ui.toast('Bought!'); } else sfx.uiDeny(); ui.patchShop(); break;
+    case 'stock': if (ds.v === 'yes') sfx.uiBrass(); else sfx.uiCedar(); game.stock(ds.v === 'yes'); ui.closeModal(false); ui.renderScene(); ui.focusScene(); ui.toast(ds.v === 'yes' ? 'Thanks: more stripers for Lake Ouachita.' : 'You kept the money.'); break;
     case 'jtab': ui.UI.journalTab = ds.v; ui.patchJournal(); break;
     case 'set': {
       const s = S.settings; const k = ds.k;
@@ -1563,7 +1605,7 @@ function buttonDeferSpace() {
 window.addEventListener('keydown', (e) => {
   const S = G.S; const k = e.key;
   if (k === 'Escape') {
-    if (S.ui.modal) { if (S.ui.modal !== 'catch' && S.ui.modal !== 'stock') { ui.closeModal(); if (S.scene === 'map' && S.day && S.day.run) startMotor(); statusHint(); kick(); } return; }
+    if (S.ui.modal) { if (S.ui.modal !== 'catch' && S.ui.modal !== 'stock') { ui.closeModal(); if (S.scene === 'map' && S.day && S.day.run) startMotor(game.mph()); statusHint(); kick(); } return; }
     if (catchLocked()) return;
     if (S.scene === 'map' && ui.UI.cardFor) { selectPoint(null, false); return; }
     if (S.scene === 'fish' && S.fish && ['aim', 'back'].includes(S.fish.phase)) { doAct('leave'); return; }
@@ -1614,8 +1656,8 @@ window.addEventListener('keydown', (e) => {
     const F = S.fish;
     if (k === ' ' || k === 'Spacebar') { if (buttonDeferSpace()) return; e.preventDefault(); if (!e.repeat) pDown(0, 0, true, e.timeStamp); return; }
     if (k === 'Enter' && (F.phase === 'bite' || F.phase === 'retrieve' || (F.phase === 'snag' && F.snag && !F.snag.missed))) { e.preventDefault(); if (e.repeat) return; fishing.setHook(); return; }
-    if (k === 'l' || k === 'L') { if (!catchLocked() && fishing.canSwapLure()) ui.lureMenu(); return; }
-    if (k === '1' || k === '2' || k === '3') { F.speed = ['slow', 'med', 'fast'][+k - 1]; ui.renderFishbar(); return; }
+    if (k === 'l' || k === 'L') { if (!catchLocked() && fishing.canSwapLure()) { sfx.uiBrass(); ui.lureMenu(); } return; }
+    if (k === '1' || k === '2' || k === '3') { F.speed = ['slow', 'med', 'fast'][+k - 1]; sfx.uiCeramic(F.speed); ui.renderFishbar(); return; }
     if (dir) {
       e.preventDefault();
       if (F.phase === 'aim') { const d = 0.03; fishing.aimAt(F.aim.x + (dir === 'right' ? d : dir === 'left' ? -d : 0), F.aim.y + (dir === 'down' ? d : dir === 'up' ? -d : 0)); kick(); }
