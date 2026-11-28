@@ -937,7 +937,7 @@ function journalBody(tab) {
       ['generation', 'Generation at Carpenter Dam', EVENT_TEXT.generation, 'Lake: Catherine · Carpenter Dam tailrace during scheduled generation.'],
       ['snow', 'Snow day', EVENT_TEXT.snow, 'Lakes: any · Season: Dec–Feb (rare winter snow day).'],
     ];
-    body = `<p class="notes-count"><b>${visCount}/${TOTAL_LANDMARKS} Landmarks</b> logged across the four Hot Springs reservoirs.</p><ul class="events">${evs.map(([id, n, t, hint]) => `<li class="${J.events[id] ? 'got' : ''}"><b>${J.events[id] ? esc(n) : '???'}</b><p>${J.events[id] ? esc(t) : esc(hint)}</p></li>`).join('')}</ul>`;
+    body = `<p class="notes-count"><b>${visCount} / ${TOTAL_LANDMARKS} Landmarks visited</b> across the four Hot Springs reservoirs.</p><ul class="events">${evs.map(([id, n, t, hint]) => `<li class="${J.events[id] ? 'got' : ''}"><b>${J.events[id] ? esc(n) : '???'}</b><p>${J.events[id] ? esc(t) : esc(hint)}</p></li>`).join('')}</ul>`;
   }
   if (tab === 'landmarks') {
     const groups = LAKE_IDS.map((lid) => {
@@ -1066,6 +1066,15 @@ export function patchSettings() {
     const out = root.querySelector('#vol-out');
     if (out && out.textContent !== pct) out.textContent = pct;
   }
+  const amb = root.querySelector('#amb-vol');
+  if (amb) {
+    const av = s.ambienceVol ?? 0.55;
+    amb.value = String(av);
+    const pct = `${Math.round(av * 100)}%`;
+    amb.setAttribute('aria-valuetext', pct);
+    const out = root.querySelector('#amb-vol-out');
+    if (out && out.textContent !== pct) out.textContent = pct;
+  }
 }
 
 R.help = () => `<div class="page help"><header class="page-h"><button class="btn ghost back" data-act="back">← Back</button><h2>How to Play</h2></header>
@@ -1094,6 +1103,7 @@ R.settings = () => {
   return `<div class="page"><header class="page-h"><button class="btn ghost back" data-act="back">← Back</button><h2>Settings</h2></header>
   <div class="set"><span>Sound</span><div class="chips">${tog('sound', s.sound, s.sound ? 'On' : 'Off')}</div></div>
   <div class="set"><label for="vol">Volume</label><div class="vol-wrap"><input id="vol" type="range" min="0" max="1" step="0.1" value="${s.volume}" aria-valuetext="${Math.round(s.volume * 100)}%" data-set="volume"><output id="vol-out" class="vol-val" for="vol">${Math.round(s.volume * 100)}%</output></div></div>
+  <div class="set"><label for="amb-vol">Ambience volume</label><div class="vol-wrap"><input id="amb-vol" type="range" min="0" max="1" step="0.05" value="${s.ambienceVol ?? 0.55}" aria-valuetext="${Math.round((s.ambienceVol ?? 0.55) * 100)}%" data-set="ambienceVol"><output id="amb-vol-out" class="vol-val" for="amb-vol">${Math.round((s.ambienceVol ?? 0.55) * 100)}%</output></div></div>
   <div class="set"><span>Motion</span><div class="chips">${opt('motion', 'auto', 'System')}${opt('motion', 'reduced', 'Reduced')}${opt('motion', 'full', 'Full')}</div></div>
   <div class="set"><span>Text size</span><div class="chips">${opt('textScale', 1, '100%')}${opt('textScale', 1.15, '115%')}${opt('textScale', 1.3, '130%')}</div></div>
   <div class="set"><span>Assist mode <small>auto hook-set &amp; snag-pop, slower cast ring, wider tension band</small></span><div class="chips">${tog('assist', s.assist, s.assist ? 'On' : 'Off')}</div></div>

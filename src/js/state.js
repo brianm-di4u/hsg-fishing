@@ -8,7 +8,7 @@ export const SAVE_KEY = 'hsg.fishing.v1';
 export const G = { S: null, rng: makeRng(1), storage: true, newerSave: false, listeners: [] };
 
 export function defaultSettings() {
-  return { sound: true, volume: 0.5, motion: 'auto', textScale: 1, assist: false, units: 'lb-oz', theme: 'auto', graphics: 'auto', uwcam: true };
+  return { sound: true, volume: 0.5, ambienceVol: 0.55, motion: 'auto', textScale: 1, assist: false, units: 'lb-oz', theme: 'auto', graphics: 'auto', uwcam: true };
 }
 export function defaultProfile() {
   return {

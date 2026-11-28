@@ -129,7 +129,7 @@ function applySettings() {
   G.S.ui.reduced = s.motion === 'reduced' || (s.motion === 'auto' && !!(mq && mq.matches));
   if (G.S.ui.reduced && !wasReduced) clearSpotSpray();
   G.S.ui.theme = s.theme === 'auto' ? (mqDark && mqDark.matches ? 'dark' : 'light') : s.theme;
-  setAudio(s.sound, s.volume);
+  setAudio(s.sound, s.volume, s.ambienceVol);
   const gRes = applyGraphicsSetting();
   if (gRes.dropped) { dropSpot(); dropMap(); st.glDrawn = ''; L.mapKey = ''; }
   if (gRes.needInit) { initGL().then(() => { resize(); kick(); }); }
@@ -1131,9 +1131,10 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('input', (e) => {
   const el = e.target;
-  if (el.dataset && el.dataset.set === 'volume') {
-    G.S.settings.volume = +el.value;
-    const pct = `${Math.round(G.S.settings.volume * 100)}%`;
+  if (el.dataset && (el.dataset.set === 'volume' || el.dataset.set === 'ambienceVol')) {
+    const k = el.dataset.set;
+    G.S.settings[k] = +el.value;
+    const pct = `${Math.round(G.S.settings[k] * 100)}%`;
     el.setAttribute('aria-valuetext', pct);
     const out = el.parentElement && el.parentElement.querySelector('output');
     if (out) out.textContent = pct;

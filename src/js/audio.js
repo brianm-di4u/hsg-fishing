@@ -8,7 +8,7 @@ let ac = null, master = null, drag = null, motor = null;
 let lastGainTarget = null, gainWrites = 0;
 let suspended = false, suspendTimer = 0;
 const ambientNodes = new Set();
-export const AUDIO = { on: true, vol: 0.5 };
+export const AUDIO = { on: true, vol: 0.5, ambVol: 0.55 };
 
 function targetGain() {
   return (!suspended && AUDIO.on) ? AUDIO.vol * MASTER_TRIM : MUTE_GAIN;
@@ -77,12 +77,14 @@ function ctx() {
     return ac;
   } catch (e) { return null; }
 }
-export function setAudio(on, vol) {
+export function setAudio(on, vol, ambVol) {
   const nextOn = !!on;
   const nextVol = typeof vol === 'number' && Number.isFinite(vol) ? Math.max(0, Math.min(1, vol)) : AUDIO.vol;
+  const nextAmb = typeof ambVol === 'number' && Number.isFinite(ambVol) ? Math.max(0, Math.min(1, ambVol)) : AUDIO.ambVol;
   const changed = AUDIO.on !== nextOn || AUDIO.vol !== nextVol;
   AUDIO.on = nextOn;
   AUDIO.vol = nextVol;
+  AUDIO.ambVol = nextAmb;
   if (changed) applyMasterGain();
   if (!nextOn) stopAllContinuous();
 }
@@ -130,6 +132,7 @@ export function audioDebug() {
   return {
     on: AUDIO.on,
     vol: AUDIO.vol,
+    ambVol: AUDIO.ambVol,
     created: !!ac,
     state: ac ? ac.state : 'none',
     suspended,

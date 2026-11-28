@@ -550,4 +550,62 @@ export const tests = [
       t.equal(s.profile.stocking, false, 'explicit Keep the money records stocking=false');
     },
   },
+  {
+    name: 'Settings ambienceVol/graphics/uwcam wiring and Journal Sightings Landmarks tracker (W5-S1-04)',
+    async run(t) {
+      // 1. defaultSettings exposes graphics='auto', uwcam=true, ambienceVol=0.55 and Settings renders #amb-vol with live aria-valuetext/output
+      await t.game('act', 'clear');
+      let s = await t.state();
+      t.equal([s.settings.graphics, s.settings.uwcam, s.settings.ambienceVol, s.audio.ambVol], ['auto', true, 0.55, 0.55], 'defaultSettings & audio initialize graphics=auto, uwcam=true, ambienceVol=0.55');
+      await t.game('scene', 'settings');
+      const amb0 = await t.page.evaluate(() => {
+        const el = document.getElementById('amb-vol');
+        window.__ambEl = el;
+        return {
+          exists: !!el,
+          val: el ? Number(el.value) : null,
+          vt: el ? el.getAttribute('aria-valuetext') : null,
+          out: document.getElementById('amb-vol-out')?.textContent || null,
+        };
+      });
+      t.equal(amb0, { exists: true, val: 0.55, vt: '55%', out: '55%' }, 'Settings renders #amb-vol at 55% default');
+      await t.shot('37b-settings-ambience');
+      await t.checkLayout({ allowScrollY: true });
+
+      // Adjust #amb-vol -> updates state, audio.ambVol, aria-valuetext, and output in-place and persists across reload
+      await t.page.locator('#amb-vol').evaluate((el) => { el.value = '0.35'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      s = await t.state();
+      const amb1 = await t.page.evaluate(() => ({
+        sameEl: document.getElementById('amb-vol') === window.__ambEl,
+        vt: document.getElementById('amb-vol')?.getAttribute('aria-valuetext'),
+        out: document.getElementById('amb-vol-out')?.textContent,
+      }));
+      t.equal([s.settings.ambienceVol, s.audio.ambVol, amb1.sameEl, amb1.vt, amb1.out], [0.35, 0.35, true, '35%', '35%'], '#amb-vol updates state, audio.ambVol, and UI live in-place');
+      await t.page.evaluate(() => { delete window.__ambEl; });
+      await t.reload();
+      s = await t.state();
+      t.equal([s.settings.ambienceVol, s.audio.ambVol], [0.35, 0.35], 'ambienceVol persists across reload');
+
+      // Legacy v1 save missing ambienceVol/graphics/uwcam inherits defaults losslessly
+      await t.page.evaluate(() => {
+        localStorage.setItem('hsg.fishing.v1', JSON.stringify({
+          v: 1,
+          settings: { sound: true, volume: 0.7, motion: 'auto', textScale: 1, assist: false, units: 'lb', theme: 'light' },
+          profile: { money: 450 },
+          resume: null,
+        }));
+      });
+      await t.reload();
+      s = await t.state();
+      t.equal([s.settings.volume, s.settings.units, s.settings.ambienceVol, s.settings.graphics, s.settings.uwcam, s.profile.money], [0.7, 'lb', 0.55, 'auto', true, 450], 'legacy v1 save keeps existing prefs and inherits ambienceVol/graphics/uwcam defaults');
+
+      // 2. Journal Sightings tab displays live 'X / 16 Landmarks visited' tracker
+      await quick(t, { lake: 'hamilton', month: 5, tier: 'regional', seed: 74 });
+      await t.game('act', 'select', 'lm:carpenter');
+      await t.game('scene', 'journal');
+      await t.page.locator('[data-act="jtab"][data-v="events"]').click();
+      const sightTxt = await t.page.locator('#scene-journal').innerText();
+      t.expect(/1 \/ 16 Landmarks visited/.test(sightTxt), `Sightings tab displays live 1 / 16 Landmarks visited tracker (${sightTxt.slice(0, 120)})`);
+    },
+  },
 ];
