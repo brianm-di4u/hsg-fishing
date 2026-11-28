@@ -1671,7 +1671,8 @@ export function renderSpot3D(o) {
       if (s.fishYaw == null) { s.fishYaw = wantYaw; s.fishRoll = 0; }
       else {
         const dYaw = ((wantYaw - s.fishYaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-        const maxStep = arch.yawRate * Math.max(0, o.dt);
+        // 35 ms-capped step (no-op at >= 30 fps) so a slow frame still shows the turn instead of a 1-frame 180-deg snap
+        const maxStep = arch.yawRate * clamp(o.dt, 0, 0.035);
         const step = clamp(dYaw, -maxStep, maxStep);
         s.fishYaw += step;
         const turnRate = o.dt > 1e-4 ? clamp(step / Math.max(1e-4, maxStep), -1, 1) : 0;
