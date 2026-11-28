@@ -2067,6 +2067,37 @@ export const tests = [
     },
   },
   {
+    name: 'W4-S1-02 follow-up: one slow 250 ms frame turns the 3D fish by at most yawRate x 35 ms (no 1-frame 180-deg heading snap)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' }, seed: 97 });
+      await ready3d(t);
+      await fishAt(t, 'h-channel');
+      await castTo(t, 0.5, 0.42);
+      await t.game('pause');
+      await t.game('act', 'forceBite', 'largemouth', 5.2);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { tension: 0.55, dist: 38, x: 0.48, y: 0.44, heading: 1, stamina: 0.85, jump: 0, jumpWindup: 0, surge: 0, surgeT: 99, jumpT: 99 } } });
+      const s0 = await waitFor(t, (q) => q.gfx.fish3d && Math.abs(q.gfx.fish3d.rot[1]) < 1e-3, 5000, 'fish settled facing heading +1 (yaw 0)');
+      t.equal(s0.gfx.fish3d.arch, 'acrobatic_black_bass', 'largemouth uses acrobatic_black_bass (yawRate 11 rad/s)');
+      // freeze the render loop's frame dt at 0, so only the forced frame below can move the fish
+      await t.game('act', 'animAt', 0);
+      await t.waitFrames(2);
+      const y0 = (await t.state()).gfx.fish3d.rot[1];
+      await t.game('setState', { fish: { fight: { heading: -1 } } });
+      await t.waitFrames(2);
+      const yHeld = (await t.state()).gfx.fish3d.rot[1];
+      t.expect(Math.abs(yHeld - y0) < 1e-6, `frames with dt 0 do not turn the fish (${y0} -> ${yHeld})`);
+      // one slow frame (the loop's own 250 ms dt ceiling), as a stalled software-WebGL frame would give
+      await t.game('act', 'renderDt', 0.25);
+      const y1 = (await t.state()).gfx.fish3d.rot[1];
+      const step = Math.abs(y1 - y0), cap = 11.0 * 0.035;
+      t.expect(step > 0.05 && step <= cap + 1e-3, `a 250 ms frame turns the fish ${step.toFixed(3)} rad, within yawRate x 35 ms = ${cap.toFixed(3)} rad`);
+      t.expect(Math.abs(y1) < Math.PI - 1, `the slow frame stays well short of a 180-deg snap (|yaw| ${Math.abs(y1).toFixed(3)} rad)`);
+      await t.game('act', 'animAt', null);
+      await t.game('resume');
+    },
+  },
+  {
     name: 'W4-S1-04: boat buoyancy & brace (roll-free camera), 7-class lure kinematics, fight-damped reel crank, and wildlife motion curves',
     async run(t) {
       await quick(t, { lake: 'degray', month: 1, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear', wind: 14 }, seed: 96 });

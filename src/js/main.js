@@ -1992,6 +1992,7 @@ window.__game = {
       case 'livewell': doAct('livewell'); return S.ui.modal;
       case 'forceTie': { const E = S.event; const res = E.results[E.day - 1]; const a0 = E.field[0]; const d = a[0] ?? 0.25; a0.days[E.day - 1] = { total: res.player.total, big: Math.max(0, res.player.big - d), n: 5 }; ui.renderScene(); return game.standings(); }
       case 'animAt': st.frozen = a[0]; if (a[0] == null) { st.frozen = null; kick(); } return true;
+      case 'renderDt': render(clamp(+a[0] || 0, 0, 0.25)); return true; // one render with a chosen frame dt (slow-frame tests; the loop caps dt at 0.25 s too)
       case 'names': return { names: ANGLERS.slice(), field: S.event ? S.event.field.map((f) => f.name) : [] };
       case 'species': return Object.keys(SPECIES);
       case 'keepInfo': return game.keepInfo(a[0]);
