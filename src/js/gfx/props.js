@@ -697,6 +697,28 @@ export function makeLine(n = 32) {
     const L = (n - 1) * 6, P = (n - 2) * 6; for (let c = 0; c < 3; c++) { nxt[L + c] = 2 * pos[L + c] - pos[P + c]; nxt[L + 3 + c] = nxt[L + c]; }
     geo.attributes.position.needsUpdate = true; geo.attributes.nxt.needsUpdate = true;
   };
+  // 250 ms Strike Coral line-snap whip-recoil arc snapping from brokenEnd back toward tip (0 GC; W4-S3-02)
+  mesh.setWhip = (tip, brokenEnd, u, reduced = false) => {
+    const ease = 1 - Math.pow(1 - Math.max(0, Math.min(1, u)), 4);
+    const reach = 0.92 - 0.78 * ease;
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1);
+      const frac = t * reach;
+      tmp.lerpVectors(tip, brokenEnd, frac);
+      if (!reduced) {
+        const wave = Math.sin(t * Math.PI * 2.5 - u * 12.0) * t * (1 - u * 0.55);
+        tmp.x += wave * 0.38;
+        tmp.y += Math.abs(wave) * 0.24 + t * (1 - t) * 0.22 * (1 - u);
+      }
+      const o = i * 6;
+      pos[o] = pos[o + 3] = tmp.x;
+      pos[o + 1] = pos[o + 4] = tmp.y;
+      pos[o + 2] = pos[o + 5] = tmp.z;
+    }
+    for (let i = 0; i < n; i++) { const src = i === n - 1 ? n - 2 : i + 1; nxt.set(pos.subarray(src * 6, src * 6 + 6), i * 6); }
+    const L = (n - 1) * 6, P = (n - 2) * 6; for (let c = 0; c < 3; c++) { nxt[L + c] = 2 * pos[L + c] - pos[P + c]; nxt[L + 3 + c] = nxt[L + c]; }
+    geo.attributes.position.needsUpdate = true; geo.attributes.nxt.needsUpdate = true;
+  };
   return mesh;
 }
 

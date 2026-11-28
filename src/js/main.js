@@ -12,7 +12,7 @@ import { phaseOf, biteTable, fieldBag, weatherFactor, isNight, waterTempBase, ge
 import * as ui from './ui.js';
 import { GFX, initGL, glActive, resizeGL, frameTiming, glMemory, applyGraphicsSetting, setContextHooks } from './gfx/gl.js';
 import { renderMap3D, projectMap, mapHeight, mapScalePx, mapReady, mapDebug, dropMap } from './gfx/map3d.js';
-import { renderSpot3D, spotToScreen, screenToSpot, screenToMaxArc, splash3D, boil3D, clearSpotSpray, spotBusy, spotDebug, underwaterRect, fishDebug, dropSpot } from './gfx/spot3d.js';
+import { renderSpot3D, spotToScreen, screenToSpot, screenToMaxArc, splash3D, boil3D, twitch3D, bite3D, snag3D, clearSpotSpray, spotBusy, spotDebug, underwaterRect, fishDebug, dropSpot } from './gfx/spot3d.js';
 import { loadScenePlates, loadFishPlates, PLATE_STATE } from './gfx/plates.js';
 import { GPU_STATS } from './gfx/util3d.js';
 import { modelsDebug } from './gfx/modelpack.js';
@@ -1156,11 +1156,11 @@ game.bus.on((type, d) => {
     case 'castSweetSpot': sfx.castSweetSpot(d); break;
     case 'cast': sfx.cast(d); break;
     case 'splash': sfx.plop(d); addRipple(d.x, d.y); splash3D(d.x, d.y, false, S.ui.reduced); break;
-    case 'twitch': sfx.twitch(d); break;
-    case 'bite': sfx.bite(S.fish && S.fish.lureP ? { ...d, x: S.fish.lureP.x, y: S.fish.lureP.y } : d); ui.announce('Bite! Set the hook.'); haptic(40); break;
+    case 'twitch': sfx.twitch(d); if (d) { if (d.kind === 'top' || (d.depth || 0) < 0.25) addRipple(d.x, d.y, false, 'vwake'); twitch3D(d, S.ui.reduced); } break;
+    case 'bite': { const lp = S.fish && S.fish.lureP; sfx.bite(lp ? { ...d, x: lp.x, y: lp.y } : d); if (lp) { addRipple(lp.x, lp.y, false, 'coral'); bite3D(lp.x, lp.y, S.ui.reduced); } ui.announce('Bite! Set the hook.'); haptic(40); break; }
     case 'missed': sfx.missed(S.fish && S.fish.lureP ? { x: S.fish.lureP.x, y: S.fish.lureP.y } : undefined); break;
     case 'hooked': sfx.hook(d); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'hook', S.ui.reduced); } haptic([30, 20, 50]); ui.announce(`Fish on! Keep the tension in the good zone.`); break;
-    case 'surgeWindup': sfx.surgeWindup(d && d.nextHeading != null ? { ...d, x: clamp(0.5 + d.nextHeading * 0.5, 0.02, 0.98) } : d); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'surge', S.ui.reduced); } break;
+    case 'surgeWindup': sfx.surgeWindup(d && d.nextHeading != null ? { ...d, x: clamp(0.5 + d.nextHeading * 0.5, 0.02, 0.98) } : d); if (d) { addRipple(d.x, d.y, false, 'gold'); boil3D(d.x, d.y, 'surge', S.ui.reduced, d.nextHeading); } break;
     case 'lastRun': sfx.lastRun(d); ui.announce('Boat-side last run! Ease off the reel.'); break;
     case 'softMouth': sfx.softMouth(d); ui.announce('Soft mouth! Ease off to keep crappie hooked.'); break;
     case 'jumpWindup': sfx.jumpWindup(d); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'jump', S.ui.reduced); } break;
@@ -1180,8 +1180,8 @@ game.bus.on((type, d) => {
       break;
     case 'foul': sfx.foul(S.fish && S.fish.lureP ? { x: S.fish.lureP.x, y: S.fish.lureP.y, depth: S.fish.lureP.depth } : undefined); break;
     case 'back': sfx.back(S.fish && S.fish.lureP ? { x: S.fish.lureP.x, y: S.fish.lureP.y, dFt: 8 } : undefined); break;
-    case 'snag': sfx.snag(S.fish && S.fish.lureP ? { ...(d || {}), x: S.fish.lureP.x, y: S.fish.lureP.y, depth: S.fish.lureP.depth } : d); ui.announce('Snagged! Tap or press Space to pop free.'); haptic(35); break;
-    case 'snagPop': sfx.snagPop(S.fish && S.fish.lureP ? { where: d, x: S.fish.lureP.x, y: S.fish.lureP.y, depth: S.fish.lureP.depth } : d); if (S.fish && S.fish.lureP) { addRipple(S.fish.lureP.x, S.fish.lureP.y); splash3D(S.fish.lureP.x, S.fish.lureP.y, false, S.ui.reduced); } ui.announcePolite('Popped free! 1 minute.'); break;
+    case 'snag': sfx.snag(S.fish && S.fish.lureP ? { ...(d || {}), x: S.fish.lureP.x, y: S.fish.lureP.y, depth: S.fish.lureP.depth } : d); if (S.fish && S.fish.lureP) { addRipple(S.fish.lureP.x, S.fish.lureP.y, false, 'coral'); snag3D(S.fish.lureP.x, S.fish.lureP.y, 'snag', S.ui.reduced); } ui.announce('Snagged! Tap or press Space to pop free.'); haptic(35); break;
+    case 'snagPop': sfx.snagPop(S.fish && S.fish.lureP ? { where: d, x: S.fish.lureP.x, y: S.fish.lureP.y, depth: S.fish.lureP.depth } : d); if (S.fish && S.fish.lureP) { addRipple(S.fish.lureP.x, S.fish.lureP.y, false, 'cream'); snag3D(S.fish.lureP.x, S.fish.lureP.y, 'pop', S.ui.reduced); } ui.announcePolite('Popped free! 1 minute.'); break;
     case 'snagMiss': sfx.snagMiss(S.fish && S.fish.lureP ? { where: d, x: S.fish.lureP.x, y: S.fish.lureP.y, depth: S.fish.lureP.depth } : d); ui.announcePolite('Untangled snag. 4 minutes.'); break;
     case 'say': ui.status(d); break;
     case 'partner': { sfx.partner(d); const msg = `${S.event.partner.name} boated a ${fmtW(d.fish.w, S.settings.units)} ${SPECIES[d.fish.sp].name.toLowerCase()}${d.res.ok ? '' : ' (released: yours are bigger)'}.`; ui.toast(msg); ui.announcePolite(msg); break; }

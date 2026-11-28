@@ -1807,4 +1807,108 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'Non-linear 2D/3D rings and all 6 core gameplay VFX beats: twitch, 0ms BITE, hook zip, windups, snag/foul, snap whip (W4-S3-02)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' }, settings: { motion: 'full' }, seed: 95 });
+      await ready3d(t);
+      await t.game('setState', { profile: { lures: ['craw', 'popper', 'crankS'] } });
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(3);
+      await t.game('pause');
+      await t.game('act', 'animAt', 0);
+
+      // 1a. Beat 1 (topwater twitch): popper V-wake + 3-4 spit quads + 4-6 droplets, 0 ms delay
+      await t.game('act', 'lure', 'popper');
+      await t.game('act', 'cast', 0.52, 0.52, 1);
+      await t.game('act', 'finishAnim');
+      await t.game('setState', { fish: { phase: 'retrieve', snag: null, lureP: { x: 0.52, y: 0.52, depth: 0 }, twitchCd: 0 } });
+      await t.game('act', 'setHook'); // twitch during retrieve
+      await t.waitFrames(2);
+      let s = await t.state();
+      t.equal(s.gfx.spot.vfx.ripCurve, 'easeOutExpo', '3D ripples use easeOutExpo snap-out curve');
+      const bPop = s.gfx.spot.vfx.lastVfxBeat;
+      t.expect(!!bPop && bPop.beat === 'twitch' && bPop.mode === 'topwater' && bPop.crowns >= 3 && bPop.crowns <= 4 && bPop.droplets >= 4 && bPop.droplets <= 6 && bPop.delay === 0, `topwater twitch emits V-wake, 3-4 spit quads, 4-6 droplets (${JSON.stringify(bPop)})`);
+
+      // 1b. Beat 1 (subsurface twitch): 180 ms underwater dart glint + submerged bubbles + 0 above-water droplets
+      await t.game('setState', { fish: { phase: 'aim', lureP: null, twitchCd: 0 } });
+      await t.game('act', 'lure', 'crankS');
+      await t.game('act', 'cast', 0.50, 0.50, 1);
+      await t.game('act', 'finishAnim');
+      await t.game('setState', { fish: { phase: 'retrieve', snag: null, lureP: { x: 0.50, y: 0.50, depth: 4.5 }, twitchCd: 0 } });
+      await t.game('act', 'setHook'); // subsurface twitch
+      await t.waitFrames(2);
+      s = await t.state();
+      const bSub = s.gfx.spot.vfx.lastVfxBeat;
+      t.expect(!!bSub && bSub.beat === 'twitch' && bSub.mode === 'subsurface_glint' && bSub.droplets === 0 && bSub.bubbles >= 3 && bSub.glintDur === 0.18, `subsurface twitch triggers 180 ms underwater dart glint + bubbles with 0 droplets (${JSON.stringify(bSub)})`);
+      t.expect(s.gfx.spot.vfx.dartGlintT > 0 && s.gfx.spot.uw && s.gfx.spot.uw.lureRim > 0.40, `underwater dart glint boosts active lure rim (${s.gfx.spot.uw && s.gfx.spot.uw.lureRim})`);
+
+      // 5a. Beat 5 (3D grass-foul strands + 0.9 s Snag Pop-Free coral pulse -> cream ring snap-out)
+      await t.game('setState', { fish: { fouled: true } });
+      await t.waitFrames(2);
+      s = await t.state();
+      t.equal(s.gfx.spot.lure && s.gfx.spot.lure.fouledVis, true, 'F.fouled toggles 3D grass-foul strands on lure');
+      await t.game('setState', { fish: { fouled: false } });
+      await t.game('act', 'forceSnag', 'brush');
+      await t.waitFrames(2);
+      s = await t.state();
+      const snagLay = await t.game('act', 'layout');
+      t.expect(s.gfx.spot.vfx.lastVfxBeat && s.gfx.spot.vfx.lastVfxBeat.beat === 'snag' && s.gfx.spot.vfx.lastVfxBeat.style === 'coral' && !!snagLay.fishHud.snagPop, `0.9 s Snag Pop-Free fires Strike Coral diamond pulse & world ring (${JSON.stringify(s.gfx.spot.vfx.lastVfxBeat)})`);
+      await t.game('act', 'popSnag');
+      await t.waitFrames(2);
+      s = await t.state();
+      t.equal([s.gfx.spot.vfx.lastVfxBeat.beat, s.gfx.spot.vfx.lastVfxBeat.style], ['snagPop', 'cream'], 'Snag Pop-Free snaps cleanly to cream foam ring on success');
+
+      // 2. Beat 2 (Frame-1 0 ms BITE!): immediate Strike Coral surface boil (delay === 0, never eating into 0.55 s window) + 6-point starburst
+      await t.game('act', 'forceBite', 'largemouth', 5.0);
+      await t.waitFrames(2);
+      s = await t.state();
+      const bBite = s.gfx.spot.vfx.lastVfxBeat;
+      const biteLay = await t.game('act', 'layout');
+      t.expect(!!bBite && bBite.beat === 'bite' && bBite.delay === 0 && bBite.style === 'coral', `Frame-1 0 ms BITE! fires immediate Strike Coral surface boil with 0 delay (${JSON.stringify(bBite)})`);
+      t.expect(s.fish.bite && Math.abs(s.fish.bite.win - 0.55) < 0.01 && biteLay.fishHud.bite && biteLay.fishHud.bite.starburstPoints === 6, `BITE! preserves exact 0.55 s window and 6-point Strike Coral starburst`);
+      varied(t, await t.shot('11c-w4-s3-02-bite-boil', { wait: false }), 'Frame-1 0 ms Strike Coral BITE! starburst + surface boil');
+
+      // 3. Beat 3 (Hook-set 140 ms taut-line water-cut spray zip)
+      await t.game('act', 'setHook');
+      await t.waitFrames(2);
+      s = await t.state();
+      const bHook = s.gfx.spot.vfx.lastVfxBeat;
+      t.expect(!!bHook && bHook.beat === 'hookZip' && bHook.dur === 0.14 && bHook.droplets === 6 && bHook.k === 0.9 && s.gfx.spot.vfx.hookZipT > 0, `hook-set fires 140 ms water-cut spray zip with 6 sheared droplets (${JSON.stringify(bHook)})`);
+
+      // 4a. Beat 4 (0.35 s surgeWindup directional swirl)
+      await t.game('setState', { fish: { fight: { tension: 0.55, dist: 38, x: 0.48, y: 0.42, heading: 1, surge: 0, surgeWindup: 0, surgeT: 0.01, jump: 0, jumpWindup: 0, jumpT: 99 } } });
+      await t.game('step', 2);
+      await t.waitFrames(2);
+      s = await t.state();
+      const bSurge = s.gfx.spot.vfx.lastVfxBeat;
+      t.expect(!!bSurge && bSurge.beat === 'surgeWindup' && bSurge.style === 'gold_swirl' && Math.abs(bSurge.dirX) === 1, `0.35 s surgeWindup fires directional gold surface swirl (${JSON.stringify(bSurge)})`);
+
+      // 4b. Beat 4 (0.40 s jumpWindup rising surface bulge + underwater bubble column)
+      await t.game('setState', { fish: { fight: { surge: 0, surgeWindup: 0, surgeT: 99, jump: 0, jumpWindup: 0, jumpT: 0.01, dist: 34, stamina: 0.85 } } });
+      await t.game('step', 2);
+      await t.waitFrames(2);
+      s = await t.state();
+      const bJump = s.gfx.spot.vfx.lastVfxBeat;
+      t.expect(!!bJump && bJump.beat === 'jumpWindup' && bJump.style === 'bulge' && bJump.bubbles >= 8, `0.40 s jumpWindup fires rising surface bulge + underwater bubble column (${JSON.stringify(bJump)})`);
+      t.expect(s.gfx.spot.uw && s.gfx.spot.uw.bubblesVis && s.gfx.spot.uw.bubblesActive >= 6 && s.gfx.spot.uw.bubblesMaxY <= -0.05, `jumpWindup rising bubble column visible in renderUnderwater() with y <= -0.05 (${JSON.stringify(s.gfx.spot.uw)})`);
+
+      // 6. Beat 6 (250 ms Strike Coral line-snap whip-recoil arc + 6 rod-tip droplets)
+      await t.game('setState', { fish: { phase: 'lost', lost: { why: 'snap', sp: 'largemouth' }, waitT: 1.4 } });
+      await t.waitFrames(2);
+      s = await t.state();
+      const vSnap = s.gfx.spot.vfx;
+      t.equal([vSnap.snapWhipActive, s.gfx.spot.vis, s.gfx.spot.rod.lineHex], [true, true, 0xe85d4a], 'line snap keeps 3D line visible in Strike Coral 0xe85d4a for 250 ms whip-recoil arc');
+      t.expect(vSnap.lastVfxBeat && vSnap.lastVfxBeat.beat === 'snapWhip' && vSnap.lastVfxBeat.dur === 0.25 && vSnap.lastVfxBeat.tipDroplets >= 5 && vSnap.lastVfxBeat.tipDroplets <= 8, `line snap records 250 ms whip-recoil beat with 5-8 rod-tip droplets (${JSON.stringify(vSnap.lastVfxBeat)})`);
+      varied(t, await t.shot('12d-w4-s3-02-snap-whip', { wait: false }), '250 ms Strike Coral line-snap whip-recoil arc');
+
+      // 2D fallback non-linear ripple parity
+      await t.game('setState', { settings: { graphics: '2d' } });
+      const lay2d = await t.game('act', 'layout');
+      t.equal(lay2d.fishHud && lay2d.fishHud.ripCurve, 'easeOutExpo', '2D fallback ripples use easeOutExpo snap-out curves');
+      await t.game('act', 'animAt', null);
+      await t.game('setState', { settings: { graphics: 'auto', motion: 'auto' } });
+      await t.game('resume');
+    },
+  },
 ];

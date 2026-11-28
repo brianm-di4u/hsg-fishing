@@ -551,7 +551,7 @@ function build(o) {
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, landmarksInfo, islandMarkerObj, garvanLights, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, crowns, bubbles, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, rodRoll: 0, basePitch: 0, reelAngle: 0, reelVel: 0, reelPeakVel: 14, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, hookLockT: 0, hookKickT: 0, snagPopT: 0, snapRecoilT: 0, snapKickT: 0, lastCamKickRad: 0, lastSnapHoldActive: false, landedT: 0, lastPhase: '', fightRipAcc: 0, lastSplash: null, buttOffX: 0, buttOff: [0, 0, 0], rodSockets: { rodYaw: 0, rodRoll: 0, basePitch: 0, flexExp: 2.0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, snagPop: 0, snapRecoil: 0, surgeShake: 0 }, rodPhase: 'aim', fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, landmarksInfo, islandMarkerObj, garvanLights, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, crowns, bubbles, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, rodRoll: 0, basePitch: 0, reelAngle: 0, reelVel: 0, reelPeakVel: 14, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, hookLockT: 0, hookKickT: 0, hookZipT: 0, dartGlintT: 0, snagPopT: 0, snapRecoilT: 0, snapKickT: 0, snapWhipT: 0, snapTipDropPending: false, lastSnapWhipActive: false, lastTargetV: new THREE.Vector3(0, 0.1, -10), snapStart: new THREE.Vector3(0, 0.1, -10), lastCamKickRad: 0, lastSnapHoldActive: false, landedT: 0, lastPhase: '', fightRipAcc: 0, jumpBubbleAcc: 0, lastSplash: null, lastVfxBeat: null, buttOffX: 0, buttOff: [0, 0, 0], rodSockets: { rodYaw: 0, rodRoll: 0, basePitch: 0, flexExp: 2.0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, snagPop: 0, snapRecoil: 0, surgeShake: 0 }, rodPhase: 'aim', fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 // Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
@@ -1178,12 +1178,21 @@ export function renderSpot3D(o) {
   s.lastHookLockActive = hookLockActive;
   if (rawPhase === 'retrieve' && s.lastPhase === 'snag') s.snagPopT = 0.09;
   if (rawPhase === 'lost' && s.lastPhase !== 'lost') {
-    const isSnap = !!(F && F.lost && F.lost.why === 'snap' && !o.reduced);
+    const isSnapRaw = !!(F && F.lost && F.lost.why === 'snap');
+    const isSnap = isSnapRaw && !o.reduced;
     s.snapRecoilT = isSnap ? 0.41 : 0;         // 50 ms recoil beat + 360 ms damped backward spring
     s.snapKickT = isSnap ? SNAP_KICK_DUR : 0;  // 180 ms <= 0.030 rad camera pitch kick, zero roll
+    s.snapWhipT = isSnapRaw ? 0.25 : 0;        // 250 ms Strike Coral line-snap whip-recoil arc (W4-S3-02)
+    if (isSnapRaw) {
+      s.snapStart.copy(s.lastTargetV);
+      s.snapTipDropPending = !o.reduced;
+      s.lastVfxBeat = { beat: 'snapWhip', dur: 0.25, colorHex: 0xe85d4a, tipDroplets: o.reduced ? 0 : 6 };
+    }
   } else if (rawPhase !== 'lost') {
     s.snapRecoilT = 0;
     s.snapKickT = 0;
+    s.snapWhipT = 0;
+    s.snapTipDropPending = false;
   }
   if (rawPhase === 'landed' && s.lastPhase !== 'landed') s.landedT = 0;
   if (rawPhase === 'landed') s.landedT = o.reduced ? 0.35 : Math.min(0.35, (s.landedT || 0) + o.dt);
@@ -1480,6 +1489,7 @@ export function renderSpot3D(o) {
       const lm = s.lureFor(lureType, F.color); lm.visible = true; lm.position.set(X, -dm + (dm < 0.05 ? 0.02 : 0), Z);
       if (F.phase === 'bite' && !o.reduced) { lm.position.x += Math.sin(s.animTime * 60) * 0.05; }
       lm.rotation.y = Math.atan2(-X, -Z) + Math.PI / 2;
+      lm.rotation.z = s.dartGlintT > 0 && !o.reduced ? Math.sin((s.dartGlintT / 0.18) * Math.PI) * 0.42 : 0;
       if (lm.userData.blade) lm.userData.blade.rotation.x = s.envTime * 30;
       if (lm.userData.tail) lm.userData.tail.rotation.y = o.reduced ? 0 : Math.sin(s.envTime * 14) * 0.45;
       if (lm.userData.foulMesh) lm.userData.foulMesh.visible = !!F.fouled;
@@ -1534,11 +1544,19 @@ export function renderSpot3D(o) {
         const wk = 1 - clamp(fi.jumpWindup / 0.4, 0, 1);
         if (wk >= 0.45 && !s.jumpBoilMid) {
           s.jumpBoilMid = true;
-          addRipple(s, X, Z, 1.25);
-          if (!o.reduced) s.spray.burst(X, 0.04, Z, 14, 0.9, 1.4, 0.045);
+          addRipple(s, X, Z, 1.25, { delay: 0, style: 3 });
+          if (!o.reduced) s.spray.burst(X, 0.04, Z, 8, 0.85, 1.35, 0.042);
+        }
+        if (!o.reduced) {
+          s.jumpBubbleAcc = (s.jumpBubbleAcc || 0) + o.dt;
+          if (s.jumpBubbleAcc >= 0.11) {
+            s.jumpBubbleAcc -= 0.11;
+            s.bubbles.burst(X, Math.min(-0.18, yy), Z, 3, { spreadR: 0.22, spreadY: 0.28, riseMin: 0.45, riseMax: 0.88 });
+          }
         }
       } else {
         s.jumpBoilMid = false;
+        s.jumpBubbleAcc = 0;
       }
       if (jumping && !s.wasJump) {
         // 3-Read Jump Breach: 40 ms dimple + rip[8] breach collar + 14 angled crown-fan quads clear of silhouette + 20 clamped droplets + submerged bubbles
@@ -1607,11 +1625,17 @@ export function renderSpot3D(o) {
     bend.y -= tension * 0.35;
   }
   const tip = s.rod.pose(rodButt, rodDir, 2.1, bend, s.reelAngle || 0, s.animTime, rs);
+  if (s.snapTipDropPending) {
+    s.snapTipDropPending = false;
+    if (!o.reduced) s.spray.burst(tip.x, tip.y, tip.z, 6, 1.05, 1.35, 0.036);
+  }
   let lineWidth = 1.5;
   let lineHex = 0xf6f3ec;
   let lineAlpha = 0.90;
   let lineDangerPulse = 0;
+  let snapWhipActive = false;
   if (hasTarget) {
+    s.lastTargetV.copy(targetV);
     if (hookLockActive) {
       sag = 0;
       lineWidth = 2.3;
@@ -1635,9 +1659,26 @@ export function renderSpot3D(o) {
     s.line.material.uniforms.width.value = lineWidth;
     s.line.material.uniforms.col.value.set(lineHex);
     s.line.material.uniforms.alpha.value = lineAlpha;
+  } else if (rawPhase === 'lost' && (s.snapWhipT || 0) > 0) {
+    // 250 ms Strike Coral line-snap whip-recoil arc (W4-S3-02)
+    snapWhipActive = true;
+    const uWhip = clamp(1 - s.snapWhipT / 0.25, 0, 1);
+    lineHex = 0xe85d4a;
+    lineWidth = Math.round(lerp(2.4, 1.2, uWhip) * 100) / 100;
+    lineAlpha = clamp(1 - uWhip * 0.85, 0.15, 0.96);
+    s.line.visible = true;
+    s.line.setWhip(tip, s.snapStart, uWhip, o.reduced);
+    s.line.material.uniforms.res.value.set(o.W, o.H);
+    s.line.material.uniforms.width.value = lineWidth;
+    s.line.material.uniforms.col.value.set(lineHex);
+    s.line.material.uniforms.alpha.value = lineAlpha;
+    s.snapWhipT = Math.max(0, s.snapWhipT - o.dt);
   } else {
     s.line.visible = false;
   }
+  s.lastSnapWhipActive = snapWhipActive;
+  if (s.hookZipT > 0) s.hookZipT = Math.max(0, s.hookZipT - o.dt);
+  if (s.dartGlintT > 0) s.dartGlintT = Math.max(0, s.dartGlintT - o.dt);
   s.lastLineSag = Math.round(sag * 1000) / 1000;
   s.lastLineWidth = lineWidth;
   s.lastLineHex = lineHex;
@@ -1789,13 +1830,14 @@ function renderUnderwater(s, r, o, F, lt) {
   if (s.school) s.school.visible = false;
   // Keep s.line visibly attached underwater with viewport-scaled screen width
   if (lineVis) s.line.material.uniforms.res.value.set(rect.w, rect.h);
-  // Subtle underwater rim glow on active lure so it reads cleanly against stained/murky water
+  // Subtle underwater rim glow (+ 180 ms subsurface twitch dart glint flash) on active lure
+  const glintBoost = s.dartGlintT > 0 ? 0.55 * clamp(s.dartGlintT / 0.18, 0, 1) : 0;
   const activeLures = [];
   for (const k in s.lures) {
     const lm = s.lures[k];
     if (lm.visible && lm.userData.rimMat) {
       activeLures.push({ mat: lm.userData.rimMat, prev: lm.userData.rimMat.emissiveIntensity });
-      lm.userData.rimMat.emissiveIntensity = 0.28;
+      lm.userData.rimMat.emissiveIntensity = 0.28 + glintBoost;
     }
   }
   let savedJellies = null;
@@ -1882,29 +1924,95 @@ export function splash3D(x, y, big, reduced) {
   }
   S3.lastSplash = { kind: big ? 'big' : 'cast', crowns: red ? 0 : (big ? 14 : 7), droplets: red ? 0 : (big ? 20 : 11), delay: 0.04 };
 }
-export function boil3D(x, y, kind = 'surge', reduced) {
+export function twitch3D(d, reduced) {
+  if (!S3 || !d) return;
+  const [X, Z] = toW(d.x, d.y);
+  const red = reduced != null ? reduced : S3.reduced;
+  const isTop = d.kind === 'top' || (d.depth || 0) < 0.25;
+  if (isTop) {
+    // Beat 1a: topwater popper spit + directional V-wake toward boat (0 ms delay)
+    const dirX = -X, dirZ = -Z;
+    addRipple(S3, X, Z, 0.78, { delay: 0, style: 0, dirX, dirZ });
+    if (!red) {
+      S3.crowns.burst(X, 0.02, Z, 4, { dirX, dirZ, spread: 0.55, rad0: 0.06, rad1: 0.44, w0: 0.11, h1: 0.30, dur: 0.18, tilt: 0.62 });
+      S3.spray.burst(X, 0.05, Z, 5, 1.15, 1.35, 0.036, { dirX, dirZ, spread: 0.50 });
+    }
+    S3.lastVfxBeat = { beat: 'twitch', mode: 'topwater', crowns: red ? 0 : 4, droplets: red ? 0 : 5, bubbles: 0, delay: 0 };
+  } else {
+    // Beat 1b: 180 ms subsurface dart glint or 120 ms bottom-hop silt/bubble puff (0 above-water droplets)
+    const isBottom = d.kind === 'bottom' || d.kind === 'tube';
+    const dur = isBottom ? 0.12 : 0.18;
+    S3.dartGlintT = dur;
+    if (!red) {
+      const yy = Math.min(-0.12, -(d.depth || 1) * 0.3048);
+      S3.bubbles.burst(X, yy, Z, 4, { spreadR: 0.16, spreadY: 0.12 });
+    }
+    S3.lastVfxBeat = { beat: 'twitch', mode: isBottom ? 'bottom_hop' : 'subsurface_glint', crowns: 0, droplets: 0, bubbles: red ? 0 : 4, glintDur: dur, delay: 0 };
+  }
+}
+export function bite3D(x, y, reduced) {
+  if (!S3) return;
+  const [X, Z] = toW(x, y);
+  const red = reduced != null ? reduced : S3.reduced;
+  // Beat 2: Frame-1 0 ms Strike Coral immediate surface strike boil (zero pre-pop delay per CD-WF4-01 / P-F05)
+  addRipple(S3, X, Z, 1.15, { delay: 0, style: 1 });
+  if (!red) {
+    S3.crowns.burst(X, 0.02, Z, 5, { rad0: 0.08, rad1: 0.56, w0: 0.14, h1: 0.42, dur: 0.20, tilt: 0.46, tint: 0.85 });
+    S3.spray.burst(X, 0.05, Z, 6, 1.0, 1.6, 0.042, { tint: 0.65 });
+  }
+  S3.lastVfxBeat = { beat: 'bite', delay: 0, style: 'coral', crowns: red ? 0 : 5, droplets: red ? 0 : 6 };
+}
+export function snag3D(x, y, mode = 'snag', reduced) {
+  if (!S3) return;
+  const [X, Z] = toW(x, y);
+  const red = reduced != null ? reduced : S3.reduced;
+  if (mode === 'pop') {
+    // Beat 5b: Pop-Free success snaps cleanly to Dogwood Cream foam collar
+    addRipple(S3, X, Z, 0.95, { delay: 0, style: 0 });
+    if (!red) {
+      S3.crowns.burst(X, 0.02, Z, 6, { rad0: 0.08, rad1: 0.48, w0: 0.13, h1: 0.36, dur: 0.20, tilt: 0.48 });
+      S3.spray.burst(X, 0.05, Z, 8, 1.0, 1.45, 0.038);
+    }
+    S3.lastVfxBeat = { beat: 'snagPop', style: 'cream', delay: 0 };
+  } else {
+    // Beat 5a: 0.9 s Snag Pop-Free Strike Coral world pulse
+    addRipple(S3, X, Z, 0.95, { delay: 0, style: 1 });
+    S3.lastVfxBeat = { beat: 'snag', style: 'coral', delay: 0 };
+  }
+}
+export function boil3D(x, y, kind = 'surge', reduced, heading = null) {
   if (!S3) return;
   const [X, Z] = toW(x, y);
   const red = reduced != null ? reduced : S3.reduced;
   if (kind === 'jump') {
+    // Beat 4b: 0.40 s jumpWindup rising surface bulge + underwater bubble column
     addRipple(S3, X, Z, 1.35, { delay: 0, style: 3 });
     if (!red) {
       S3.crowns.burst(X, 0.02, Z, 6, { rad0: 0.14, rad1: 0.65, w0: 0.18, h1: 0.38, dur: 0.22, tilt: 0.52 });
       S3.spray.burst(X, 0.04, Z, 10, 0.95, 1.5, 0.045);
       S3.bubbles.burst(X, -0.35, Z, 10, { spreadR: 0.26, spreadY: 0.42, riseMin: 0.42, riseMax: 0.85 });
     }
+    S3.lastVfxBeat = { beat: 'jumpWindup', style: 'bulge', bubbles: red ? 0 : 10, delay: 0 };
   } else if (kind === 'hook') {
-    addRipple(S3, X, Z, 0.9, { delay: 0, style: 0 });
+    // Beat 3: 140 ms taut-line water-cut spray zip (sheared back toward boat + ripple k=0.9)
+    S3.hookZipT = 0.14;
+    const dirX = -X, dirZ = -Z;
+    addRipple(S3, X, Z, 0.9, { delay: 0, style: 0, dirX, dirZ });
     if (!red) {
-      S3.crowns.burst(X, 0.02, Z, 4, { rad0: 0.08, rad1: 0.58, w0: 0.14, h1: 0.42, dur: 0.14, tilt: 0.62 });
-      S3.spray.burst(X, 0.05, Z, 6, 1.25, 1.55, 0.04);
+      S3.crowns.burst(X, 0.02, Z, 4, { dirX, dirZ, spread: 0.35, rad0: 0.08, rad1: 0.62, w0: 0.14, h1: 0.42, dur: 0.14, tilt: 0.68 });
+      S3.spray.burst(X, 0.05, Z, 6, 1.35, 1.55, 0.04, { dirX, dirZ, spread: 0.32 });
     }
+    S3.lastVfxBeat = { beat: 'hookZip', dur: 0.14, crowns: red ? 0 : 4, droplets: red ? 0 : 6, k: 0.9, delay: 0 };
   } else {
-    addRipple(S3, X, Z, 1.05, { delay: 0, style: 2 });
+    // Beat 4a: 0.35 s surgeWindup directional swirl oriented along nextHeading
+    const dirX = heading != null ? (heading >= 0 ? 1 : -1) : 1;
+    const dirZ = 0.18;
+    addRipple(S3, X, Z, 1.05, { delay: 0, style: 2, dirX, dirZ });
     if (!red) {
-      S3.crowns.burst(X, 0.02, Z, 4, { rad0: 0.14, rad1: 0.64, w0: 0.18, h1: 0.32, dur: 0.24, tilt: 0.65 });
-      S3.spray.burst(X, 0.03, Z, 8, 0.8, 1.1, 0.038);
+      S3.crowns.burst(X, 0.02, Z, 4, { dirX, dirZ, spread: 0.65, rad0: 0.14, rad1: 0.64, w0: 0.18, h1: 0.32, dur: 0.24, tilt: 0.65 });
+      S3.spray.burst(X, 0.03, Z, 6, 0.85, 1.1, 0.038, { dirX, dirZ, spread: 0.60 });
     }
+    S3.lastVfxBeat = { beat: 'surgeWindup', dirX, style: 'gold_swirl', crowns: red ? 0 : 4, droplets: red ? 0 : 6, delay: 0 };
   }
 }
 export function clearSpotSpray() { if (S3) { S3.spray.clear(); S3.crowns.clear(); S3.bubbles.clear(); } }
@@ -2053,6 +2161,11 @@ export function spotDebug() {
       vfxDrawCallsMax: 3,
       vfxDrawCallsActive: (S3.spray.visible ? 1 : 0) + (S3.crowns.visible ? 1 : 0) + (S3.bubbles.visible ? 1 : 0),
       lastSplash: S3.lastSplash || null,
+      lastVfxBeat: S3.lastVfxBeat || null,
+      hookZipT: Math.round((S3.hookZipT || 0) * 1000) / 1000,
+      dartGlintT: Math.round((S3.dartGlintT || 0) * 1000) / 1000,
+      snapWhipActive: !!S3.lastSnapWhipActive,
+      snapWhipT: Math.round((S3.snapWhipT || 0) * 1000) / 1000,
     },
     rodNormals: S3.rod.userData.normalsCount || 0,
     light: S3.lastLight || null,

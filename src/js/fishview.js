@@ -55,7 +55,7 @@ const depthCol = (d) => {
   return 'rgb(22,56,92)';
 };
 
-export function addRipple(x, y, big) { FX.ripples.push({ x, y, t: 0, big: !!big }); }
+export function addRipple(x, y, big, style = 'cream') { FX.ripples.push({ x, y, t: 0, big: !!big, style }); }
 export function fxBusy() { return FX.ripples.length > 0 || FX.drops.length > 0; }
 
 // Static layer: water, shore, cover. Cached per spot/size/DPR/state that changes it.
@@ -168,13 +168,25 @@ export function drawSpot(ctx, R, SR, dt, opts) {
   if (F.follow && F.lureP && F.phase === 'retrieve') {
     drawShadow(ctx, X(F.lureP.x + F.follow.ox), Y(F.lureP.y - 0.06), 30, Math.PI / 2);
   }
-  // ripples
+  // ripples: decelerating easeOutExpo snap-out curves + 180 ms bright foam-crest collar (W4-S3-02)
   for (const rp of FX.ripples) { rp.t += dt; }
   FX.ripples = FX.ripples.filter((rp) => rp.t < (rp.big ? 1.2 : 0.9));
   for (const rp of FX.ripples) {
-    const k = rp.t / (rp.big ? 1.2 : 0.9); ctx.strokeStyle = `rgba(246,243,236,${0.7 * (1 - k)})`; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.ellipse(X(rp.x), Y(rp.y), 6 + k * (rp.big ? 48 : 26), 3 + k * (rp.big ? 20 : 12), 0, 0, 7); ctx.stroke();
+    const dur = rp.big ? 1.2 : 0.9;
+    const k = clamp(rp.t / dur, 0, 1);
+    const ease = 1 - Math.exp(-k * 4.5);
+    const crest = clamp(1 - rp.t / 0.18, 0, 1);
+    const alpha = clamp((0.72 + crest * 0.28) * (1 - k), 0, 1);
+    const rgb = rp.style === 'coral' ? '232,93,74' : rp.style === 'gold' ? '242,165,65' : '246,243,236';
+    const rx = 6 + ease * (rp.big ? 52 : 30), ry = 3 + ease * (rp.big ? 22 : 13);
+    ctx.strokeStyle = `rgba(${rgb},${alpha.toFixed(3)})`;
+    ctx.lineWidth = 1.8 + crest * 1.4;
+    ctx.beginPath(); ctx.ellipse(X(rp.x), Y(rp.y), rx, ry, 0, 0, 7); ctx.stroke();
+    if (rp.style === 'vwake') {
+      ctx.beginPath(); ctx.moveTo(X(rp.x) - rx * 0.7, Y(rp.y) - ry * 0.8); ctx.lineTo(X(rp.x), Y(rp.y) + ry * 0.6); ctx.lineTo(X(rp.x) + rx * 0.7, Y(rp.y) - ry * 0.8); ctx.stroke();
+    }
   }
+  FX.hud.ripCurve = 'easeOutExpo';
   for (const d of FX.drops) { d.t += dt; d.x += d.vx * dt; d.y += d.vy * dt; d.vy += 600 * dt; }
   FX.drops = FX.drops.filter((d) => d.t < 0.6);
   ctx.fillStyle = 'rgba(246,243,236,0.85)'; for (const d of FX.drops) { ctx.beginPath(); ctx.arc(d.x, d.y, 2.2, 0, 7); ctx.fill(); }
@@ -264,7 +276,7 @@ export function drawSpot(ctx, R, SR, dt, opts) {
       drawShadow(ctx, fx, fy, len, f.ang + Math.PI + f.heading * 0.6);
       lureS = { x: fx, y: fy };
       if (f.surgeWindup > 0) { ctx.strokeStyle = 'rgba(242,165,65,0.85)'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(fx, fy, len * 0.55 + (opts.reduced ? 0 : Math.sin(FX.time * 36) * 4), 0, 7); ctx.stroke(); }
-      if (f.jumpWindup > 0) { const p = 1 - clamp(f.jumpWindup / 0.4, 0, 1); ctx.strokeStyle = 'rgba(246,243,236,0.9)'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(fx, fy, 8 + p * len * 0.55, 0, 7); ctx.stroke(); }
+      if (f.jumpWindup > 0) { const p = 1 - clamp(f.jumpWindup / 0.4, 0, 1); const pe = 1 - Math.pow(1 - p, 4); ctx.strokeStyle = 'rgba(246,243,236,0.9)'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(fx, fy, 8 + pe * len * 0.55, 0, 7); ctx.stroke(); }
       if (f.surge > 0 && !opts.reduced) { ctx.strokeStyle = 'rgba(246,243,236,0.5)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(fx, fy, len * 0.6, 0, 7); ctx.stroke(); }
     }
     updateLine(FX.line, tip, lureS, f.tension, 0.3);
@@ -273,6 +285,22 @@ export function drawSpot(ctx, R, SR, dt, opts) {
     drawLine(ctx, FX.line, f.jumpWindup > 0 ? '#F2A541' : dangerLine ? '#E85D4A' : 'rgba(246,243,236,0.95)', lineW2d);
     // opposing-action pull cue (previews nextHeading during surgeWindup), clamped inside R
     drawPullCue(ctx, R, fx, fy, f, dt, opts.reduced);
+  }
+  if (F.phase === 'lost' && F.lost && F.lost.why === 'snap' && (F.lostT || 0) < 0.25) {
+    // 250 ms Strike Coral line-snap whip-recoil arc (2D fallback parity, W4-S3-02)
+    const u = clamp((F.lostT || 0) / 0.25, 0, 1);
+    const ease = 1 - Math.pow(1 - u, 4);
+    const endX = lerp(X(0.5), tip.x, 0.2 + 0.72 * ease);
+    const endY = lerp(Y(0.45), tip.y, 0.2 + 0.72 * ease);
+    const wave = opts.reduced ? 0 : Math.sin(u * 14) * 24 * (1 - u);
+    ctx.save();
+    ctx.strokeStyle = `rgba(232,93,74,${(1 - u * 0.85).toFixed(3)})`;
+    ctx.lineWidth = lerp(2.5, 1.3, u);
+    ctx.beginPath();
+    ctx.moveTo(tip.x, tip.y);
+    ctx.quadraticCurveTo((tip.x + endX) * 0.5 + wave, (tip.y + endY) * 0.5 - Math.abs(wave) * 0.6, endX, endY);
+    ctx.stroke();
+    ctx.restore();
   }
   if (F.phase === 'landed' && F.catch) {
     drawFish(ctx, F.catch.sp, X(0.5), Y(0.62), clamp(R.w * 0.28, 120, 300), { dpr: opts.dpr });
@@ -524,8 +552,9 @@ function drawSpotHud(ctx, R, SR, F, sc, dt, opts) {
           const bx = clamp(bp[0], R.x + 44, R.x + R.w - 44);
           const by = clamp(bp[1], R.y + 52, R.y + R.h - 32);
           const q = 1 - clamp(f.jumpWindup / 0.4, 0, 1);
+          const qe = 1 - Math.pow(1 - q, 4);
           ctx.strokeStyle = 'rgba(242,165,65,0.9)'; ctx.lineWidth = 2.5;
-          ctx.beginPath(); ctx.ellipse(bx, by, 12 + q * 22, (12 + q * 22) * 0.42, 0, 0, 7); ctx.stroke();
+          ctx.beginPath(); ctx.ellipse(bx, by, 12 + qe * 22, (12 + qe * 22) * 0.42, 0, 0, 7); ctx.stroke();
           ctx.fillStyle = '#F2A541'; ctx.strokeStyle = 'rgba(14,34,51,0.85)'; ctx.lineWidth = 3;
           ctx.font = '800 12px system-ui, sans-serif'; ctx.textAlign = 'center';
           ctx.strokeText('RISING', bx, by - 18); ctx.fillText('RISING', bx, by - 18);
