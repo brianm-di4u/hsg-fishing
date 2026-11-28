@@ -1041,27 +1041,33 @@ function finishWeigh() {
 }
 
 // ---------- bus: sounds, toasts, scene glue ----------
+function haptic(pattern) {
+  if (G.S && G.S.ui && G.S.ui.reduced) return;
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    try { navigator.vibrate(pattern); } catch (e) { /* ignore */ }
+  }
+}
 game.bus.on((type, d) => {
   const S = G.S;
   switch (type) {
     case 'cast': sfx.cast(); break;
     case 'splash': sfx.plop(); addRipple(d.x, d.y); splash3D(d.x, d.y, false, S.ui.reduced); break;
-    case 'bite': sfx.bite(); ui.announce('Bite! Set the hook.'); if (navigator.vibrate) try { navigator.vibrate(40); } catch (e) { /* ignore */ } break;
-    case 'hooked': sfx.hook(); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'hook', S.ui.reduced); } ui.announce(`Fish on! Keep the tension in the good zone.`); break;
+    case 'bite': sfx.bite(); ui.announce('Bite! Set the hook.'); haptic(40); break;
+    case 'hooked': sfx.hook(); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'hook', S.ui.reduced); } haptic([30, 20, 50]); ui.announce(`Fish on! Keep the tension in the good zone.`); break;
     case 'surgeWindup': sfx.surgeWindup(); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'surge', S.ui.reduced); } break;
     case 'lastRun': ui.announce('Boat-side last run! Ease off the reel.'); break;
     case 'softMouth': ui.announce('Soft mouth! Ease off to keep crappie hooked.'); break;
     case 'jumpWindup': sfx.jumpWindup(); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'jump', S.ui.reduced); } break;
-    case 'jump': sfx.splash(); { const F = S.fish; if (F && F.fight) { addRipple(F.fight.x, F.fight.y, true); const [x, y] = [L.R.x + F.fight.x * L.R.w, L.R.y + F.fight.y * L.R.h]; if (!S.ui.reduced) for (let i = 0; i < 14; i++) FX.drops.push({ x, y, vx: (Math.random() - 0.5) * 220, vy: -Math.random() * 260, t: 0 }); } ui.announce('It jumped! Ease off but stay tight.'); } break;
-    case 'lost': sfx[d === 'snap' ? 'snap' : 'lost'](); break;
+    case 'jump': sfx.splash(); haptic([35]); { const F = S.fish; if (F && F.fight) { addRipple(F.fight.x, F.fight.y, true); const [x, y] = [L.R.x + F.fight.x * L.R.w, L.R.y + F.fight.y * L.R.h]; if (!S.ui.reduced) for (let i = 0; i < 14; i++) FX.drops.push({ x, y, vx: (Math.random() - 0.5) * 220, vy: -Math.random() * 260, t: 0 }); } ui.announce('It jumped! Ease off but stay tight.'); } break;
+    case 'lost': sfx[d === 'snap' ? 'snap' : 'lost'](); if (d === 'snap') haptic([60, 30, 80]); break;
     case 'spoolWarn': sfx.warn(); ui.announce('Low line! Almost spooled.'); break;
     case 'landed':
       if (S.scene !== 'fish' || !S.fish || S.fish.phase !== 'landed') break;
-      sfx.catch(); clearCatchTimer();
+      sfx.catch(); haptic([25, 40, 45]); clearCatchTimer();
       st.catchT = setTimeout(() => { st.catchT = 0; if (G.S.scene === 'fish' && !G.S.ui.modal && G.S.fish && G.S.fish.phase === 'landed') ui.catchCard(d); }, S.ui.reduced ? 0 : 350);
       ui.announcePolite(`Landed a ${SPECIES[d.sp].name}, ${fmtW(d.w)}.`);
       break;
-    case 'snag': sfx.hook(); ui.announce('Snagged! Tap or press Space to pop free.'); if (navigator.vibrate) try { navigator.vibrate(35); } catch (e) { /* ignore */ } break;
+    case 'snag': sfx.hook(); ui.announce('Snagged! Tap or press Space to pop free.'); haptic(35); break;
     case 'snagPop': sfx.plop(); if (S.fish && S.fish.lureP) { addRipple(S.fish.lureP.x, S.fish.lureP.y); splash3D(S.fish.lureP.x, S.fish.lureP.y, false, S.ui.reduced); } ui.announcePolite('Popped free! 1 minute.'); break;
     case 'snagMiss': sfx.lost(); ui.announcePolite('Untangled snag. 4 minutes.'); break;
     case 'say': ui.status(d); break;

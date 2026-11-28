@@ -549,7 +549,7 @@ function build(o) {
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, landmarksInfo, islandMarkerObj, garvanLights, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, rodRoll: 0, basePitch: 0, reelAngle: 0, reelVel: 0, reelPeakVel: 14, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, snagPopT: 0, snapRecoilT: 0, landedT: 0, lastPhase: '', buttOffX: 0, buttOff: [0, 0, 0], rodSockets: { rodYaw: 0, rodRoll: 0, basePitch: 0, flexExp: 2.0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, snagPop: 0, snapRecoil: 0, surgeShake: 0 }, rodPhase: 'aim', fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, landmarksInfo, islandMarkerObj, garvanLights, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, rodRoll: 0, basePitch: 0, reelAngle: 0, reelVel: 0, reelPeakVel: 14, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, hookLockT: 0, hookKickT: 0, snagPopT: 0, snapRecoilT: 0, snapKickT: 0, lastCamKickRad: 0, lastSnapHoldActive: false, landedT: 0, lastPhase: '', buttOffX: 0, buttOff: [0, 0, 0], rodSockets: { rodYaw: 0, rodRoll: 0, basePitch: 0, flexExp: 2.0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, snagPop: 0, snapRecoil: 0, surgeShake: 0 }, rodPhase: 'aim', fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 // Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
@@ -1076,6 +1076,14 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
 }
 
 // ---------- per-frame ----------
+const FIGHT_YAW_TAU = 0.22;     // smooth ±22° horizontal fight-camera yaw follow time constant (s)
+const JUMP_FOV_ZOOM = 0.19;     // 19% jump FOV zoom cap (18-20%, replacing 55% lurch per CD-WF4-02)
+const HOOK_KICK_DUR = 0.14;     // subtle upward hook-set camera pitch kick duration (s)
+const HOOK_KICK_MAX = 0.022;    // <= 0.025 rad upward pitch kick, zero roll
+const SNAP_HOLD_DUR = 0.05;     // 50 ms post-fight line-snap recoil beat
+const SNAP_KICK_DUR = 0.18;     // 180 ms line-snap camera kick duration (s)
+const SNAP_KICK_MAX = 0.028;    // <= 0.030 rad camera pitch kick, zero roll
+
 // o: { lakeId, spotId, month, clock, weather, R (view rect), W, H, portrait, dt, reduced, fish (S.fish), gen }
 export function renderSpot3D(o) {
   const key = `${o.lakeId}|${o.spotId}|${o.month}|${o.weather && o.weather.clarity}|${GFX.tier}`;
@@ -1103,8 +1111,68 @@ export function renderSpot3D(o) {
     s.portrait = portrait;
   }
   s.lastRect = o.R; s.lastW = o.W; s.lastH = o.H;
-  // smooth ±22° horizontal fight-camera yaw follow (disabled in reduced-motion) + jump punch-in
-  { const fi = F && F.phase === 'fight' && F.fight;
+  // Detect deterministic phase & impulse edges BEFORE camera lookAt so Frame-1 impact beats fire with 0 ms lag (W4-S2-01 / W4-S2-03 / W4-S4-13)
+  const inFight = !!(F && F.phase === 'fight' && F.fight);
+  const curPhase = F ? (F.phase === 'aim' && F.charge != null ? 'charge' : F.phase) : 'aim';
+  const rawPhase = F ? F.phase : 'aim';
+  s.rodPhase = curPhase;
+  const curTwitchCd = (F && F.twitchCd) || 0;
+  if (F && F.phase === 'retrieve' && curTwitchCd > (s.lastTwitchCd || 0) + 0.05) s.twitchT = 0.11;
+  s.lastTwitchCd = curTwitchCd;
+  if (s.twitchT > 0) s.twitchT = Math.max(0, s.twitchT - o.dt);
+  if (rawPhase === 'fight' && s.lastPhase !== 'fight') {
+    s.hookSetT = 0.12;
+    s.hookLockT = o.reduced ? 0 : 0.045;         // 45 ms crisp non-blocking hook-set line/rod lock beat (CD-WF4-02)
+    s.hookKickT = o.reduced ? 0 : HOOK_KICK_DUR; // subtle upward camera pitch kick, zero roll
+    s.hookLockFishTime = s.envTime;
+  } else if (rawPhase !== 'fight') {
+    s.hookLockT = 0;
+    s.hookKickT = 0;
+  }
+  // Strictly forbid render-freeze hit-stop during live 0.7 s jump frames (CD-WF4-02 / P-F03)
+  const hookLockActive = inFight && !(F.fight.jump > 0) && !o.reduced && (s.hookLockT || 0) > 0;
+  s.lastHookLockActive = hookLockActive;
+  if (rawPhase === 'retrieve' && s.lastPhase === 'snag') s.snagPopT = 0.09;
+  if (rawPhase === 'lost' && s.lastPhase !== 'lost') {
+    const isSnap = !!(F && F.lost && F.lost.why === 'snap' && !o.reduced);
+    s.snapRecoilT = isSnap ? 0.41 : 0;         // 50 ms recoil beat + 360 ms damped backward spring
+    s.snapKickT = isSnap ? SNAP_KICK_DUR : 0;  // 180 ms <= 0.030 rad camera pitch kick, zero roll
+  } else if (rawPhase !== 'lost') {
+    s.snapRecoilT = 0;
+    s.snapKickT = 0;
+  }
+  if (rawPhase === 'landed' && s.lastPhase !== 'landed') s.landedT = 0;
+  if (rawPhase === 'landed') s.landedT = o.reduced ? 0.35 : Math.min(0.35, (s.landedT || 0) + o.dt);
+  else s.landedT = 0;
+  s.lastPhase = rawPhase;
+  let hookKickRad = 0;
+  if (!o.reduced && (s.hookKickT || 0) > 0) {
+    const uH = clamp((HOOK_KICK_DUR - s.hookKickT + Math.max(o.dt, 0.016)) / HOOK_KICK_DUR, 0, 1);
+    hookKickRad = Math.sin(uH * Math.PI) * HOOK_KICK_MAX;
+  }
+  let snapKickRad = 0;
+  let snapHoldActive = false;
+  if (!o.reduced && (s.snapKickT || 0) > 0) {
+    const elS = SNAP_KICK_DUR - s.snapKickT;
+    if (elS <= SNAP_HOLD_DUR) {
+      snapKickRad = SNAP_KICK_MAX;
+      snapHoldActive = true;
+    } else {
+      const kS = clamp((elS - SNAP_HOLD_DUR) / (SNAP_KICK_DUR - SNAP_HOLD_DUR), 0, 1);
+      snapKickRad = SNAP_KICK_MAX * (1 - kS) * (1 - kS);
+    }
+  }
+  if (!o.reduced && (s.snapRecoilT || 0) > 0.36) snapHoldActive = true;
+  s.lastSnapHoldActive = snapHoldActive;
+  if (s.hookSetT > 0) s.hookSetT = Math.max(0, s.hookSetT - o.dt);
+  if (s.hookLockT > 0) s.hookLockT = o.reduced ? 0 : Math.max(0, s.hookLockT - o.dt);
+  if (s.hookKickT > 0) s.hookKickT = o.reduced ? 0 : Math.max(0, s.hookKickT - o.dt);
+  if (s.snagPopT > 0) s.snagPopT = Math.max(0, s.snagPopT - o.dt);
+  if (s.snapRecoilT > 0) s.snapRecoilT = o.reduced ? 0 : Math.max(0, s.snapRecoilT - o.dt);
+  if (s.snapKickT > 0) s.snapKickT = o.reduced ? 0 : Math.max(0, s.snapKickT - o.dt);
+
+  // smooth ±22° damped horizontal fight-camera yaw follow (tau = 0.22 s, disabled in reduced-motion) + 19% capped jump FOV zoom + pitch-only impact kicks
+  { const fi = inFight ? F.fight : null;
     const cam = s.camera;
     const MAX_YAW = 22 * Math.PI / 180;
     let wantYaw = 0;
@@ -1115,14 +1183,29 @@ export function renderSpot3D(o) {
       wantYaw = clamp(fishYaw - baseYaw, -MAX_YAW, MAX_YAW);
     }
     if (o.reduced) s.fightYaw = 0;
-    else s.fightYaw = (s.fightYaw || 0) + (wantYaw - (s.fightYaw || 0)) * Math.min(1, o.dt * (fi ? 5 : 3.5));
+    else {
+      const yawAlpha = o.dt > 0 ? 1 - Math.exp(-o.dt / (fi ? FIGHT_YAW_TAU : 0.28)) : 0;
+      s.fightYaw = (s.fightYaw || 0) + (wantYaw - (s.fightYaw || 0)) * yawAlpha;
+    }
     const dx0 = s.look0.x - cam.position.x, dz0 = s.look0.z - cam.position.z;
+    const dist0 = Math.hypot(dx0, dz0);
     const cy = Math.cos(s.fightYaw), sy = Math.sin(s.fightYaw);
-    const hookKickY = (!o.reduced && (s.hookKickT || 0) > 0) ? Math.sin((s.hookKickT / 0.14) * Math.PI) * 0.32 : 0;
-    let tgt = V.c.set(cam.position.x + dx0 * cy - dz0 * sy, s.look0.y + hookKickY, cam.position.z + dx0 * sy + dz0 * cy);
-    const want = fi && fi.jump > 0 && !o.reduced ? 1 : 0; s.zoom += (want - s.zoom) * Math.min(1, o.dt * (want ? 6 : 2.5));
-    if (fi && s.zoom > 0.001) { const [X, Z] = toW(fi.x, fi.y); tgt = tgt.clone().lerp(V.a.set(X, 0.8, Z), 0.75 * s.zoom); }
-    cam.lookAt(tgt); const f = s.fov0 * (1 - 0.55 * s.zoom); if (Math.abs(cam.fov - f) > 0.01) { cam.fov = f; cam.updateProjectionMatrix(); } cam.updateMatrixWorld(); }
+    const camKickRad = o.reduced ? 0 : clamp(hookKickRad + snapKickRad, -0.03, 0.03);
+    s.lastCamKickRad = camKickRad;
+    const basePitch = Math.atan2(s.look0.y - cam.position.y, dist0);
+    const tgtY = camKickRad !== 0 ? cam.position.y + Math.tan(basePitch + camKickRad) * dist0 : s.look0.y;
+    const tgt = V.c.set(cam.position.x + dx0 * cy - dz0 * sy, tgtY, cam.position.z + dx0 * sy + dz0 * cy);
+    const wantZoom = fi && fi.jump > 0 && !o.reduced ? 1 : 0;
+    if (o.reduced) s.zoom = 0;
+    else {
+      const zoomAlpha = o.dt > 0 ? 1 - Math.exp(-o.dt / (wantZoom ? 0.14 : 0.35)) : 0;
+      s.zoom = (s.zoom || 0) + (wantZoom - (s.zoom || 0)) * zoomAlpha;
+    }
+    if (fi && s.zoom > 0.001) { const [X, Z] = toW(fi.x, fi.y); tgt.lerp(V.a.set(X, 0.8, Z), 0.70 * s.zoom); }
+    cam.lookAt(tgt);
+    const f = s.fov0 * (1 - JUMP_FOV_ZOOM * s.zoom);
+    if (Math.abs(cam.fov - f) > 0.01) { cam.fov = f; cam.updateProjectionMatrix(); }
+    cam.updateMatrixWorld(); }
   const lt = lightFor(o.clock, o.month, o.weather, { mist: (o.month <= 3 || o.month >= 10) && o.clock < 9 * 60 });
   const fogD = 0.00045 * lt.fogDensity;
   s.lastFogD = fogD;
@@ -1210,42 +1293,6 @@ export function renderSpot3D(o) {
   const MAX_ROD_YAW = 22 * Math.PI / 180;
   const MAX_AIM_YAW = 14 * Math.PI / 180;
   const MAX_ROD_ROLL = 10 * Math.PI / 180;
-  const inFight = !!(F && F.phase === 'fight' && F.fight);
-  const curPhase = F ? (F.phase === 'aim' && F.charge != null ? 'charge' : F.phase) : 'aim';
-  const rawPhase = F ? F.phase : 'aim';
-  s.rodPhase = curPhase;
-
-  // Detect deterministic impulse edges from simulation state (0 ms pre-action delay)
-  const curTwitchCd = (F && F.twitchCd) || 0;
-  if (F && F.phase === 'retrieve' && curTwitchCd > (s.lastTwitchCd || 0) + 0.05) s.twitchT = 0.11;
-  s.lastTwitchCd = curTwitchCd;
-  if (s.twitchT > 0) s.twitchT = Math.max(0, s.twitchT - o.dt);
-  if (rawPhase === 'fight' && s.lastPhase !== 'fight') {
-    s.hookSetT = 0.12;
-    s.hookLockT = o.reduced ? 0 : 0.045; // 45 ms crisp non-blocking hook-set line/rod lock beat (CD-WF4-02)
-    s.hookKickT = o.reduced ? 0 : 0.14;  // subtle upward camera pitch kick, zero roll
-    s.hookLockFishTime = s.envTime;
-  } else if (rawPhase !== 'fight') {
-    s.hookLockT = 0;
-    s.hookKickT = 0;
-  }
-  const hookLockActive = inFight && !o.reduced && (s.hookLockT || 0) > 0;
-  s.lastHookLockActive = hookLockActive;
-  if (rawPhase === 'retrieve' && s.lastPhase === 'snag') s.snagPopT = 0.09;
-  if (rawPhase === 'lost' && s.lastPhase !== 'lost') {
-    s.snapRecoilT = (F && F.lost && F.lost.why === 'snap' && !o.reduced) ? 0.41 : 0; // 50 ms recoil beat + 360 ms damped backward spring
-  } else if (rawPhase !== 'lost') {
-    s.snapRecoilT = 0;
-  }
-  if (rawPhase === 'landed' && s.lastPhase !== 'landed') s.landedT = 0;
-  if (rawPhase === 'landed') s.landedT = o.reduced ? 0.35 : Math.min(0.35, (s.landedT || 0) + o.dt);
-  else s.landedT = 0;
-  s.lastPhase = rawPhase;
-  if (s.hookSetT > 0) s.hookSetT = Math.max(0, s.hookSetT - o.dt);
-  if (s.hookLockT > 0) s.hookLockT = o.reduced ? 0 : Math.max(0, s.hookLockT - o.dt);
-  if (s.hookKickT > 0) s.hookKickT = o.reduced ? 0 : Math.max(0, s.hookKickT - o.dt);
-  if (s.snagPopT > 0) s.snagPopT = Math.max(0, s.snagPopT - o.dt);
-  if (s.snapRecoilT > 0) s.snapRecoilT = o.reduced ? 0 : Math.max(0, s.snapRecoilT - o.dt);
 
   // Layer 1: basePose across all 10 phases (aim, charge, flight, retrieve, bite, fight, snag, lost, landed, back)
   let wantRodYaw = 0, wantRodRoll = 0, wantBasePitch = 0, wantRodUp = 0;
@@ -1841,6 +1888,22 @@ export function spotDebug() {
     b: [p[p.length - 3], p[p.length - 2], p[p.length - 1]],
     cam: S3.camera.position.toArray(),
     fightYawDeg: Math.round(((S3.fightYaw || 0) * 180 / Math.PI) * 100) / 100,
+    camInfo: {
+      fov: Math.round(S3.camera.fov * 100) / 100,
+      fov0: Math.round((S3.fov0 || S3.camera.fov) * 100) / 100,
+      zoom: Math.round((S3.zoom || 0) * 1000) / 1000,
+      zoomCap: JUMP_FOV_ZOOM,
+      fovZoomFrac: S3.fov0 ? Math.round((1 - S3.camera.fov / S3.fov0) * 1000) / 1000 : 0,
+      fightYawDeg: Math.round(((S3.fightYaw || 0) * 180 / Math.PI) * 100) / 100,
+      fightYawTau: FIGHT_YAW_TAU,
+      camKickRad: Math.round((S3.lastCamKickRad || 0) * 10000) / 10000,
+      hookKickT: Math.round((S3.hookKickT || 0) * 1000) / 1000,
+      snapKickT: Math.round((S3.snapKickT || 0) * 1000) / 1000,
+      snapKickDur: SNAP_KICK_DUR,
+      snapHoldActive: !!S3.lastSnapHoldActive,
+      snapRecoilT: Math.round((S3.snapRecoilT || 0) * 1000) / 1000,
+      horizonRollRad: Math.round(Math.asin(clamp(S3.camera.matrixWorld.elements[1], -1, 1)) * 10000) / 10000,
+    },
     bowBox,
     envTime: S3.envTime,
     animTime: S3.animTime,

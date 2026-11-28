@@ -1921,4 +1921,156 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'fight-camera yaw follow (tau=0.22s), 19% jump FOV cap, hook-set/snap recoil & camera kick, tiered haptics, clamped chevron & CSS transitions (W4-S2-03)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 89, settings: { graphics: 'auto', motion: 'full' } });
+      await fishAt(t, 'h-docks');
+      await waitFor(t, (q) => q.gfx && q.gfx.spot, 15000, '3D spot ready');
+      await t.game('pause');
+
+      // Install navigator.vibrate spy for tiered haptic verification
+      await t.page.evaluate(() => {
+        window.__vibeLog = [];
+        try {
+          Object.defineProperty(navigator, 'vibrate', {
+            configurable: true,
+            value: (pat) => { window.__vibeLog.push(Array.isArray(pat) ? pat.slice() : pat); return true; },
+          });
+        } catch (e) {
+          navigator.vibrate = (pat) => { window.__vibeLog.push(Array.isArray(pat) ? pat.slice() : pat); return true; };
+        }
+      });
+
+      // 1. Bite -> Hook-set: tiered haptics + Frame-1 upward pitch kick (<= 0.025 rad, zero roll) + non-blocking lock beat
+      await castTo(t, 0.5, 0.36);
+      await t.game('act', 'forceBite', 'largemouth', 5.2);
+      await t.waitFrames(2);
+      await t.game('act', 'setHook');
+      await t.waitFrames(1);
+      const sHook = await t.state();
+      const ciHook = sHook.gfx.spot.camInfo;
+      t.equal(ciHook.fightYawTau, 0.22, 'fight-camera yaw damper locks tau=0.22 s');
+      t.equal(ciHook.zoomCap, 0.19, 'jump FOV zoom cap locked at 19% (inside 18-20%, replacing 55% lurch per CD-WF4-02)');
+      t.expect(ciHook.camKickRad > 0 && ciHook.camKickRad <= 0.025, `hook-set applies Frame-1 upward camera pitch kick <= 0.025 rad (${ciHook.camKickRad} rad)`);
+      t.expect(Math.abs(ciHook.horizonRollRad) <= 0.002, `hook-set camera kick keeps horizon roll at 0 (${ciHook.horizonRollRad} rad)`);
+      t.equal(sHook.gfx.spot.rod.hookLockActive, true, 'heavy hook-set engages non-freezing rod/fish lock beat');
+
+      // 2. Smooth ±22° damped fight-camera yaw follow + opposing clamped chevron
+      await t.game('setState', { fish: { fight: { dist: 20, stamina: 0.9, tension: 0.52, heading: 1, ang: -0.65, surge: 0.6, surgeT: 99, jumpT: 99, jump: 0, jumpWindup: 0 } } });
+      await t.game('step', 25);
+      await t.waitFrames(1);
+      const yawF1 = (await t.state()).gfx.spot.camInfo.fightYawDeg;
+      await t.waitFrames(20);
+      const sYaw = await t.state();
+      const layYaw = await t.game('act', 'layout');
+      const yawSettled = sYaw.gfx.spot.camInfo.fightYawDeg;
+      t.expect(yawSettled > 4 && yawSettled <= 22.05 && Math.abs(yawSettled) > Math.abs(yawF1) * 1.2, `fight-camera yaw damps smoothly with tau=0.22s up to +22 deg (${yawF1} -> ${yawSettled} deg)`);
+      t.expect(Math.abs(sYaw.gfx.spot.camInfo.horizonRollRad) <= 0.002, `fight-camera yaw maintains zero roll (${sYaw.gfx.spot.camInfo.horizonRollRad} rad)`);
+      t.expect(layYaw.fishHud.chevron && layYaw.fishHud.chevron.label === '< PULL' && layYaw.fishHud.chevron.x0 >= layYaw.water.x + 8 && layYaw.fishHud.chevron.x1 <= layYaw.water.x + layYaw.water.w - 8, `opposing fight chevron '< PULL' stays clamped inside R (${JSON.stringify(layYaw.fishHud.chevron)})`);
+
+      // 3. Live 0.7 s jump: 18-20% FOV zoom cap (zero 55% lurch), ZERO render-freeze hit-stop (CD-WF4-02), and jump haptic [35]
+      await t.game('setState', { fish: { fight: { dist: 28, stamina: 0.85, tension: 0.42, heading: 1, x: 0.52, y: 0.56, surge: 0, surgeWindup: 0, surgeT: 99, jump: 0, jumpWindup: 0.03, jumpT: 99 } } });
+      await t.game('step', 3); // crosses jumpWindup -> live jump and emits bus 'jump'
+      let maxFovZoom = 0, envBefore = 0, envAfter = 0, jumpLockSeen = false, maxJumpRoll = 0;
+      const tJump0 = (await t.state()).fish.fight.t;
+      for (let i = 0; i < 20; i++) {
+        await t.waitFrames(1);
+        const sj = await t.state();
+        if (i === 0) envBefore = sj.gfx.spot.envTime;
+        envAfter = sj.gfx.spot.envTime;
+        maxFovZoom = Math.max(maxFovZoom, sj.gfx.spot.camInfo.fovZoomFrac);
+        maxJumpRoll = Math.max(maxJumpRoll, Math.abs(sj.gfx.spot.camInfo.horizonRollRad));
+        if (sj.gfx.spot.rod.hookLockActive) jumpLockSeen = true;
+        if (i === 10) await t.shot('52i-w4-s2-03-jump-fov-cam', { wait: false });
+      }
+      await t.game('step', 2);
+      const tJump1 = (await t.state()).fish.fight.t;
+      t.expect(maxFovZoom >= 0.12 && maxFovZoom <= 0.20, `jump FOV zoom caps cleanly inside 18-20% without 55% lurch (max=${(maxFovZoom * 100).toFixed(1)}%)`);
+      t.equal(jumpLockSeen, false, 'CD-WF4-02: zero render-freeze hit-stop during live 0.7 s jump frames');
+      t.expect(envAfter > envBefore + 0.15 && tJump1 > tJump0, `world clock and fight sim stay 100% live across jump (${envBefore.toFixed(2)} -> ${envAfter.toFixed(2)}, fightT ${tJump0.toFixed(2)} -> ${tJump1.toFixed(2)})`);
+      t.expect(maxJumpRoll <= 0.002, `jump camera keeps zero roll (${maxJumpRoll} rad)`);
+
+      // 4. Post-fight line snap: 50 ms recoil beat + <= 0.030 rad 180 ms camera kick + [60,30,80] haptic
+      await t.game('setState', { fish: { fight: { tension: 1.35, overT: 0.44, jump: 0, jumpWindup: 0, dist: 35 } } });
+      await t.game('step', 2); // triggers lose('snap') via simulation
+      await t.waitFrames(1);
+      const sSnap = await t.state();
+      const ciSnap = sSnap.gfx.spot.camInfo;
+      t.equal(sSnap.fish.phase, 'lost', 'over-tension transitions cleanly into lost (snap)');
+      t.equal(ciSnap.snapHoldActive, true, '50 ms post-fight line-snap recoil beat activates on Frame 1');
+      t.expect(ciSnap.camKickRad >= 0.015 && ciSnap.camKickRad <= 0.030, `line-snap camera kick stays > 0 and <= 0.030 rad (${ciSnap.camKickRad} rad)`);
+      t.equal(ciSnap.snapKickDur, 0.18, 'line-snap camera kick duration locked at 180 ms');
+      t.expect(Math.abs(ciSnap.horizonRollRad) <= 0.002, `line-snap camera kick keeps horizon roll at 0 (${ciSnap.horizonRollRad} rad)`);
+      t.expect(Math.abs(sSnap.gfx.spot.rod.sockets.snapRecoil) > 0.35, `line-snap fires -28 deg rod recoil (${sSnap.gfx.spot.rod.sockets.snapRecoil} rad)`);
+      await t.shot('52j-w4-s2-03-snap-recoil', { wait: false });
+      await t.waitFrames(14); // ~233 ms > 180 ms
+      const ciSnapEnd = (await t.state()).gfx.spot.camInfo;
+      t.equal([ciSnapEnd.snapKickT, ciSnapEnd.camKickRad, ciSnapEnd.snapHoldActive], [0, 0, false], '180 ms line-snap camera kick settles cleanly back to 0');
+
+      // Non-snap loss ('thrown') produces zero camera kick and zero snap recoil
+      await t.game('setState', { fish: { phase: 'aim', lost: null, lureP: null } });
+      await t.waitFrames(2);
+      await castTo(t, 0.5, 0.36);
+      await t.game('act', 'forceBite', 'largemouth', 3.5);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { tension: 0.02, slackT: 2.5, dist: 30, jump: 0 } } });
+      await t.game('step', 2); // triggers lose('thrown')
+      await t.waitFrames(1);
+      const ciThrown = (await t.state()).gfx.spot.camInfo;
+      t.equal([ciThrown.snapKickT, ciThrown.camKickRad, ciThrown.snapHoldActive], [0, 0, false], 'thrown hook loss applies zero snap camera kick');
+
+      // Snag + Landed haptics
+      await t.game('setState', { fish: { phase: 'aim', lost: null, lureP: null } });
+      await castTo(t, 0.5, 0.36);
+      await t.game('act', 'forceSnag', 'brush');
+      await t.game('act', 'popSnag');
+      await t.game('act', 'forceBite', 'largemouth', 4.6);
+      await t.game('act', 'setHook');
+      await t.game('act', 'land');
+
+      const vibes = await t.page.evaluate(() => window.__vibeLog.slice());
+      const hasPat = (p) => vibes.some((v) => JSON.stringify(v) === JSON.stringify(p));
+      t.expect(hasPat(40) && hasPat([30, 20, 50]) && hasPat([35]) && hasPat([60, 30, 80]) && hasPat([25, 40, 45]) && hasPat(35), `all tiered haptics fired cleanly (${JSON.stringify(vibes)})`);
+
+      // 5. Reduced-motion zeroes fight yaw, jump FOV zoom, hook/snap kicks, haptics, and CSS transitions
+      await t.game('act', 'release');
+      await t.game('setState', { settings: { motion: 'reduced' } });
+      await t.page.evaluate(() => { window.__vibeLog = []; });
+      await castTo(t, 0.5, 0.36);
+      await t.game('act', 'forceBite', 'largemouth', 5.0);
+      await t.game('act', 'setHook');
+      await t.waitFrames(1);
+      const ciRedHook = (await t.state()).gfx.spot.camInfo;
+      t.equal([ciRedHook.camKickRad, ciRedHook.hookKickT, ciRedHook.fightYawDeg], [0, 0, 0], 'reduced-motion zeroes hook-set camera kick and fight yaw');
+      await t.game('setState', { fish: { fight: { jump: 0.65, tension: 0.45, heading: 1, x: 0.85, y: 0.55 } } });
+      await t.waitFrames(6);
+      const ciRedJump = (await t.state()).gfx.spot.camInfo;
+      t.equal([ciRedJump.zoom, ciRedJump.fovZoomFrac, ciRedJump.fightYawDeg], [0, 0, 0], 'reduced-motion zeroes jump FOV zoom and fight-camera yaw');
+      await t.game('setState', { fish: { fight: { tension: 1.35, overT: 0.44, jump: 0 } } });
+      await t.game('step', 2);
+      await t.waitFrames(1);
+      const ciRedSnap = (await t.state()).gfx.spot.camInfo;
+      t.equal([ciRedSnap.snapKickT, ciRedSnap.camKickRad, ciRedSnap.snapHoldActive, ciRedSnap.snapRecoilT], [0, 0, false, 0], 'reduced-motion zeroes line-snap recoil and camera kick');
+      const redVibes = await t.page.evaluate(() => window.__vibeLog.slice());
+      t.equal(redVibes.length, 0, `reduced-motion suppresses all haptics (got ${JSON.stringify(redVibes)})`);
+
+      // Verify CSS transitions on buttons/cards/toasts/modals exist in full motion and zero cleanly in reduced motion
+      const cssRed = await t.page.evaluate(() => {
+        const b = document.getElementById('action');
+        return { dur: getComputedStyle(b).transitionDuration, tFast: getComputedStyle(document.body).getPropertyValue('--t-fast').trim(), tPanel: getComputedStyle(document.body).getPropertyValue('--t-panel').trim() };
+      });
+      t.equal([cssRed.tFast, cssRed.tPanel], ['0ms', '0ms'], 'reduced-motion zeroes 120-180 ms CSS transition tokens');
+      await t.game('setState', { settings: { motion: 'full' } });
+      const cssFull = await t.page.evaluate(() => {
+        const b = document.querySelector('#fishbar .btn.lure');
+        return { dur: getComputedStyle(b).transitionDuration, tFast: getComputedStyle(document.documentElement).getPropertyValue('--t-fast').trim(), tPanel: getComputedStyle(document.documentElement).getPropertyValue('--t-panel').trim() };
+      });
+      t.equal([cssFull.tFast, cssFull.tPanel], ['120ms', '180ms'], 'full-motion exposes 120 ms / 180 ms CSS transition tokens');
+      t.expect(/0\.12s/.test(cssFull.dur), `buttons apply 120 ms CSS transitions (${cssFull.dur})`);
+
+      await t.game('setState', { settings: { motion: 'auto' } });
+      await t.game('resume');
+    },
+  },
 ];
