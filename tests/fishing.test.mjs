@@ -1521,4 +1521,103 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'active-play Canvas HUD motion: easeOutExpo BITE! starburst, 140ms fight chevron ease & surgeWindup pulse, critically damped tension needle (W5-S4-03)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 73, settings: { graphics: 'auto', motion: 'full' } });
+      await fishAt(t, 'h-docks');
+      await waitFor(t, (q) => q.gfx && q.gfx.spot, 15000, '3D spot ready');
+      await t.game('pause');
+
+      // 1. BITE! easeOutExpo snap-out ring + angular 6-point Strike Coral starburst (3D and 2D fallback)
+      await castTo(t, 0.5, 0.36);
+      await t.game('act', 'forceBite', 'largemouth', 3.6);
+      let sawFastOut = false;
+      let biteSample = null;
+      for (let i = 0; i < 24; i++) {
+        await t.waitFrames(1);
+        const lay = await t.game('act', 'layout');
+        const bt = lay.fishHud && lay.fishHud.bite;
+        if (bt) {
+          biteSample = bt;
+          if (bt.ringK > 0.08 && bt.ringK < 0.72) {
+            const expected = 1 - Math.exp(-bt.ringK * 4.5);
+            if (Math.abs(bt.ringEase - expected) < 0.015 && bt.ringEase > bt.ringK + 0.15) sawFastOut = true;
+          }
+        }
+      }
+      t.expect(!!biteSample && biteSample.curve === 'easeOutExpo' && biteSample.starburstPoints === 6 && biteSample.starburstOuter > biteSample.r + 7 && biteSample.ringDrawn === true, `3D BITE! renders easeOutExpo ring + 6-point Strike Coral starburst (${JSON.stringify(biteSample)})`);
+      t.equal(sawFastOut, true, 'BITE! ring follows fast-out easeOutExpo curve (1 - exp(-k * 4.5)), strictly faster than linear k');
+      await t.shot('11c-w5-s4-03-bite-starburst', { wait: false });
+
+      // 2D fallback parity for easeOutExpo starburst
+      await t.game('setState', { settings: { graphics: '2d' } });
+      await t.waitFrames(2);
+      const lay2dBite = await t.game('act', 'layout');
+      t.expect(lay2dBite.fishHud.bite && lay2dBite.fishHud.bite.is3D === false && lay2dBite.fishHud.bite.curve === 'easeOutExpo' && lay2dBite.fishHud.bite.starburstPoints === 6, `2D fallback BITE! renders easeOutExpo + 6-point starburst (${JSON.stringify(lay2dBite.fishHud.bite)})`);
+      await t.game('setState', { settings: { graphics: 'auto' } });
+
+      // 2. Opposing fight chevron 140 ms directional flip ease + Alert Gold surgeWindup pulse (both 3D and 2D)
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { dist: 45, stamina: 0.8, tension: 0.35, heading: 1, nextHeading: null, surge: 0, surgeWindup: 0, surgeT: 99, jumpT: 99, x: 0.5, y: 0.45 } } });
+      await t.waitFrames(3);
+      let lay = await t.game('act', 'layout');
+      t.equal([lay.fishHud.chevron.pullDir, lay.fishHud.chevron.dispDir, lay.fishHud.chevron.flipT], [-1, -1, 1], 'chevron initializes settled at < PULL (-1)');
+
+      // Flip heading to -1 -> pullDir flips to +1, starting 140 ms ease (never teleports instantaneously)
+      await t.game('act', 'animAt', 0);
+      await t.game('setState', { fish: { fight: { heading: -1, surgeWindup: 0.3, nextHeading: -1 } } });
+      const flipStart = (await t.game('act', 'layout')).fishHud.chevron;
+      t.expect(flipStart.pullDir === 1 && flipStart.flipDur === 0.14 && flipStart.flipT === 0 && flipStart.dispDir === -1, `chevron starts 140 ms ease instead of teleporting instantaneously (${JSON.stringify(flipStart)})`);
+      t.expect(flipStart.windup === true && flipStart.windupPulse >= 0 && flipStart.windupPulse <= 1, `chevron activates Alert Gold pulse during 0.35 s surgeWindup (${JSON.stringify(flipStart)})`);
+      await t.game('act', 'animAt', null);
+      await t.waitFrames(1);
+      await t.shot('12e-w5-s4-03-chevron-windup', { wait: false });
+      for (let i = 0; i < 24; i++) {
+        await t.waitFrames(1);
+        lay = await t.game('act', 'layout');
+        if (lay.fishHud.chevron && lay.fishHud.chevron.flipT >= 1) break;
+      }
+      t.equal([lay.fishHud.chevron.pullDir, lay.fishHud.chevron.dispDir, lay.fishHud.chevron.flipT], [1, 1, 1], 'chevron finishes 140 ms ease cleanly at PULL > (+1)');
+
+      // 3. Critically damped tension needle (tau = 0.035 s) + SLACK / DANGER collar accents (zero tremor under reduced motion)
+      await t.game('setState', { fish: { fight: { tension: 0.35, surgeWindup: 0 } } });
+      for (let i = 0; i < 24; i++) {
+        await t.waitFrames(1);
+        lay = await t.game('act', 'layout');
+        if (Math.abs(lay.fishHud.gauge.needleTension - 0.35) < 0.015) break;
+      }
+      // Step jump tension to 0.94 with animAt frozen: needle holds prior damped value instead of snapping raw, then converges with zero overshoot
+      await t.game('act', 'animAt', 0);
+      await t.game('setState', { fish: { fight: { tension: 0.94 } } });
+      const gStep0 = (await t.game('act', 'layout')).fishHud.gauge;
+      t.expect(gStep0.needleTau === 0.035 && gStep0.needleTension < 0.50 && gStep0.collar === 'danger', `needle holds damped state (tau=0.035s) instead of snapping raw to 0.94, with DANGER collar (${JSON.stringify(gStep0)})`);
+      await t.game('act', 'animAt', null);
+      let maxNeedle = gStep0.needleTension;
+      let settled = gStep0;
+      for (let i = 0; i < 30; i++) {
+        await t.waitFrames(1);
+        settled = (await t.game('act', 'layout')).fishHud.gauge;
+        maxNeedle = Math.max(maxNeedle, settled.needleTension);
+        if (Math.abs(settled.needleTension - 0.94) < 0.02) break;
+      }
+      t.expect(Math.abs(settled.needleTension - 0.94) < 0.025 && maxNeedle <= 0.945, `critically damped needle converges cleanly to 0.94 with zero overshoot (settled=${settled.needleTension}, max=${maxNeedle})`);
+      await t.shot('12f-w5-s4-03-danger-collar', { wait: false });
+
+      // SLACK collar accent
+      await t.game('setState', { fish: { fight: { tension: 0.08 } } });
+      await t.waitFrames(2);
+      const gSlack = (await t.game('act', 'layout')).fishHud.gauge;
+      t.equal(gSlack.collar, 'slack', `radial gauge activates SLACK collar below 0.15 (${JSON.stringify(gSlack)})`);
+
+      // Reduced motion zeroes DANGER needle tremor while preserving static DANGER collar
+      await t.game('setState', { settings: { motion: 'reduced' }, fish: { fight: { tension: 0.95 } } });
+      await t.waitFrames(3);
+      const gRed = (await t.game('act', 'layout')).fishHud.gauge;
+      t.equal([gRed.collar, gRed.collarStatic, gRed.tremor], ['danger', true, 0], `reduced motion zeroes needle tremor and keeps static DANGER collar (${JSON.stringify(gRed)})`);
+
+      await t.game('setState', { settings: { motion: 'auto' } });
+      await t.game('resume');
+    },
+  },
 ];

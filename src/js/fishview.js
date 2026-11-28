@@ -8,7 +8,45 @@ import { makeLine, updateLine, drawLine } from './line.js';
 import { drawFish } from './art.js';
 import { genAt, isNight } from './sim.js';
 
-export const FX = { ripples: [], drops: [], line: makeLine(), lastPhase: null, time: 0, hud: { release: null, bite: null, chevron: null, gauge: null, sonar: null, underwater: null, snagPop: null } };
+const CHEVRON_FLIP_DUR = 0.14;
+const NEEDLE_TAU = 0.035;
+export const FX = {
+  ripples: [], drops: [], line: makeLine(), lastPhase: null, time: 0,
+  anim: { pullDir: 0, pullFrom: 0, pullTo: 0, pullT: 1, needleVal: null, needleVel: 0 },
+  hud: { release: null, bite: null, chevron: null, gauge: null, sonar: null, underwater: null, snagPop: null },
+};
+function resetFightAnim() {
+  FX.anim.pullDir = 0; FX.anim.pullFrom = 0; FX.anim.pullTo = 0; FX.anim.pullT = 1;
+  FX.anim.needleVal = null; FX.anim.needleVel = 0;
+}
+function stepNeedle(target, dt) {
+  if (FX.anim.needleVal == null) {
+    FX.anim.needleVal = target;
+    FX.anim.needleVel = 0;
+    return target;
+  }
+  if (dt > 0) {
+    const w = 1 / NEEDLE_TAU;
+    const x0 = FX.anim.needleVal - target;
+    const v0 = FX.anim.needleVel;
+    const b = v0 + w * x0;
+    const e = Math.exp(-w * dt);
+    FX.anim.needleVal = target + (x0 + b * dt) * e;
+    FX.anim.needleVel = (v0 - w * b * dt) * e;
+  }
+  return FX.anim.needleVal;
+}
+function drawStarburst(ctx, cx, cy, points, rOut, rIn, rot = -Math.PI / 2) {
+  ctx.beginPath();
+  const n = points * 2;
+  for (let i = 0; i < n; i++) {
+    const a = rot + (i * Math.PI) / points;
+    const rr = i % 2 === 0 ? rOut : rIn;
+    const px = cx + Math.cos(a) * rr, py = cy + Math.sin(a) * rr;
+    i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+  }
+  ctx.closePath();
+}
 const bgCache = { key: '', cv: null };
 
 const depthCol = (d) => {
@@ -107,8 +145,9 @@ export function drawSpot(ctx, R, SR, dt, opts) {
   const L = getLake(D.lake); const spot = L.spot(F.spot); const sc = sceneFor(spot);
   const gen = genAt(D.gen, D.clock) && spot.type === 'tailrace';
   FX.time += dt;
+  if (F.phase !== 'fight') resetFightAnim();
   FX.hud.release = null; FX.hud.bite = null; FX.hud.chevron = null; FX.hud.gauge = null; FX.hud.sonar = null; FX.hud.underwater = null; FX.hud.snagPop = null;
-  if (opts.overlay) { drawSpotHud(ctx, R, SR, F, sc, opts); return; }
+  if (opts.overlay) { drawSpotHud(ctx, R, SR, F, sc, dt, opts); return; }
   const X = (x) => R.x + x * R.w, Y = (y) => R.y + y * R.h;
   ctx.drawImage(background(sc, R, opts.dpr, D.month, gen, D.weather.clarity), R.x, R.y, R.w, R.h);
   ctx.save(); ctx.beginPath(); ctx.rect(R.x, R.y, R.w, R.h); ctx.clip();
@@ -223,7 +262,7 @@ export function drawSpot(ctx, R, SR, dt, opts) {
     updateLine(FX.line, tip, lureS, f.tension, 0.3);
     drawLine(ctx, FX.line, f.tension > 0.85 ? '#FF8A7A' : f.jumpWindup > 0 ? '#F2A541' : 'rgba(246,243,236,0.95)', 1.6);
     // opposing-action pull cue (previews nextHeading during surgeWindup), clamped inside R
-    drawPullCue(ctx, R, fx, fy, f);
+    drawPullCue(ctx, R, fx, fy, f, dt, opts.reduced);
   }
   if (F.phase === 'landed' && F.catch) {
     drawFish(ctx, F.catch.sp, X(0.5), Y(0.62), clamp(R.w * 0.28, 120, 300), { dpr: opts.dpr });
@@ -234,7 +273,7 @@ export function drawSpot(ctx, R, SR, dt, opts) {
   if (isNight(D.clock, D.month)) { ctx.fillStyle = 'rgba(10,16,40,0.45)'; ctx.fillRect(R.x, R.y, R.w, R.h); }
   else if (D.clock > D.sun.set - 40 || D.clock < D.sun.rise + 30) { ctx.fillStyle = 'rgba(181,86,143,0.16)'; ctx.fillRect(R.x, R.y, R.w, R.h); }
   ctx.restore();
-  if (F.phase === 'fight' && F.fight) drawGauge(ctx, R, F.fight);
+  if (F.phase === 'fight' && F.fight) drawGauge(ctx, R, F.fight, dt, opts.reduced);
   if (SR) drawSonar(ctx, SR, F, sc);
 }
 
@@ -261,39 +300,70 @@ function drawLureDot(ctx, x, y, F, depth) {
   ctx.globalAlpha = 1;
 }
 
-// Opposing-action fight chevron pill ('< PULL' / 'PULL >'), clamped strictly inside R so close-in portrait fights stay legible.
-function drawPullCue(ctx, R, fx, fy, f) {
+// Opposing-action fight chevron pill ('< PULL' / 'PULL >') with 140 ms directional flip ease and Alert Gold surgeWindup pulse (W5-S4-03).
+function drawPullCue(ctx, R, fx, fy, f, dt = 0, reduced = false) {
   const steerH = (f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading;
   const fishDir = steerH >= 0 ? 1 : -1;
   const pullDir = -fishDir; // pull rod opposite the fish's swim direction
+  const a = FX.anim;
+  if (a.pullTo === 0 || reduced) {
+    a.pullFrom = pullDir; a.pullTo = pullDir; a.pullDir = pullDir; a.pullT = 1;
+  } else if (pullDir !== a.pullTo) {
+    a.pullFrom = a.pullDir; a.pullTo = pullDir; a.pullT = 0;
+  }
+  if (a.pullT < 1 && dt > 0) {
+    a.pullT = Math.min(1, a.pullT + dt / CHEVRON_FLIP_DUR);
+    const ease = 1 - Math.pow(1 - a.pullT, 3);
+    a.pullDir = lerp(a.pullFrom, a.pullTo, ease);
+  }
+  const dispDir = a.pullDir;
   const w = 78, h = 26;
   const padX = Math.min(56, R.w * 0.5 - 2);
-  const cx = clamp(fx + pullDir * 44, R.x + padX, R.x + R.w - padX);
+  const cx = clamp(fx + dispDir * 44, R.x + padX, R.x + R.w - padX);
   const cy = clamp(fy, R.y + 52, R.y + R.h - 44);
-  const hot = f.surge > 0 || f.surgeWindup > 0;
+  const windup = f.surgeWindup > 0;
+  const hot = f.surge > 0 || windup;
+  const wPulse = windup ? (reduced ? 1 : 0.5 + 0.5 * Math.sin(FX.time * 24)) : 0;
+  const flipSettle = a.pullT < 1 ? 1 - 0.12 * Math.sin(a.pullT * Math.PI) : 1;
+  const pillScale = windup && !reduced ? 1 + 0.045 * wPulse : 1;
   const col = hot ? '#F2A541' : '#F6F3EC';
+  const arrowDir = dispDir >= 0 ? 1 : -1;
   ctx.save();
+  ctx.translate(cx, cy);
+  if (windup) {
+    const pad = reduced ? 3.5 : 2 + wPulse * 4.5;
+    ctx.strokeStyle = reduced ? '#F2A541' : `rgba(242,165,65,${(0.4 + 0.55 * wPulse).toFixed(3)})`;
+    ctx.lineWidth = 2.2;
+    roundRect(ctx, -(w / 2 + pad), -(h / 2 + pad), w + pad * 2, h + pad * 2, 13 + pad * 0.6);
+    ctx.stroke();
+  }
+  ctx.scale(pillScale, pillScale * flipSettle);
   ctx.fillStyle = 'rgba(14,34,51,0.88)';
-  roundRect(ctx, cx - w / 2, cy - h / 2, w, h, 13);
+  roundRect(ctx, -w / 2, -h / 2, w, h, 13);
   ctx.fill();
   ctx.strokeStyle = hot ? '#F2A541' : 'rgba(246,243,236,0.45)';
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = windup ? 2.4 : 1.5;
   ctx.stroke();
   ctx.strokeStyle = col; ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  const ax = cx + pullDir * 24;
+  const ax = arrowDir * 24;
   ctx.beginPath();
-  ctx.moveTo(ax - pullDir * 5, cy - 5.5);
-  ctx.lineTo(ax + pullDir * 2.5, cy);
-  ctx.lineTo(ax - pullDir * 5, cy + 5.5);
+  ctx.moveTo(ax - arrowDir * 5, -5.5);
+  ctx.lineTo(ax + arrowDir * 2.5, 0);
+  ctx.lineTo(ax - arrowDir * 5, 5.5);
   ctx.stroke();
   ctx.fillStyle = col;
   ctx.font = '800 12px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('PULL', cx - pullDir * 7, cy + 0.5);
+  ctx.fillText('PULL', -arrowDir * 7, 0.5);
   ctx.restore();
   FX.hud.chevron = {
     fishDir, pullDir,
+    dispDir: Math.round(dispDir * 1000) / 1000,
+    flipT: Math.round(a.pullT * 1000) / 1000,
+    flipDur: CHEVRON_FLIP_DUR,
+    windup,
+    windupPulse: Math.round(wPulse * 1000) / 1000,
     label: pullDir < 0 ? '< PULL' : 'PULL >',
     cx: Math.round(cx), cy: Math.round(cy),
     x0: Math.round(cx - w / 2), y0: Math.round(cy - h / 2),
@@ -351,7 +421,7 @@ function drawReleaseCue(ctx, R, x, y, font, stroke, is3D, opts) {
   FX.hud.release = { cx: Math.round(rx), cy: Math.round(ry), statusBottom: Math.round(sBot), is3D };
 }
 
-// Unified Strike Coral Canvas BITE! '!' badge matching #action.ph-bite (#F06E5B light / #FF7B6B dark, #14283A ink, #E85D4A non-text ring/starburst, W5-S2-02 / CD-WF5-03 / W5-P-N04).
+// Unified Strike Coral Canvas BITE! '!' badge with easeOutExpo snap-out ring and angular 6-point Strike Coral starburst (W5-S2-02 / W5-S4-03 / W5-P-N04).
 function drawBiteCue(ctx, R, lx, ly, offsetY, r, fontSize, is3D, opts) {
   const reduced = !!(opts && opts.reduced);
   const dark = !!(G.S && G.S.ui && G.S.ui.theme === 'dark');
@@ -363,22 +433,32 @@ function drawBiteCue(ctx, R, lx, ly, offsetY, r, fontSize, is3D, opts) {
   const minY = Math.min(maxY, sBot + 24);
   const cx = clamp(lx, R.x + 28, R.x + R.w - 28);
   const cy = clamp(ly - offsetY, minY, maxY);
+  const k = reduced ? 0 : (FX.time * 3) % 1;
+  const ease = reduced ? 1 : (1 - Math.exp(-k * 4.5));
+  const ringRad = reduced ? 0 : (is3D ? 12 + ease * 32 : 10 + ease * 28);
+  const starOut = r + (reduced ? 10 : 8 + ease * 5);
+  const starIn = r + 2;
   ctx.save();
-  // Non-text Strike Coral starburst & ring (#E85D4A strictly for non-text geometry)
-  ctx.strokeStyle = stroke;
-  ctx.lineWidth = 3;
-  if (reduced) {
-    if (is3D) { ctx.beginPath(); ctx.ellipse(lx, ly, 24, 10, 0, 0, 7); ctx.stroke(); }
-    else { ctx.beginPath(); ctx.arc(lx, ly, 22, 0, 7); ctx.stroke(); }
-  } else {
-    const k = (FX.time * 3) % 1;
-    const rad = (is3D ? 12 + k * 30 : 10 + k * 26);
-    if (is3D) { ctx.beginPath(); ctx.ellipse(lx, ly, rad, rad * 0.4, 0, 0, 7); ctx.stroke(); }
-    else { ctx.beginPath(); ctx.arc(lx, ly, rad, 0, 7); ctx.stroke(); }
+  // Non-text Strike Coral easeOutExpo water ring (#E85D4A strictly for non-text geometry; suppressed under reduced motion)
+  if (!reduced) {
+    ctx.save();
+    ctx.strokeStyle = stroke;
+    ctx.globalAlpha = 1 - k * 0.65;
+    ctx.lineWidth = 3 - k * 1.2;
+    if (is3D) { ctx.beginPath(); ctx.ellipse(lx, ly, ringRad, ringRad * 0.4, 0, 0, 7); ctx.stroke(); }
+    else { ctx.beginPath(); ctx.arc(lx, ly, ringRad, 0, 7); ctx.stroke(); }
+    ctx.restore();
   }
+  // Angular 6-point Strike Coral starburst behind '!' medallion (static under reduced motion)
+  drawStarburst(ctx, cx, cy, 6, starOut, starIn, -Math.PI / 2);
+  ctx.fillStyle = stroke;
+  ctx.fill();
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
   ctx.fillStyle = fill;
   ctx.strokeStyle = ink;
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 2.6;
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, 7);
   ctx.fill();
@@ -390,11 +470,22 @@ function drawBiteCue(ctx, R, lx, ly, offsetY, r, fontSize, is3D, opts) {
   ctx.fillText('!', cx, cy + 1);
   ctx.textBaseline = 'alphabetic';
   ctx.restore();
-  FX.hud.bite = { cx: Math.round(cx), cy: Math.round(cy), r, statusBottom: Math.round(sBot), fill, ink, stroke, is3D };
+  FX.hud.bite = {
+    cx: Math.round(cx), cy: Math.round(cy), r, statusBottom: Math.round(sBot),
+    fill, ink, stroke, is3D,
+    curve: 'easeOutExpo',
+    ringK: Math.round(k * 1000) / 1000,
+    ringEase: Math.round(ease * 1000) / 1000,
+    ringRad: Math.round(ringRad * 10) / 10,
+    ringDrawn: !reduced,
+    starburstPoints: 6,
+    starburstOuter: Math.round(starOut * 10) / 10,
+    starburstStatic: reduced,
+  };
 }
 
 // The HUD layer over the 3D spot: aim hint, bite cue, snag pop cue, fight arrow, gauge, sonar.
-function drawSpotHud(ctx, R, SR, F, sc, opts) {
+function drawSpotHud(ctx, R, SR, F, sc, dt, opts) {
   const pr = opts.overlay.project;
   for (const rp of FX.ripples) rp.t += 1; FX.ripples = []; FX.drops = [];
   if (F.phase === 'aim' && F.charge != null && ringAt(F.charge) < sweetSpot()) {
@@ -413,7 +504,7 @@ function drawSpotHud(ctx, R, SR, F, sc, opts) {
     const f = F.fight; const p = pr(f.x, f.y, f.jump > 0 ? -2 : 1);
     if (p && f.jump <= 0) {
       const [fx, fy] = p;
-      drawPullCue(ctx, R, fx, fy, f);
+      drawPullCue(ctx, R, fx, fy, f, dt, opts.reduced);
       if (f.jumpWindup > 0) {
         const bp = pr(f.x, f.y, 0);
         if (bp) {
@@ -428,7 +519,7 @@ function drawSpotHud(ctx, R, SR, F, sc, opts) {
         }
       }
     }
-    drawGaugeRadial(ctx, R, f, opts.reduced);
+    drawGaugeRadial(ctx, R, f, dt, opts.reduced);
   }
   const uw = opts.overlay.underwater;
   if (uw) {
@@ -446,8 +537,8 @@ function drawSpotHud(ctx, R, SR, F, sc, opts) {
 }
 
 // Radial tension gauge beside the reel (3D view): a 240° arc with hatched SLACK, solid GOOD and striped DANGER
-// zones, each labelled, a marker for the tension, the fish's stamina as an inner ring and the line out in the centre.
-function drawGaugeRadial(ctx, R, f, reduced) {
+// zones, critically damped display needle (tau=0.035s), subtle SLACK/DANGER collar accents, stamina ring and line out.
+function drawGaugeRadial(ctx, R, f, dt = 0, reduced = false) {
   const shortLand = R.h <= 410 && R.w > R.h * 1.1;
   const small = R.w < 600 || shortLand;
   const rad = shortLand ? 48 : small ? 52 : 74;
@@ -455,9 +546,29 @@ function drawGaugeRadial(ctx, R, f, reduced) {
   const marginB = shortLand ? 16 : small ? 18 : 26;
   const cx = R.x + R.w - rad - marginR, cy = R.y + R.h - rad - marginB;
   const a0 = Math.PI * 0.75, span = Math.PI * 1.5; const ang = (v) => a0 + clamp(v / 1.1, 0, 1) * span;
+  const dispTension = stepNeedle(f.tension, dt);
+  const collar = f.tension > 0.85 ? 'danger' : f.tension < 0.15 ? 'slack' : (f.surgeWindup > 0 ? 'windup' : 'none');
   ctx.save();
   ctx.fillStyle = 'rgba(14,34,51,0.90)'; ctx.beginPath(); ctx.arc(cx, cy, rad + 14, 0, 7); ctx.fill();
   ctx.strokeStyle = '#8A6A3A'; ctx.lineWidth = 1.5; ctx.stroke();
+  // Subtle SLACK / DANGER / surgeWindup outer collar accents (static under reduced motion)
+  if (collar === 'danger') {
+    const aCol = reduced ? 0.92 : 0.55 + 0.35 * (0.5 + 0.5 * Math.sin(FX.time * 18));
+    ctx.strokeStyle = `rgba(232,93,74,${aCol.toFixed(3)})`; ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.arc(cx, cy, rad + 15.5, 0, 7); ctx.stroke();
+    ctx.strokeStyle = '#FF7B6B'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(cx, cy, rad + 1.5, ang(0.85), ang(1.1)); ctx.stroke();
+  } else if (collar === 'slack') {
+    const aCol = reduced ? 0.85 : 0.45 + 0.35 * (0.5 + 0.5 * Math.sin(FX.time * 10));
+    ctx.strokeStyle = `rgba(143,198,218,${aCol.toFixed(3)})`; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(cx, cy, rad + 15.5, 0, 7); ctx.stroke();
+    ctx.strokeStyle = '#8FC6DA'; ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.arc(cx, cy, rad + 1.5, ang(0), ang(0.15)); ctx.stroke();
+  } else if (collar === 'windup') {
+    const aCol = reduced ? 0.8 : 0.45 + 0.4 * (0.5 + 0.5 * Math.sin(FX.time * 24));
+    ctx.strokeStyle = `rgba(242,165,65,${aCol.toFixed(3)})`; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(cx, cy, rad + 15.5, 0, 7); ctx.stroke();
+  }
   const band = (v0, v1, fill, pattern) => {
     ctx.beginPath(); ctx.arc(cx, cy, rad, ang(v0), ang(v1)); ctx.arc(cx, cy, rad - 16, ang(v1), ang(v0), true); ctx.closePath();
     ctx.fillStyle = fill; ctx.fill();
@@ -470,8 +581,9 @@ function drawGaugeRadial(ctx, R, f, reduced) {
   // stamina ring
   ctx.strokeStyle = 'rgba(195,211,223,0.35)'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(cx, cy, rad - 25, a0, a0 + span); ctx.stroke();
   ctx.strokeStyle = '#F2A541'; ctx.beginPath(); ctx.arc(cx, cy, rad - 25, a0, a0 + span * clamp(f.stamina, 0, 1)); ctx.stroke();
-  // tension marker
-  const shake = f.tension > 0.85 && !reduced ? Math.sin(FX.time * 70) * 0.025 : 0; const a = ang(f.tension) + shake;
+  // critically damped tension needle (zero tremor under reduced motion)
+  const shake = f.tension > 0.85 && !reduced ? Math.sin(FX.time * 52) * 0.016 : 0;
+  const a = ang(dispTension) + shake;
   ctx.save(); ctx.translate(cx, cy); ctx.rotate(a);
   ctx.fillStyle = '#F2A541'; ctx.strokeStyle = '#14283A'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(rad + 9, 0); ctx.lineTo(rad - 22, -7); ctx.lineTo(rad - 22, 7); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
@@ -498,13 +610,27 @@ function drawGaugeRadial(ctx, R, f, reduced) {
     outerLeft: Math.round(cx - rad - 14), outerRight: Math.round(cx + rad + 14),
     outerTop: Math.round(cy - rad - 14), outerBottom: Math.round(cy + rad + 14),
     slackLabel, goodLabel, dangerLabel,
+    needleTension: Math.round(dispTension * 1000) / 1000,
+    rawTension: Math.round(f.tension * 1000) / 1000,
+    needleTau: NEEDLE_TAU,
+    tremor: Math.round(shake * 10000) / 10000,
+    collar,
+    collarStatic: !!reduced,
   };
 }
 
 // Tension gauge: vertical bar with hatched SLACK, GOOD and striped DANGER zones, labels, stamina and distance.
-function drawGauge(ctx, R, f) {
+function drawGauge(ctx, R, f, dt = 0, reduced = false) {
   const w = R.w < 600 ? 26 : 34, h = Math.min(300, R.h * (R.w < 600 ? 0.42 : 0.6)), x = R.x + 10, y = R.y + (R.h - h) / 2;
+  const dispTension = stepNeedle(f.tension, dt);
+  const collar = f.tension > 0.85 ? 'danger' : f.tension < 0.15 ? 'slack' : (f.surgeWindup > 0 ? 'windup' : 'none');
   ctx.fillStyle = 'rgba(14,34,51,0.82)'; roundRect(ctx, x - 8, y - 30, w + 92, h + 70, 10); ctx.fill();
+  if (collar !== 'none') {
+    ctx.strokeStyle = collar === 'danger' ? '#E85D4A' : collar === 'slack' ? '#8FC6DA' : '#F2A541';
+    ctx.lineWidth = collar === 'danger' ? 3 : 2;
+    roundRect(ctx, x - 8, y - 30, w + 92, h + 70, 10);
+    ctx.stroke();
+  }
   const zy = (v) => y + h - clamp(v / 1.1, 0, 1) * h;
   ctx.fillStyle = '#2E6A3C'; ctx.fillRect(x, zy(0.85), w, zy(0.15) - zy(0.85));
   // DANGER stripes
@@ -514,7 +640,7 @@ function drawGauge(ctx, R, f) {
   ctx.save(); ctx.beginPath(); ctx.rect(x, zy(0.15), w, y + h - zy(0.15)); ctx.clip(); ctx.fillStyle = '#4A5675'; ctx.fillRect(x, y, w, h);
   ctx.strokeStyle = 'rgba(246,243,236,0.4)'; ctx.lineWidth = 2; for (let i = 0; i < h; i += 8) { ctx.beginPath(); ctx.moveTo(x, y + i); ctx.lineTo(x + w, y + i); ctx.stroke(); } ctx.restore();
   ctx.strokeStyle = '#F6F3EC'; ctx.lineWidth = 2; ctx.strokeRect(x, y, w, h);
-  const my = zy(f.tension);
+  const my = zy(dispTension);
   ctx.fillStyle = '#F2A541'; ctx.strokeStyle = '#14283A'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(x - 6, my - 8); ctx.lineTo(x + w + 6, my - 8); ctx.lineTo(x + w + 14, my); ctx.lineTo(x + w + 6, my + 8); ctx.lineTo(x - 6, my + 8); ctx.closePath(); ctx.fill(); ctx.stroke();
   ctx.font = '700 12px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#F6F3EC';
@@ -523,6 +649,14 @@ function drawGauge(ctx, R, f) {
   ctx.textAlign = 'left'; ctx.fillStyle = f.dist >= SPOOL_WARN ? '#FF7B6B' : '#F6F3EC'; ctx.fillText(f.dist >= SPOOL_WARN ? `${Math.round(f.dist)} ft LOW` : `${Math.round(f.dist)} ft`, x, y + h + 18);
   ctx.fillStyle = '#C3D3DF'; ctx.fillRect(x + 50, y + h + 9, 52, 8); ctx.fillStyle = '#F2A541'; ctx.fillRect(x + 50, y + h + 9, 52 * f.stamina, 8);
   ctx.fillStyle = '#F6F3EC'; ctx.font = '600 11px system-ui, sans-serif'; ctx.fillText('fish', x + 50, y + h + 30);
+  FX.hud.gauge = {
+    needleTension: Math.round(dispTension * 1000) / 1000,
+    rawTension: Math.round(f.tension * 1000) / 1000,
+    needleTau: NEEDLE_TAU,
+    tremor: 0,
+    collar,
+    collarStatic: !!reduced,
+  };
 }
 
 // Sonar strip: cross-section from the boat to the lure with depth scale, lure and fish marks.
