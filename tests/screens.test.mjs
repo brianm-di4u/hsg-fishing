@@ -213,7 +213,7 @@ export const tests = [
         const cs = getComputedStyle(page);
         return { bg: cs.backgroundColor, h2Font: getComputedStyle(h2).fontFamily };
       });
-      t.equal(campStyle.bg, 'rgb(237, 229, 212)', `Campaign page uses warm Field-Guide Paper #EDE5D4 instead of cold #E9EEF1 (${campStyle.bg})`);
+      t.equal(campStyle.bg, 'rgba(237, 229, 212, 0.95)', `Campaign page uses warm Field-Guide Paper rgba(237,229,212,0.95) instead of cold #E9EEF1 (${campStyle.bg})`);
       t.expect(isDisplayFont(campStyle.h2Font), `Campaign h2 uses unified display font (${campStyle.h2Font})`);
       t.expect(await t.page.locator('#scene-campaign .lock svg.ui-ico-lock').count() >= 3, 'locked campaign chapters use inline SVG padlock');
       t.equal(await t.page.locator('#scene-campaign .banner.win svg.ui-ico-trophy').count(), 1, 'champion banner uses inline SVG trophy');
@@ -683,6 +683,107 @@ export const tests = [
       await t.game('scene', 'journal');
       await t.page.locator('[data-act="jtab"][data-v="landmarks"]').click();
       t.equal(await checkSvgGrammar('#scene-journal .badge.pace-ok svg.ui-ico-check'), { count: 1, allValid: true }, 'Journal Landmarks Visited badge renders unified checkmark SVG');
+    },
+  },
+  {
+    name: 'dual-surface Warm Paper / Brass-Trimmed Lodge Glass unification and custom cedar/brass range sliders (W5-S2-01)',
+    async run(t) {
+      const surfaceInfo = (sel) => t.page.evaluate((s) => {
+        const el = document.querySelector(s);
+        if (!el) return null;
+        const cs = getComputedStyle(el);
+        const m = cs.backgroundColor.match(/rgba?\(([^)]+)\)/);
+        const p = m ? m[1].split(',').map((x) => parseFloat(x)) : [0, 0, 0, 0];
+        return {
+          bg: cs.backgroundColor,
+          r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1,
+          borderTop: cs.borderTopColor,
+          borderBottom: cs.borderBottomColor,
+          color: cs.color,
+          minHeight: cs.minHeight,
+        };
+      }, sel);
+      const isLodgeGlass = (x) => !!(x && x.r <= 20 && x.g <= 40 && x.b <= 60 && x.a >= 0.86);
+      const isBrass = (col) => col === 'rgb(138, 106, 58)';
+
+      // 1. Warm Field-Guide Paper tokens on Light mode + dark uncaught Journal silhouette filter
+      await t.game('setState', { settings: { theme: 'light' } });
+      await t.game('scene', 'setup');
+      const paper = await surfaceInfo('#scene-setup .page');
+      t.equal(paper && paper.bg, 'rgba(237, 229, 212, 0.95)', `Light page surface uses Warm Field-Guide Paper rgba(237,229,212,0.95) (${paper && paper.bg})`);
+
+      await t.game('setState', { settings: { theme: 'dark' } });
+      await t.game('scene', 'journal');
+      const silFilter = await t.page.evaluate(() => {
+        const cv = document.querySelector('#scene-journal .species li:not(.got) canvas');
+        return cv ? getComputedStyle(cv).filter : '';
+      });
+      t.expect(/invert\(0\.75\)/.test(silFilter), `Dark uncaught Journal silhouettes invert cleanly for contrast (${silFilter})`);
+
+      // 2. Settings custom cedar/brass range sliders (zero Chromium default blue) + live --range-pct fill
+      await t.game('setState', { settings: { theme: 'light' } });
+      await t.game('scene', 'settings');
+      const sliderCheck = await t.page.evaluate(() => {
+        const vol = document.getElementById('vol');
+        const amb = document.getElementById('amb-vol');
+        let cssText = '';
+        for (const sheet of document.styleSheets) {
+          try { for (const r of sheet.cssRules) cssText += r.cssText + '\n'; } catch (e) { /* ignore */ }
+        }
+        return {
+          volApp: getComputedStyle(vol).appearance,
+          ambApp: getComputedStyle(amb).appearance,
+          volPct: vol.style.getPropertyValue('--range-pct').trim(),
+          ambPct: amb.style.getPropertyValue('--range-pct').trim(),
+          hasTrack: /::-webkit-slider-runnable-track/.test(cssText),
+          hasThumb: /::-webkit-slider-thumb/.test(cssText),
+        };
+      });
+      t.equal(sliderCheck, { volApp: 'none', ambApp: 'none', volPct: '50%', ambPct: '55%', hasTrack: true, hasThumb: true }, 'Settings range sliders use custom appearance:none cedar/brass tracks & thumbs');
+      await t.page.locator('#vol').evaluate((el) => { el.value = '0.8'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      t.equal(await t.page.evaluate(() => document.getElementById('vol').style.getPropertyValue('--range-pct').trim()), '80%', 'Volume drag updates --range-pct fill live');
+      await t.shot('37c-settings-cedar-sliders');
+
+      // 3. Brass-Trimmed Lodge Glass across #hud, #mapbar buttons, #card, #status, #toast, #fishbar, and Livewell Drawer in Light mode
+      await quick(t, { mode: 'campaign', chapter: 'ch1', hour: 17 * 60, weather: { sky: 'clear' }, settings: { theme: 'light' } });
+      await t.game('act', 'select', 'c-bluff');
+      await t.page.locator('#mapbar [data-act="scan"]').click();
+      const hudS = await surfaceInfo('#hud');
+      const mbBtnS = await surfaceInfo('#mapbar [data-act="spotList"]');
+      const cardS = await surfaceInfo('#card');
+      const statusS = await surfaceInfo('#status');
+      const toastS = await surfaceInfo('#toast');
+      t.expect(isLodgeGlass(hudS) && isBrass(hudS.borderBottom), `#hud uses Brass-Trimmed Lodge Glass (${JSON.stringify(hudS)})`);
+      t.expect(isLodgeGlass(mbBtnS) && isBrass(mbBtnS.borderTop), `#mapbar buttons use Brass-Trimmed Lodge Glass (${JSON.stringify(mbBtnS)})`);
+      t.expect(isLodgeGlass(cardS) && isBrass(cardS.borderTop), `#card uses Brass-Trimmed Lodge Glass instead of white slab (${JSON.stringify(cardS)})`);
+      t.expect(isLodgeGlass(statusS) && isBrass(statusS.borderTop), `#status uses Brass-Trimmed Lodge Glass (${JSON.stringify(statusS)})`);
+      t.expect(isLodgeGlass(toastS) && isBrass(toastS.borderTop), `#toast uses Brass-Trimmed Lodge Glass (${JSON.stringify(toastS)})`);
+      await t.shot('06m-lodge-glass-map-card');
+
+      await t.page.locator('#hud-well').click();
+      await waitFor(t, (q) => q.ui.modal === 'livewell', 2000, 'livewell open');
+      const lwS = await surfaceInfo('#modal .sheet.livewell');
+      t.expect(isLodgeGlass(lwS) && isBrass(lwS.borderTop), `Livewell Drawer uses Brass-Trimmed Lodge Glass (${JSON.stringify(lwS)})`);
+      await t.page.locator('#modal [data-act="closeModal"]').click();
+
+      // 4. Ch. 3 Striper Fund stockModal & Results (.page.res min-height: auto) use Brass-Trimmed Lodge Glass
+      await t.game('setState', { profile: { money: 4000, stocking: null, campaign: { unlocked: ['ch1', 'ch2', 'ch3'] } } });
+      await t.seed(5);
+      await t.game('newGame', { mode: 'campaign', chapter: 'ch3', seed: 5, start: true });
+      for (let d = 0; d < 2; d++) {
+        for (const w of [5, 5, 5, 5, 5]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+        await t.game('act', 'endDay'); await t.game('act', 'finishAnim');
+        if (d === 0) { await t.page.locator('[data-act="nextDay"]').click(); await t.game('act', 'start'); }
+      }
+      await t.page.locator('[data-act="finish"]').click();
+      await waitFor(t, (q) => q.ui.modal === 'stock', 3000, 'stockModal open');
+      const stockS = await surfaceInfo('#modal .sheet.stock');
+      const resS = await surfaceInfo('#scene-results .page.res');
+      t.expect(isLodgeGlass(stockS) && isBrass(stockS.borderTop), `stockModal uses Brass-Trimmed Lodge Glass (${JSON.stringify(stockS)})`);
+      const resH = await t.page.evaluate(() => ({ h: Math.round(document.querySelector('#scene-results .page.res').getBoundingClientRect().height), vh: window.innerHeight }));
+      t.expect(isLodgeGlass(resS) && isBrass(resS.borderTop) && (resS.minHeight === 'auto' || resS.minHeight === '0px') && resH.h < resH.vh, `.page.res uses Brass-Trimmed Lodge Glass with min-height:auto and lets pavilion breathe (${JSON.stringify({ ...resS, ...resH })})`);
+      await t.shot('33b-stock-modal-lodge-glass');
+      await t.page.locator('#modal [data-act="stock"][data-v="no"]').click();
     },
   },
 ];

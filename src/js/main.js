@@ -1144,6 +1144,7 @@ document.addEventListener('input', (e) => {
     const k = el.dataset.set;
     G.S.settings[k] = +el.value;
     const pct = `${Math.round(G.S.settings[k] * 100)}%`;
+    el.style.setProperty('--range-pct', pct);
     el.setAttribute('aria-valuetext', pct);
     const out = el.parentElement && el.parentElement.querySelector('output');
     if (out) out.textContent = pct;

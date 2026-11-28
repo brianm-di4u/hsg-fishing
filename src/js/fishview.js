@@ -380,9 +380,9 @@ function drawSpotHud(ctx, R, SR, F, sc, opts) {
       for (let i = 0; i < 5; i++) { const x0 = uw.x + uw.w * (0.1 + i * 0.2) + Math.sin(FX.time * 0.4 + i) * 10; const g = ctx.createLinearGradient(0, uw.y, 0, uw.y + uw.h); g.addColorStop(0, `rgba(190,230,230,${clar === 'clear' ? 0.16 : 0.08})`); g.addColorStop(1, 'rgba(190,230,230,0)');
         ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(x0, uw.y); ctx.lineTo(x0 + 18, uw.y); ctx.lineTo(x0 + 46, uw.y + uw.h); ctx.lineTo(x0 + 22, uw.y + uw.h); ctx.closePath(); ctx.fill(); }
       ctx.restore(); }
-    ctx.strokeStyle = 'rgba(246,243,236,0.85)'; ctx.lineWidth = 2; roundRect(ctx, uw.x, uw.y, uw.w, uw.h, 8); ctx.stroke();
+    ctx.strokeStyle = '#8A6A3A'; ctx.lineWidth = 2; roundRect(ctx, uw.x, uw.y, uw.w, uw.h, 8); ctx.stroke();
     const compact = uw.w <= 140;
-    ctx.fillStyle = 'rgba(14,34,51,0.82)'; ctx.fillRect(uw.x + (compact ? 6 : 8), uw.y + (compact ? 5 : 6), compact ? 88 : 92, compact ? 17 : 18);
+    ctx.fillStyle = 'rgba(14,34,51,0.90)'; ctx.fillRect(uw.x + (compact ? 6 : 8), uw.y + (compact ? 5 : 6), compact ? 88 : 92, compact ? 17 : 18);
     ctx.fillStyle = '#F6F3EC'; ctx.font = '700 11px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillText('UNDERWATER', uw.x + (compact ? 10 : 13), uw.y + (compact ? 17 : 19)); }
   if (SR) drawSonar(ctx, SR, F, sc);
 }
@@ -397,7 +397,8 @@ function drawGaugeRadial(ctx, R, f, reduced) {
   const cx = R.x + R.w - rad - marginR, cy = R.y + R.h - rad - marginB;
   const a0 = Math.PI * 0.75, span = Math.PI * 1.5; const ang = (v) => a0 + clamp(v / 1.1, 0, 1) * span;
   ctx.save();
-  ctx.fillStyle = 'rgba(14,34,51,0.78)'; ctx.beginPath(); ctx.arc(cx, cy, rad + 14, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(14,34,51,0.90)'; ctx.beginPath(); ctx.arc(cx, cy, rad + 14, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#8A6A3A'; ctx.lineWidth = 1.5; ctx.stroke();
   const band = (v0, v1, fill, pattern) => {
     ctx.beginPath(); ctx.arc(cx, cy, rad, ang(v0), ang(v1)); ctx.arc(cx, cy, rad - 16, ang(v1), ang(v0), true); ctx.closePath();
     ctx.fillStyle = fill; ctx.fill();
@@ -468,8 +469,8 @@ function drawGauge(ctx, R, f) {
 // Sonar strip: cross-section from the boat to the lure with depth scale, lure and fish marks.
 function drawSonar(ctx, SR, F, sc) {
   const S = G.S;
-  ctx.fillStyle = '#0E2233'; roundRect(ctx, SR.x, SR.y, SR.w, SR.h, 10); ctx.fill();
-  ctx.strokeStyle = '#2C5677'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = 'rgba(14,34,51,0.92)'; roundRect(ctx, SR.x, SR.y, SR.w, SR.h, 10); ctx.fill();
+  ctx.strokeStyle = '#8A6A3A'; ctx.lineWidth = 1.5; ctx.stroke();
   const pad = 10, ix = SR.x + pad + 38, iw = SR.w - pad * 2 - 42, iy = SR.y + 24, ih = SR.h - 44;
   ctx.fillStyle = '#F6F3EC'; ctx.font = '700 12px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillText('SONAR', SR.x + pad, SR.y + 17);
   const fighting = F.phase === 'fight' && F.fight;

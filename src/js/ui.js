@@ -1096,6 +1096,7 @@ export function patchSettings() {
   if (vol) {
     vol.value = String(s.volume);
     const pct = `${Math.round(s.volume * 100)}%`;
+    vol.style.setProperty('--range-pct', pct);
     vol.setAttribute('aria-valuetext', pct);
     const out = root.querySelector('#vol-out');
     if (out && out.textContent !== pct) out.textContent = pct;
@@ -1105,6 +1106,7 @@ export function patchSettings() {
     const av = s.ambienceVol ?? 0.55;
     amb.value = String(av);
     const pct = `${Math.round(av * 100)}%`;
+    amb.style.setProperty('--range-pct', pct);
     amb.setAttribute('aria-valuetext', pct);
     const out = root.querySelector('#amb-vol-out');
     if (out && out.textContent !== pct) out.textContent = pct;
@@ -1136,8 +1138,8 @@ R.settings = () => {
   const opt = (k, v, label) => `<button class="chip ${s[k] === v ? 'on' : ''}" aria-pressed="${s[k] === v}" data-act="set" data-k="${k}" data-v="${v}">${label}</button>`;
   return `<div class="page"><header class="page-h"><button class="btn ghost back" data-act="back">← Back</button><h2>Settings</h2></header>
   <div class="set"><span>Sound</span><div class="chips">${tog('sound', s.sound, s.sound ? 'On' : 'Off')}</div></div>
-  <div class="set"><label for="vol">Volume</label><div class="vol-wrap"><input id="vol" type="range" min="0" max="1" step="0.1" value="${s.volume}" aria-valuetext="${Math.round(s.volume * 100)}%" data-set="volume"><output id="vol-out" class="vol-val" for="vol">${Math.round(s.volume * 100)}%</output></div></div>
-  <div class="set"><label for="amb-vol">Ambience volume</label><div class="vol-wrap"><input id="amb-vol" type="range" min="0" max="1" step="0.05" value="${s.ambienceVol ?? 0.55}" aria-valuetext="${Math.round((s.ambienceVol ?? 0.55) * 100)}%" data-set="ambienceVol"><output id="amb-vol-out" class="vol-val" for="amb-vol">${Math.round((s.ambienceVol ?? 0.55) * 100)}%</output></div></div>
+  <div class="set"><label for="vol">Volume</label><div class="vol-wrap"><input id="vol" type="range" min="0" max="1" step="0.1" value="${s.volume}" style="--range-pct:${Math.round(s.volume * 100)}%" aria-valuetext="${Math.round(s.volume * 100)}%" data-set="volume"><output id="vol-out" class="vol-val" for="vol">${Math.round(s.volume * 100)}%</output></div></div>
+  <div class="set"><label for="amb-vol">Ambience volume</label><div class="vol-wrap"><input id="amb-vol" type="range" min="0" max="1" step="0.05" value="${s.ambienceVol ?? 0.55}" style="--range-pct:${Math.round((s.ambienceVol ?? 0.55) * 100)}%" aria-valuetext="${Math.round((s.ambienceVol ?? 0.55) * 100)}%" data-set="ambienceVol"><output id="amb-vol-out" class="vol-val" for="amb-vol">${Math.round((s.ambienceVol ?? 0.55) * 100)}%</output></div></div>
   <div class="set"><span>Motion</span><div class="chips">${opt('motion', 'auto', 'System')}${opt('motion', 'reduced', 'Reduced')}${opt('motion', 'full', 'Full')}</div></div>
   <div class="set"><span>Text size</span><div class="chips">${opt('textScale', 1, '100%')}${opt('textScale', 1.15, '115%')}${opt('textScale', 1.3, '130%')}</div></div>
   <div class="set"><span>Assist mode <small>auto hook-set &amp; snag-pop, slower cast ring, wider tension band</small></span><div class="chips">${tog('assist', s.assist, s.assist ? 'On' : 'Off')}</div></div>
