@@ -1163,14 +1163,18 @@ export function renderSpot3D(o) {
   const rawPhase = F ? F.phase : 'aim';
   s.rodPhase = curPhase;
   const curTwitchCd = (F && F.twitchCd) || 0;
-  if (F && F.phase === 'retrieve' && curTwitchCd > (s.lastTwitchCd || 0) + 0.05) { s.twitchT = 0.11; s.jerkDir = -(s.jerkDir || 1); }
+  const justTwitched = !!(F && F.phase === 'retrieve' && curTwitchCd > (s.lastTwitchCd || 0) + 0.05);
+  if (justTwitched) { s.twitchT = 0.11; s.jerkDir = -(s.jerkDir || 1); }
   s.lastTwitchCd = curTwitchCd;
+  // Frame-1 shows the full 110 ms flick; decay uses the same 35 ms-capped impulse step as hookSet/snagPop/snapRecoil
+  // so a slow (software-WebGL) frame can never swallow the whole twitch beat (W4-S1-01)
   if (rawPhase !== 'retrieve' || curTwitchCd <= 0) s.twitchT = 0;
-  else if (s.twitchT > 0) s.twitchT = Math.max(0, s.twitchT - o.dt);
+  else if (!justTwitched && s.twitchT > 0) s.twitchT = Math.max(0, s.twitchT - Math.min(o.dt, 0.035));
   const justEnteredFight = rawPhase === 'fight' && s.lastPhase !== 'fight';
   if (justEnteredFight) {
     s.hookSetT = 0.12;
     s.hookLockT = (!o.reduced && F && F.fight && F.fight.w >= 4) ? 0.045 : 0; // 40-45 ms crisp non-blocking hook-set lock beat on w >= 4 lb (CD-WF4-02)
+    s.hookLockDur = s.hookLockT; // armed hold-frame length for this hook-set (0 on < 4 lb or reduced motion)
     s.hookKickT = o.reduced ? 0 : HOOK_KICK_DUR; // subtle upward camera pitch kick, zero roll
     s.hookLockFishTime = s.envTime;
   } else if (rawPhase !== 'fight') {
@@ -2492,6 +2496,7 @@ export function spotDebug() {
       surgeAmp: S3.lastSurgeAmp || 0,
       hookLockActive: !!S3.lastHookLockActive,
       hookLockT: Math.round((S3.hookLockT || 0) * 1000) / 1000,
+      hookLockDur: Math.round((S3.hookLockDur || 0) * 1000) / 1000,
       lineSag: S3.lastLineSag ?? 0,
       lineWidth: S3.lastLineWidth ?? 1.5,
       lineHex: S3.lastLineHex ?? 0xf6f3ec,

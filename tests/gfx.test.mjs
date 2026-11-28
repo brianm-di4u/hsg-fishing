@@ -1953,7 +1953,9 @@ export const tests = [
       await t.waitFrames(1);
       const sHeavy = (await t.state()).gfx.spot.rod;
       t.equal(sHeavy.hookLockActive, true, 'heavy w >= 4 lb fish engages non-blocking rod/fish pose hold-frame');
-      t.expect(sHeavy.hookLockT >= 0.04 && sHeavy.hookLockT <= 0.05, `heavy hook-set hold duration stays in 40-45 ms band (${sHeavy.hookLockT} s)`);
+      // Read the armed hold length from state (hookLockT itself decays per rendered frame, so a slow frame would make it a wall-clock read)
+      t.expect(sHeavy.hookLockDur >= 0.04 && sHeavy.hookLockDur <= 0.05 && sHeavy.hookLockT > 0 && sHeavy.hookLockT <= sHeavy.hookLockDur, `heavy hook-set hold duration stays in 40-45 ms band (dur=${sHeavy.hookLockDur} s, left=${sHeavy.hookLockT} s)`);
+      t.equal(sLight.hookLockDur, 0, 'light < 4 lb hook-set arms a 0 ms hold-frame');
 
       // 3. 90 ms 1-tap Snag Pop-Free whip
       await t.game('setState', { fish: { phase: 'retrieve', fight: null, lureP: { x: 0.5, y: 0.42, depth: 3 } } });
