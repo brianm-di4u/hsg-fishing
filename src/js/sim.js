@@ -87,9 +87,16 @@ export function pauseDecay(stillT, lureKind) {
   return 1 - (1 - 0.25 / 1.05) * u;
 }
 
+// Ouachita striper fund (W1-S4-15): the 1.8x stocking boost lands on open water (humps, channel ledges, dam riprap)
+// in every mode and on the whole lake in Free Fish, so tournament brush piles, docks and coves stay bass water.
+export const STOCK_MUL = 1.8;
+export const STOCK_WATER = new Set(['open', 'channel', 'riprap']);
+export const stockMul = (spId, ctx) => (spId === 'striper' && ctx.lake === 'ouachita' && ctx.stocking
+  && (ctx.free || STOCK_WATER.has(ctx.spot && ctx.spot.type)) ? STOCK_MUL : 1);
+
 // Bite contribution table for one moment of a retrieve (MECHANICS §4).
 // ctx: { lake, month, Tw, min, sky, clarity, air, spot:{type, depth}, lure, color, speed:'slow'|'med'|'fast'|'pause',
-//        lureDepth, bottom, nearCover, eagle, gen, pressure, stocking, stillT }
+//        lureDepth, bottom, nearCover, eagle, gen, pressure, stocking, free, stillT }
 export function biteTable(ctx) {
   const ab = ABUNDANCE[ctx.lake] || {};
   const lure = LURES[ctx.lure];
@@ -103,7 +110,7 @@ export function biteTable(ctx) {
   for (const spId of Object.keys(ab)) {
     const sp = SPECIES[spId]; const g = sp.group;
     let A = ab[spId];
-    if (spId === 'striper' && ctx.lake === 'ouachita' && ctx.stocking) A *= 1.8;
+    A *= stockMul(spId, ctx);
     if (g === 'trout') {
       if (ctx.spot.type !== 'tailrace' || !troutSeason(ctx.month)) A = 0;
       if (ctx.gen) A *= 0.15;
@@ -169,7 +176,7 @@ export function ambientTable(ctx) {
   for (const spId of Object.keys(ab)) {
     const sp = SPECIES[spId]; const g = sp.group;
     let A = ab[spId];
-    if (spId === 'striper' && ctx.lake === 'ouachita' && ctx.stocking) A *= 1.8;
+    A *= stockMul(spId, ctx);
     if (g === 'trout') {
       if (ctx.spot.type !== 'tailrace' || !troutSeason(ctx.month)) A = 0;
       if (ctx.gen) A *= 0.15;

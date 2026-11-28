@@ -806,7 +806,7 @@ function cachedStations(F, target, sc, prof, N) {
   const pr = D.spots[F.spot] ? D.spots[F.spot].pressure : 0;
   const eg = !!(D.eagle && D.eagle.spot === F.spot);
   // cache key intentionally omits F.lure, F.color, and F.speed (lure-decoupled ambient sonar)
-  const k = `${D.lake}|${F.spot}|${D.clock}|${pr.toFixed(2)}|${Math.round(target.x * 10)}|${Math.round(target.y * 10)}|${eg}|${!!S.profile.stocking}`;
+  const k = `${D.lake}|${F.spot}|${D.clock}|${pr.toFixed(2)}|${Math.round(target.x * 10)}|${Math.round(target.y * 10)}|${eg}|${!!S.profile.stocking}|${S.event && S.event.kind}`;
   if (stationCache.k !== k) {
     const spot = getLake(D.lake).spot(F.spot);
     const stations = SONAR_T.map((t) => {

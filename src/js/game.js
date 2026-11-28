@@ -176,7 +176,7 @@ export function scan() {
       eagle: !!(D.eagle && D.eagle.spot === sp.id),
       gen: genAt(D.gen, D.clock),
       pressure: D.spots[sp.id] ? D.spots[sp.id].pressure : 0,
-      stocking: !!S.profile.stocking,
+      stocking: !!S.profile.stocking, free: S.event.kind === 'free',
     });
     const top = tab.rows.slice(0, 3);
     const dMin = top.length ? Math.min(...top.map((r) => r.depthBand[0])) : Math.max(1, Math.round(sp.depth * 0.4));

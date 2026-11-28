@@ -152,13 +152,14 @@ export function setLure(id, color) {
   return true;
 }
 
+const freeFish = () => !!(G.S.event && G.S.event.kind === 'free');
 const ctxFor = (F, x, y, depth, speed, nearCover) => {
   const S = G.S, D = S.day, L = getLake(D.lake), spot = L.spot(F.spot);
   return {
     lake: D.lake, month: D.month, Tw: D.weather.water + (spot.depth < 10 && D.clock > 13 * 60 ? 1 : 0), min: D.clock, sky: D.weather.sky,
     clarity: D.weather.clarity, air: airTemp(D.weather, D.clock), spot, lure: F.lure, color: F.color, speed,
     lureDepth: depth, bottom: sceneFor(spot).bottom(x, y), nearCover, eagle: D.eagle && D.eagle.spot === spot.id,
-    gen: genAt(D.gen, D.clock), pressure: D.spots[spot.id] ? D.spots[spot.id].pressure : 0, stocking: !!S.profile.stocking,
+    gen: genAt(D.gen, D.clock), pressure: D.spots[spot.id] ? D.spots[spot.id].pressure : 0, stocking: !!S.profile.stocking, free: freeFish(),
     stillT: F.stillT || 0,
   };
 };
@@ -188,7 +189,7 @@ export function ambientFishHere(spot, sx = 0.5, sy = 0.5) {
     eagle: !!(D.eagle && D.eagle.spot === spObj.id),
     gen: genAt(D.gen, D.clock),
     pressure: D.spots[spObj.id] ? D.spots[spObj.id].pressure : 0,
-    stocking: !!S.profile.stocking,
+    stocking: !!S.profile.stocking, free: freeFish(),
   });
   return { ...tab, bottom, nearCover: cov.near, inCover: cov.inC };
 }

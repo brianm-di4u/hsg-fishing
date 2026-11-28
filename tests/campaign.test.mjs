@@ -1,5 +1,5 @@
 // Campaign: River Chain, briefing, hidden brush piles, gates, shop, stocking, championship, derby (AC2–AC4, AC7, AC31–AC34).
-import { quick, waitFor } from './helpers.mjs';
+import { quick, waitFor, fishAt, catchFish } from './helpers.mjs';
 
 async function playChapter(t, ch, weights, { species = 'largemouth', seed = 5 } = {}) {
   await t.seed(seed);
@@ -135,6 +135,91 @@ export const tests = [
       const a = (await t.game('act', 'table', { ...ctx, stocking: true })).rows.find((r) => r.sp === 'striper').v;
       const b = (await t.game('act', 'table', { ...ctx, stocking: false })).rows.find((r) => r.sp === 'striper').v;
       t.expect(a > b * 1.5, 'more stripers with the stocking fund');
+    },
+  },
+  {
+    name: 'Ouachita striper fund scope, Striper Steward badge and read-only lake species tally (W1-S4-15)',
+    async run(t) {
+      // Striper odds at the live spot, fund on vs off, through the game's own context (lure, spot, event kind).
+      const striperV = async (stocking) => {
+        await t.game('setState', { profile: { stocking } });
+        const odds = await t.game('act', 'odds', { x: 0.5, y: 0.4, depth: 14, speed: 'med', ctx: { lure: 'swim', color: 'shad' } });
+        const amb = await t.game('act', 'ambient');
+        const v = (tab) => { const r = tab.rows.find((q) => q.sp === 'striper'); return r ? r.v : 0; };
+        return { bite: v(odds), sonar: v(amb) };
+      };
+      const ratios = async (label) => {
+        const on = await striperV(true), off = await striperV(false);
+        t.expect(off.bite > 0 && off.sonar > 0, `${label}: stripers live here without the fund (bite ${off.bite.toFixed(4)}, sonar ${off.sonar.toFixed(4)})`);
+        return { bite: on.bite / off.bite, sonar: on.sonar / off.sonar };
+      };
+      await quick(t, { lake: 'ouachita', month: 10, tier: 'championship', hour: 10 * 60, weather: { sky: 'clear' } });
+      await t.game('act', 'revealAll');
+      const tour = {};
+      for (const id of ['o-p30', 'o-long', 'o-main', 'o-dam']) {
+        await fishAt(t, id);
+        tour[id] = await ratios(`tournament ${id}`);
+        await t.game('act', 'leave');
+      }
+      t.log(`tournament striper fund ratios ${JSON.stringify(tour)}`);
+      for (const id of ['o-p30', 'o-long']) t.expect(Math.abs(tour[id].bite - 1) < 1e-9 && Math.abs(tour[id].sonar - 1) < 1e-9, `tournament ${id} (brush pile / point) stays bass water: no fund boost (bite x${tour[id].bite.toFixed(3)}, sonar x${tour[id].sonar.toFixed(3)})`);
+      for (const id of ['o-main', 'o-dam']) t.expect(Math.abs(tour[id].bite - 1.8) < 1e-9 && Math.abs(tour[id].sonar - 1.8) < 1e-9, `tournament ${id} open water gets the 1.8x fund boost (bite x${tour[id].bite.toFixed(3)}, sonar x${tour[id].sonar.toFixed(3)})`);
+
+      await quick(t, { mode: 'free', lake: 'ouachita', month: 10, hour: 10 * 60, weather: { sky: 'clear' } });
+      await t.game('act', 'revealAll');
+      await fishAt(t, 'o-p30');
+      const free = await ratios('Free Fish o-p30');
+      t.expect(Math.abs(free.bite - 1.8) < 1e-9 && Math.abs(free.sonar - 1.8) < 1e-9, `Free Fish brush pile gets the fund boost (bite x${free.bite.toFixed(3)}, sonar x${free.sonar.toFixed(3)})`);
+      await t.game('act', 'leave');
+
+      // Striper Steward badge in the Journal: only after chipping in.
+      const historyText = async () => {
+        await t.game('scene', 'journal');
+        await t.page.locator('[data-act="jtab"][data-v="history"]').click();
+        return t.page.locator('#scene-journal').innerText();
+      };
+      await t.game('setState', { profile: { stocking: false } });
+      t.expect(!/Striper Steward/.test(await historyText()), 'no Striper Steward badge after keeping the money');
+      await t.game('setState', { profile: { stocking: null, money: 4000 } });
+      t.expect(!/Striper Steward/.test(await historyText()), 'no Striper Steward badge before the choice');
+      t.equal(await t.game('act', 'stock', true), true, 'chipped in to the striper fund');
+      const hist = await historyText();
+      t.expect(/Ouachita Striper Steward/.test(hist) && /\$1,500/.test(hist), 'Journal History shows the Ouachita Striper Steward badge');
+      await t.checkLayout({ allowScrollY: true });
+      await t.shot('w1-s4-15-steward-badge');
+
+      // Read-only lake species tally: Free Fish setup and the Journal Species tab count species logged per lake.
+      const setupTally = async () => (await t.page.locator('#scene-setup .lake-tally').innerText()).trim();
+      await t.game('scene', 'title');
+      await t.page.locator('[data-act="setup"][data-mode="free"]').click();
+      await t.page.locator('[data-act="pick"][data-k="lake"][data-v="ouachita"]').click();
+      const before = await setupTally();
+      const m = /Ouachita (\d+)\/8 species/.exec(before);
+      t.expect(!!m, `Free Fish setup shows the Ouachita tally (${before})`);
+      const got0 = m ? Number(m[1]) : 0;
+      await t.page.locator('[data-act="pick"][data-k="lake"][data-v="hamilton"]').click();
+      t.expect(/Hamilton \d+\/11 species/.test(await setupTally()), `tally follows the lake pick in place (${await setupTally()})`);
+      t.equal(await t.page.locator('#scene-setup .lake-tally').count(), 1, 'one tally chip, patched in place');
+      t.equal(await t.page.locator('#scene-setup .lake-tally button, #scene-setup .lake-tally input').count(), 0, 'tally is read-only');
+      await t.checkLayout({ allowScrollY: true });
+      await t.shot('w1-s4-15-free-setup-tally');
+
+      await quick(t, { mode: 'free', lake: 'ouachita', month: 10, hour: 10 * 60, weather: { sky: 'clear' } });
+      await fishAt(t, 'o-long');
+      const had = (await t.state()).profile.journal.species;
+      const newSp = ['walleye', 'smallmouth', 'spotted', 'largemouth'].find((id) => !(had[id] && had[id].lakes.includes('ouachita')));
+      await catchFish(t, newSp, 2.5, false);
+      await catchFish(t, newSp, 2.6, false);
+      await t.game('scene', 'title');
+      await t.page.locator('[data-act="setup"][data-mode="free"]').click();
+      await t.page.locator('[data-act="pick"][data-k="lake"][data-v="ouachita"]').click();
+      t.expect(new RegExp(`Ouachita ${got0 + 1}/8 species`).test(await setupTally()), `a new Ouachita species adds exactly one (${got0} -> ${await setupTally()})`);
+      await t.game('scene', 'journal');
+      await t.page.locator('[data-act="jtab"][data-v="species"]').click();
+      const chips = await t.page.locator('#scene-journal .lake-tallies .lake-tally').allInnerTexts();
+      t.equal(chips.length, 4, 'Journal Species tab lists a tally for each of the four lakes');
+      t.expect(chips.some((c) => new RegExp(`Ouachita ${got0 + 1}/8`).test(c)), `Journal tally matches setup (${chips.join(' | ')})`);
+      await t.checkLayout({ allowScrollY: true });
     },
   },
   {

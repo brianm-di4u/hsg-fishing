@@ -186,6 +186,13 @@ R.campaign = () => {
   </div>`;
 };
 
+// Read-only lake checklist count (W1-S4-15): species logged on a lake out of the species documented there.
+export function lakeTally(lake) {
+  const J = G.S.profile.journal, ids = Object.keys(ABUNDANCE[lake] || {});
+  return { got: ids.filter((id) => J.species[id] && (J.species[id].lakes || []).includes(lake)).length, of: ids.length };
+}
+const lakeTallyChip = (lake) => { const c = lakeTally(lake); return `<span class="badge lake-tally" data-lake="${lake}">${uiSvg('check', 13)} ${esc(LAKES[lake].short)} ${c.got}/${c.of} species</span>`; };
+const lakeTallyRow = (lake) => `<p class="hint lake-tally-row">Journal: ${lakeTallyChip(lake)}</p>`;
 R.setup = () => {
   const o = UI.setup || (UI.setup = { mode: 'quick', lake: 'hamilton', month: 5, tier: 'regional' });
   const chip = (name, val, cur, label) => `<button class="chip ${val === cur ? 'on' : ''}" aria-pressed="${val === cur}" data-act="pick" data-k="${name}" data-v="${val}">${label}</button>`;
@@ -198,7 +205,7 @@ R.setup = () => {
   };
   return `<div class="page">
     <header class="page-h"><button class="btn ghost back" data-act="go" data-to="title">← Title</button><h2>${o.mode === 'free' ? 'Free Fish' : 'Quick Tournament'}</h2></header>
-    <fieldset><legend>Lake</legend><div class="chips lakes">${LAKE_IDS.map((id) => chip('lake', id, o.lake, `<b>${LAKES[id].name}</b><small>${LAKES[id].acres}</small>`)).join('')}</div></fieldset>
+    <fieldset><legend>Lake</legend><div class="chips lakes">${LAKE_IDS.map((id) => chip('lake', id, o.lake, `<b>${LAKES[id].name}</b><small>${LAKES[id].acres}</small>`)).join('')}</div>${o.mode === 'free' ? lakeTallyRow(o.lake) : ''}</fieldset>
     <fieldset><legend>Month</legend><div class="chips months">${MONTHS.map((m, i) => chip('month', i + 1, o.month, m.slice(0, 3))).join('')}</div>
       <p class="hint month-hint">${monthHint(o.lake, o.month)}</p></fieldset>
     ${o.mode === 'quick' ? `<fieldset><legend>Tier</legend><div class="chips">${['club', 'regional', 'finale', 'championship', 'derby'].map((t) => chip('tier', t, o.tier, `<b>${TIERS[t].name}</b><small>${tierSub(t)}</small>`)).join('')}</div></fieldset>` : `<p class="hint">Statewide limits apply: ${esc(LIMITS_TEXT)}</p>`}
@@ -1129,7 +1136,7 @@ function journalBody(tab) {
   const visMap = J.landmarks || {};
   const visCount = Object.keys(visMap).length;
   let body = '';
-  if (tab === 'species') body = `<ul class="species">${Object.entries(SPECIES).map(([id, sp]) => { const e = J.species[id]; return `<li class="${e ? 'got' : ''}"><canvas data-fish="${id}" width="96" height="44" aria-hidden="true"></canvas><div><b>${e ? esc(sp.name) : '???'}</b><small>${e ? `${e.n} caught · best ${W(e.best)} · ${e.lakes.map((l) => LAKES[l].short).join(', ')}` : esc(speciesHint(id, sp))}</small></div></li>`; }).join('')}</ul><p class="sm">Weights are game estimates; only species documented for each lake appear there. See Records &amp; rules for details.</p>`;
+  if (tab === 'species') body = `<p class="notes-count lake-tallies"><b>Species by lake</b> ${LAKE_IDS.map(lakeTallyChip).join(' ')}</p><ul class="species">${Object.entries(SPECIES).map(([id, sp]) => { const e = J.species[id]; return `<li class="${e ? 'got' : ''}"><canvas data-fish="${id}" width="96" height="44" aria-hidden="true"></canvas><div><b>${e ? esc(sp.name) : '???'}</b><small>${e ? `${e.n} caught · best ${W(e.best)} · ${e.lakes.map((l) => LAKES[l].short).join(', ')}` : esc(speciesHint(id, sp))}</small></div></li>`; }).join('')}</ul><p class="sm">Weights are game estimates; only species documented for each lake appear there. See Records &amp; rules for details.</p>`;
   if (tab === 'records') body = `<table class="board"><caption>Arkansas state records (AGFC)</caption><thead><tr><th>Species</th><th>Weight</th><th>Water</th><th>Date</th></tr></thead><tbody>${STATE_RECORDS.map((r) => `<tr><td>${esc(r.sp)}</td><td>${esc(r.w)}</td><td>${esc(r.water)}</td><td>${esc(r.date)}</td></tr>`).join('')}</tbody></table>
     <p>${esc(RECORD_RULE)}</p><p>No Arkansas state records are listed from these four Hot Springs lakes, and AGFC does not publish per-lake records.</p><h3>Limits</h3><p>${esc(LIMITS_TEXT)}</p>${aboutFactsCard()}`;
   if (tab === 'events') {
@@ -1163,7 +1170,10 @@ function journalBody(tab) {
     const endowCard = endow
       ? `<section class="card endow-card"><h3>${uiSvg('trophy', 18)} Conservation Commendation</h3><p><b>Ouachita Conservation Endowment — ${endow === 'patron' ? 'Patron ($5,000)' : 'Steward ($2,500)'}</b>: Recognized on the weigh-in scoreboard for supporting Arkansas reservoir habitat.</p></section>`
       : '';
-    body = endowCard + (G.S.profile.history.length ? `<table class="board"><thead><tr><th>Event</th><th>Place</th><th>Bag</th></tr></thead><tbody>${G.S.profile.history.map((h) => `<tr><td>${esc(h.name)}<small>${MONTHS[h.month - 1]}</small></td><td>${h.rank ? `${ord(h.rank)} / ${h.of}` : '—'}</td><td>${fmtWShort(h.total)}</td></tr>`).join('')}</tbody></table>` : '<p>No events yet.</p>');
+    const stewardCard = G.S.profile.stocking === true
+      ? `<section class="card endow-card steward-card"><h3>${uiSvg('shield', 18)} Ouachita Striper Steward</h3><p>You chipped in $1,500 to the Lake Ouachita striper stocking fund. Its striped bass don't reproduce there; they are stocked every year.</p></section>`
+      : '';
+    body = stewardCard + endowCard + (G.S.profile.history.length ? `<table class="board"><thead><tr><th>Event</th><th>Place</th><th>Bag</th></tr></thead><tbody>${G.S.profile.history.map((h) => `<tr><td>${esc(h.name)}<small>${MONTHS[h.month - 1]}</small></td><td>${h.rank ? `${ord(h.rank)} / ${h.of}` : '—'}</td><td>${fmtWShort(h.total)}</td></tr>`).join('')}</tbody></table>` : '<p>No events yet.</p>');
   }
   return body;
 }
@@ -1186,6 +1196,8 @@ export function patchSetup() {
   });
   const hint = root.querySelector('.month-hint');
   if (hint) hint.innerHTML = monthHint(o.lake, o.month);
+  const tally = root.querySelector('.lake-tally-row');
+  if (tally) tally.outerHTML = lakeTallyRow(o.lake);
 }
 export function patchJournal() {
   const root = $('#scene-journal');

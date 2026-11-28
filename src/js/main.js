@@ -1574,7 +1574,7 @@ function doAct(a, ds = {}) {
   }
 }
 function stockModal() {
-  ui.showModal(`<h2>Lake Ouachita striper fund</h2><p>Lake Ouachita's striped bass don't reproduce there; they are stocked every year. Chip in $1,500 of your winnings to the stocking fund before the championship?</p><p class="sm">Game effect: about 80% more stripers on Ouachita for the rest of your campaign. Stripers don't count in a bass bag, but they're great fun.</p>
+  ui.showModal(`<h2>Lake Ouachita striper fund</h2><p>Lake Ouachita's striped bass don't reproduce there; they are stocked every year. Chip in $1,500 of your winnings to the stocking fund before the championship?</p><p class="sm">Game effect: about 80% more stripers in Lake Ouachita's open water (channel ledges and the dam riprap) for the rest of your campaign, and anywhere on the lake in Free Fish. The brush piles stay bass water. Stripers don't count in a bass bag, but they're great fun.</p>
     <div class="row center"><button class="btn primary" data-act="stock" data-v="yes" ${G.S.profile.money < 1500 ? 'disabled' : ''}>Chip in $1,500</button><button class="btn" data-act="stock" data-v="no">Keep the money</button></div>`, 'stock');
 }
 function updateSoundBtn() { const b = document.getElementById('btn-sound'); if (b) { b.setAttribute('aria-label', G.S.settings.sound ? 'Mute sound (M)' : 'Unmute sound (M)'); b.setAttribute('aria-pressed', String(!G.S.settings.sound)); b.classList.toggle('off', !G.S.settings.sound); } }
