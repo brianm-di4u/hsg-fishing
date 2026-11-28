@@ -745,4 +745,88 @@ export const tests = [
       t.equal(afterAllocs, expectedInitBuffers, 'zero per-trigger createBuffer allocations across entire ambient soundscape session');
     },
   },
+  {
+    name: '4-state adaptive soundscape controller (DOCKSIDE -> LAKE_CALM -> CLIMAX_FIGHT -> PAVILION_RESOLUTION), 600-900 ms crossfades, and -6 dB fight ducking (W4-S5-03)',
+    async run(t) {
+      // 1. DOCKSIDE unlock on Title: strictly soft shoreline/pine ambience (600 ms fade-in), ZERO unsolicited menu guitar stingers (CD-WF4-06)
+      await t.page.locator('#scene-title h1').click();
+      let s = await waitFor(t, (q) => q.audio && q.audio.created && q.audio.state === 'running' && q.audio.ambience.active, 3000, 'DOCKSIDE unlocked on first gesture');
+      t.equal([s.audio.soundState, s.audio.stateInfo.crossfadeMs, s.audio.stateInfo.fightDucked], ['DOCKSIDE', 600, false],
+        'Title unlocks DOCKSIDE with 600 ms fade-in and no fight duck');
+      t.equal([s.audio.cueCounts.fanfare || 0, s.audio.cueCounts.catch || 0, s.audio.cueCounts.lost || 0], [0, 0, 0],
+        'DOCKSIDE unlock fires zero unsolicited menu guitar/stinger cues (CD-WF4-06 / CD-WF6-03)');
+      t.expect(s.audio.ambientCount === 2 && s.audio.totalContinuousVoices <= 4,
+        `DOCKSIDE runs 2 sheltered ambient voices (ambient=${s.audio.ambientCount}, total=${s.audio.totalContinuousVoices})`);
+
+      // 2. DOCKSIDE -> LAKE_CALM (700 ms crossfade within 600-900 ms)
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'storm', exact: true }, seed: 121 });
+      s = await t.state();
+      t.equal([s.audio.soundState, s.audio.stateInfo.fightDucked], ['LAKE_CALM', false], 'entering lake map transitions to LAKE_CALM');
+      t.expect(s.audio.stateInfo.crossfadeMs >= 600 && s.audio.stateInfo.crossfadeMs <= 900,
+        `DOCKSIDE -> LAKE_CALM crossfade is 600-900 ms (got ${s.audio.stateInfo.crossfadeMs} ms)`);
+
+      // 3. LAKE_CALM -> CLIMAX_FIGHT (-6 dB duck over 180 ms, LPF 3200 Hz, wildlife paused, <= 4 continuous voices)
+      await fishAt(t, 'h-docks');
+      await t.game('pause');
+      await castTo(t, 0.5, 0.3);
+      await t.game('act', 'forceBite', 'largemouth', 5.0);
+      s = await t.state();
+      t.equal([s.audio.soundState, s.audio.stateInfo.fightDucked, s.audio.stateInfo.fightDuckTarget, s.audio.stateInfo.crossfadeMs, s.audio.stateInfo.ambLpfTarget],
+        ['CLIMAX_FIGHT', true, 0.5, 180, 3200], 'bite enters CLIMAX_FIGHT with -6 dB duck over 180 ms and 3200 Hz LPF');
+      await t.game('act', 'setHook');
+      const wBeforeFight = (await t.state()).audio.ambience.wildlifeCount;
+      for (let k = 0; k < 35; k++) {
+        await t.game('setState', { fish: { reel: false, fight: { dist: 65, stamina: 0.9, tension: 0.5, surgeT: 99, jumpT: 99, slackT: 0, overT: 0 } } });
+        await t.game('step', 60); // 1 s chunks keeping fish hooked -> 35 s fight total: wildlife MUST stay paused
+      }
+      s = await t.state();
+      t.equal(s.audio.ambience.wildlifeCount, wBeforeFight, 'seasonal wildlife accents pause during CLIMAX_FIGHT');
+      t.expect(s.audio.totalContinuousVoices <= 4, `CLIMAX_FIGHT stays strictly <= 4 continuous voices (total=${s.audio.totalContinuousVoices})`);
+
+      // 4. CLIMAX_FIGHT -> PAVILION_RESOLUTION (fish:landed recovers +6 dB over 500 ms; weighin crossfades 800 ms into dusk pavilion)
+      await t.game('act', 'land');
+      s = await t.state();
+      t.equal([s.audio.soundState, s.audio.stateInfo.fightDucked, s.audio.stateInfo.fightDuckTarget, s.audio.stateInfo.crossfadeMs, s.audio.stateInfo.ambLpfTarget],
+        ['PAVILION_RESOLUTION', false, 1.0, 500, 4800], 'fish:landed enters PAVILION_RESOLUTION recovering +6 dB over 500 ms');
+      await t.game('act', 'keep');
+      await t.game('resume');
+      s = await t.state();
+      t.equal(s.audio.soundState, 'LAKE_CALM', 'resolving catch returns cleanly to LAKE_CALM');
+
+      await t.game('act', 'endDay');
+      s = await waitFor(t, (q) => q.scene === 'weighin' && q.audio.soundState === 'PAVILION_RESOLUTION', 2000, 'weigh-in PAVILION_RESOLUTION');
+      t.expect(s.audio.stateInfo.crossfadeMs >= 600 && s.audio.stateInfo.crossfadeMs <= 900 && s.audio.ambience.venueKind === 'pavilion',
+        `weigh-in crossfades 600-900 ms into pavilion bed (crossfadeMs=${s.audio.stateInfo.crossfadeMs}, venue=${s.audio.ambience.venueKind})`);
+
+      // 5. Real PCM verification of CLIMAX_FIGHT -6 dB duck over 180 ms and +6 dB 500 ms recovery via stateDuckProbe
+      const probe = await t.game('audioRender', 'stateDuckProbe', 1.85, true, { vol: 0.8, ambVol: 1.0 });
+      const pcm = decodeWavMono(probe.wav);
+      const rmsCalm = windowRms(pcm.samples, pcm.rate, 0.08, 0.30);
+      const rmsFight = windowRms(pcm.samples, pcm.rate, 0.56, 0.88);
+      const rmsRecov = windowRms(pcm.samples, pcm.rate, 1.50, 1.80);
+      const fightRatio = rmsFight / Math.max(1e-6, rmsCalm);
+      t.expect(rmsCalm > 0.05 && fightRatio >= 0.43 && fightRatio <= 0.60 && rmsRecov > rmsFight * 1.45,
+        `stateDuckProbe ducks ~-6 dB on fight entry and recovers +6 dB on resolution (calm=${rmsCalm.toFixed(4)}, fight=${rmsFight.toFixed(4)}, ratio=${fightRatio.toFixed(3)}, recov=${rmsRecov.toFixed(4)})`);
+
+      // 6. Urgent cues (bite/warn/siren) hold >= 10 dB clearance over storm & generating tailrace beds at default vol=0.5/ambVol=0.55
+      const stormBed = await t.game('audioRender', 'ambStorm', 1.4, false, { vol: 0.5, ambVol: 0.55, seed: 221 });
+      const tailGenBed = await t.game('audioRender', 'ambTailraceGen', 1.4, false, { vol: 0.5, ambVol: 0.55, seed: 221 });
+      const loudestBedPeakDb = Math.max(stormBed.peakDb, tailGenBed.peakDb);
+      for (const urg of ['bite', 'warn', 'siren']) {
+        const u = await t.game('audioRender', urg, urg === 'siren' ? 1.4 : 0.6, false, { vol: 0.5, ambVol: 0.55, seed: 221, w: 5.0 });
+        const clearanceDb = u.peakDb - loudestBedPeakDb;
+        t.expect(clearanceDb >= 10.0, `urgent cue ${urg} holds >= 10 dB clearance over storm/tailrace beds (${u.peakDb} vs ${loudestBedPeakDb} = +${clearanceDb.toFixed(1)} dB)`);
+      }
+
+      // 7. Worst-case full-volume mix WITH active storm & generating tailrace beds never clips (< 0.90)
+      for (const amb of ['ambStorm', 'ambTailraceGen']) {
+        const mx = await t.game('audioRender', 'mix', 2.0, false, {
+          vol: 1.0, ambVol: 1.0, ambience: amb, drag: true, tension: 0.96, seed: 307,
+          cues: ['bite', 'hook', 'snap', 'siren', 'warn', 'splash'],
+        });
+        t.expect(mx && mx.clippedSamples === 0 && mx.peak < 0.90,
+          `full-volume worst-case mix + ${amb} never clips (peak=${mx && mx.peak}, clipped=${mx && mx.clippedSamples})`);
+      }
+    },
+  },
 ];

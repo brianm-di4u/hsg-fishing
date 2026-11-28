@@ -7,7 +7,7 @@ import * as game from './game.js';
 import * as fishing from './fishing.js';
 import { drawSpot, FX, addRipple, fxBusy } from './fishview.js';
 import { drawBoat, drawTitle, drawWeighIn, PLATES } from './art.js';
-import { sfx, setAudio, setAudioTier, setAudioSpace, updateAmbience, stepAmbience, unlockAudio, setDrag, stopDrag, startMotor, stopMotor, stopAllContinuous, suspendAudio, resumeAudio, audioDebug, audioList, audioRender } from './audio.js';
+import { sfx, setAudio, setAudioTier, setAudioSpace, setAudioState, stepAmbience, unlockAudio, setDrag, stopDrag, startMotor, stopMotor, stopAllContinuous, suspendAudio, resumeAudio, audioDebug, audioList, audioRender } from './audio.js';
 import { phaseOf, biteTable, fieldBag, weatherFactor, isNight, waterTempBase, genAt, sunTimes, sampleWeight, makeWeather } from './sim.js';
 import * as ui from './ui.js';
 import { GFX, initGL, glActive, resizeGL, frameTiming, glMemory, applyGraphicsSetting, setContextHooks } from './gfx/gl.js';
@@ -167,6 +167,18 @@ function syncAudioTier() {
   setAudioTier(explicit || (GFX.ready ? GFX.tier : 'low'));
 }
 
+function resolveAudioState() {
+  const S = G.S;
+  const sc = S.scene;
+  if (sc === 'weighin' || sc === 'results') return 'PAVILION_RESOLUTION';
+  if (sc === 'fish' && S.fish) {
+    if (S.fish.phase === 'landed') return 'PAVILION_RESOLUTION';
+    if (S.fish.phase === 'bite' || S.fish.phase === 'fight') return 'CLIMAX_FIGHT';
+  }
+  if ((sc === 'map' || sc === 'fish') && S.day) return 'LAKE_CALM';
+  return 'DOCKSIDE';
+}
+
 function buildAmbienceEnv() {
   const S = G.S;
   const D = S.day;
@@ -178,7 +190,6 @@ function buildAmbienceEnv() {
   const sp = Lk && D ? Lk.spot(inSpot ? S.fish.spot : D.boat.at) : null;
   const spotType = sp ? sp.type : 'ramp';
   const wx = D && D.weather ? D.weather : { sky: 'clear', wind: 4 };
-  const inFight = inSpot && S.fish && (S.fish.phase === 'bite' || S.fish.phase === 'fight');
   return {
     mode,
     lake,
@@ -191,13 +202,12 @@ function buildAmbienceEnv() {
     clock: D ? D.clock : 600,
     sun: (D && D.sun) || { rise: 365, set: 1210 },
     eagleAtSpot: !!(D && D.eagle && sp && D.eagle.spot === sp.id),
-    allowWildlife: mode === 'lake' && !inFight,
   };
 }
 
-function syncAmbience(fadeSec = 0.70) {
+function syncAmbience() {
   if (!G.S || (G.S.ui && G.S.ui.modal)) return;
-  updateAmbience(buildAmbienceEnv(), fadeSec);
+  setAudioState(resolveAudioState(), buildAmbienceEnv());
 }
 
 function syncAudioSpace() {
@@ -1285,7 +1295,7 @@ game.bus.on((type, d) => {
     case 'clock': case 'day': syncAmbience(0.60); break;
     default: break;
   }
-  if (['bite', 'hooked', 'ready', 'cast', 'splash', 'back', 'resolved', 'twitch', 'snag', 'snagPop', 'snagMiss'].includes(type)) { statusHint(); ui.renderFishbar(); }
+  if (['bite', 'hooked', 'ready', 'cast', 'splash', 'back', 'resolved', 'twitch', 'snag', 'snagPop', 'snagMiss', 'landed', 'lost', 'missed'].includes(type)) { statusHint(); ui.renderFishbar(); syncAmbience(); }
   else if (['surgeWindup', 'surge', 'lastRun', 'jumpWindup', 'jump', 'softMouth', 'spoolWarn'].includes(type)) statusHint();
 });
 

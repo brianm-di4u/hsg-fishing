@@ -32,10 +32,18 @@ const WILDLIFE_MIN_S = 14;
 const WILDLIFE_MAX_S = 30;
 const THUNDER_MIN_S = 18;
 const THUNDER_MAX_S = 30;
+export const AUDIO_STATES = Object.freeze(['DOCKSIDE', 'LAKE_CALM', 'CLIMAX_FIGHT', 'PAVILION_RESOLUTION']);
+const FIGHT_DUCK_GAIN = 0.5; // -6 dB sustained ambience duck on CLIMAX_FIGHT entry over 180 ms (W4-S5-03)
+const FIGHT_DUCK_SEC = 0.18;
+const FIGHT_RECOVER_SEC = 0.50;
+const AMB_LPF_OPEN_HZ = 4800;
+const AMB_LPF_FIGHT_HZ = 3200;
 
 let ac = null, master = null, graph = null, drag = null, motor = null;
 let lastGainTarget = null, gainWrites = 0, bufferAllocs = 0, duckCount = 0;
 let audioTier = 'low', spacePreset = 'open_lake', convolverSwaps = 0;
+let audioState = 'DOCKSIDE';
+let stateInfo = { state: 'DOCKSIDE', prevState: null, crossfadeMs: 600, fightDucked: false, fightDuckTarget: 1.0, ambLpfTarget: AMB_LPF_OPEN_HZ, transitions: 0 };
 let spatialStats = { cueCount: 0, lastCue: null, lastPan: 0, lastDFt: 0, lastLowGain: 1, lastHighGain: 1, lastHighLpfHz: HIGH_LPF_NEAR_HZ, lastSubLpfHz: null };
 let reelClicks = 0, lastReelPitch = 1, lastReelGain = 1;
 let motorMph = 50, motorTargetHz = 88;
@@ -234,7 +242,7 @@ function buildGraph(a, initMasterGain, initAmbVol, isLive = false, opts = {}) {
   masterSum.gain.setValueAtTime(1.0, now);
   masterSum.connect(masterHpf);
 
-  // 1. ambienceBus: HPF 90 Hz -> Peaking -3 dB @ 380 Hz (Q 1.1) -> LPF 4800 Hz -> ambienceGain -> duckGain -> masterSum
+  // 1. ambienceBus: HPF 90 Hz -> Peaking -3 dB @ 380 Hz (Q 1.1) -> LPF 4800 Hz -> ambienceGain -> fightDuckGain -> duckGain -> masterSum
   const ambHpf = a.createBiquadFilter();
   ambHpf.type = 'highpass';
   ambHpf.frequency.setValueAtTime(90, now);
@@ -246,16 +254,19 @@ function buildGraph(a, initMasterGain, initAmbVol, isLive = false, opts = {}) {
   ambDip.gain.setValueAtTime(-3.0, now);
   const ambLpf = a.createBiquadFilter();
   ambLpf.type = 'lowpass';
-  ambLpf.frequency.setValueAtTime(4800, now);
+  ambLpf.frequency.setValueAtTime(AMB_LPF_OPEN_HZ, now);
   ambLpf.Q.setValueAtTime(0.707, now);
   const ambGain = a.createGain();
   ambGain.gain.setValueAtTime(Math.max(MUTE_GAIN, initAmbVol), now);
+  const fightDuckGain = a.createGain();
+  fightDuckGain.gain.setValueAtTime(1.0, now);
   const duckGain = a.createGain();
   duckGain.gain.setValueAtTime(1.0, now);
   ambHpf.connect(ambDip);
   ambDip.connect(ambLpf);
   ambLpf.connect(ambGain);
-  ambGain.connect(duckGain);
+  ambGain.connect(fightDuckGain);
+  fightDuckGain.connect(duckGain);
   duckGain.connect(masterSum);
 
   // 2. foleyBus: HPF 120 Hz -> foleyGain -> masterSum
@@ -401,7 +412,9 @@ function buildGraph(a, initMasterGain, initAmbVol, isLive = false, opts = {}) {
     masterShelf,
     masterHpf,
     masterSum,
+    ambLpf,
     ambGain,
+    fightDuckGain,
     duckGain,
     foleyGain,
     cueGain,
@@ -553,28 +566,28 @@ function computeAmbienceProfile(env = {}) {
   const isCreek = spotType === 'creek';
   const isRiprap = spotType === 'riprap';
   const tailGen = isTail && gen;
-  const trim = isTail ? (tailGen ? 0.65 : 0.72) : 1.0;
+  const trim = isTail ? (tailGen ? 0.56 : 0.68) : 1.0;
 
-  const waterGain = lerp(0.44, 0.92, clamp(windNorm * 0.65 + openness * 0.35, 0, 1)) * trim;
+  const waterGain = lerp(0.40, 0.84, clamp(windNorm * 0.65 + openness * 0.35, 0, 1)) * trim;
   const waterFreq = lerp(350, 690, clamp(windNorm * 0.6 + openness * 0.4, 0, 1));
   const waterLfoHz = lerp(0.20, 0.34, windNorm);
   const waterLfoDepth = lerp(95, 200, windNorm);
 
   let weather;
   if (sky === 'snow') {
-    weather = { gain: 0.22 * trim, type: 'lowpass', freq: 480, q: 0.7, lfoHz: 0.11, lfoDepth: 65 };
+    weather = { gain: 0.20 * trim, type: 'lowpass', freq: 480, q: 0.7, lfoHz: 0.11, lfoDepth: 65 };
   } else if (sky === 'rain') {
-    weather = { gain: 0.68 * trim, type: 'bandpass', freq: 1850, q: 0.75, lfoHz: 0.16, lfoDepth: 210 };
+    weather = { gain: 0.58 * trim, type: 'bandpass', freq: 1850, q: 0.75, lfoHz: 0.16, lfoDepth: 210 };
   } else if (sky === 'storm') {
-    weather = { gain: 0.74 * trim, type: 'bandpass', freq: 2050, q: 0.68, lfoHz: 0.19, lfoDepth: 260 };
+    weather = { gain: 0.64 * trim, type: 'bandpass', freq: 2050, q: 0.68, lfoHz: 0.19, lfoDepth: 260 };
   } else {
-    weather = { gain: lerp(0.36, 0.84, windNorm) * trim, type: 'bandpass', freq: lerp(460, 880, windNorm), q: 1.45, lfoHz: lerp(0.11, 0.17, windNorm), lfoDepth: lerp(85, 165, windNorm) };
+    weather = { gain: lerp(0.32, 0.78, windNorm) * trim, type: 'bandpass', freq: lerp(460, 880, windNorm), q: 1.45, lfoHz: lerp(0.11, 0.17, windNorm), lfoDepth: lerp(85, 165, windNorm) };
   }
 
   let venue = null;
   if (env.inSpot || env.forceVenue) {
     if (isTail) {
-      const baseTail = 0.38;
+      const baseTail = 0.34;
       venue = {
         kind: 'tailrace',
         gain: tailGen ? baseTail * GEN_BOOST_LINEAR : baseTail,
@@ -867,6 +880,56 @@ export function stepAmbience(dt) {
   }
 }
 
+function applyFightDuck(g, ducked, now, durSec) {
+  if (!g || !g.fightDuckGain) return;
+  const tc = Math.max(0.015, durSec / 3);
+  const gTarget = ducked ? FIGHT_DUCK_GAIN : 1.0;
+  const lpfTarget = ducked ? AMB_LPF_FIGHT_HZ : AMB_LPF_OPEN_HZ;
+  rampParam(g.fightDuckGain.gain, gTarget, now, tc);
+  if (g.ambLpf) rampParam(g.ambLpf.frequency, lpfTarget, now, tc);
+}
+
+// Lean 4-state adaptive soundscape controller (W4-S5-03 / WF-4 §4.D):
+// DOCKSIDE -> LAKE_CALM -> CLIMAX_FIGHT (-6 dB over 180 ms, wildlife paused) -> PAVILION_RESOLUTION (+6 dB 500 ms / 800 ms pavilion crossfade).
+export function setAudioState(nextState, env = {}) {
+  const valid = AUDIO_STATES.includes(nextState) ? nextState : 'DOCKSIDE';
+  const prev = audioState;
+  const changed = prev !== valid;
+  let crossfadeSec = 0.70;
+  if (valid === 'DOCKSIDE') {
+    crossfadeSec = prev === 'DOCKSIDE' ? 0.60 : 0.70;
+  } else if (valid === 'LAKE_CALM') {
+    crossfadeSec = prev === 'CLIMAX_FIGHT' ? FIGHT_RECOVER_SEC : 0.70;
+  } else if (valid === 'CLIMAX_FIGHT') {
+    crossfadeSec = FIGHT_DUCK_SEC;
+  } else if (valid === 'PAVILION_RESOLUTION') {
+    crossfadeSec = env.mode === 'pavilion' ? 0.80 : FIGHT_RECOVER_SEC;
+  }
+
+  const mode = valid === 'DOCKSIDE'
+    ? 'dockside'
+    : valid === 'PAVILION_RESOLUTION'
+      ? (env.mode === 'lake' ? 'lake' : 'pavilion')
+      : 'lake';
+  const fightDucked = valid === 'CLIMAX_FIGHT';
+  const allowWildlife = valid === 'LAKE_CALM';
+
+  audioState = valid;
+  if (changed) stateInfo.transitions++;
+  stateInfo.prevState = changed ? prev : stateInfo.prevState;
+  stateInfo.state = valid;
+  stateInfo.crossfadeMs = Math.round(crossfadeSec * 1000);
+  stateInfo.fightDucked = fightDucked;
+  stateInfo.fightDuckTarget = fightDucked ? FIGHT_DUCK_GAIN : 1.0;
+  stateInfo.ambLpfTarget = fightDucked ? AMB_LPF_FIGHT_HZ : AMB_LPF_OPEN_HZ;
+
+  const prof = updateAmbience({ ...env, mode, allowWildlife }, crossfadeSec);
+  if (ac && graph && AUDIO.on && !suspended) {
+    applyFightDuck(graph, fightDucked, ac.currentTime, fightDucked ? FIGHT_DUCK_SEC : FIGHT_RECOVER_SEC);
+  }
+  return { state: valid, crossfadeMs: stateInfo.crossfadeMs, fightDucked, profile: prof };
+}
+
 function applyConvolverSend() {
   if (!graph || !graph.convSend || !ac) return;
   const now = ac.currentTime;
@@ -983,6 +1046,8 @@ export function audioDebug() {
     motorActive: !!motor,
     ambientCount: ambientNodes.size,
     totalContinuousVoices: ambientNodes.size + (drag ? 1 : 0) + (motor ? 1 : 0),
+    soundState: audioState,
+    stateInfo: { ...stateInfo },
     ambience: { ...ambStats },
     buses: [...BUS_NAMES],
     limiter: { ...LIMITER_CFG },
@@ -2027,7 +2092,7 @@ export async function audioRender(name, seconds = 2, wantWav = false, opt = {}) 
   const cueName = raw.startsWith('cue:') ? raw.slice(4) : raw.startsWith('ambience:') ? raw.slice(9) : raw;
   const isAmbPreset = !!AMBIENCE_PRESETS[cueName];
   const isWildlife = !!WILDLIFE_OFFLINE[cueName];
-  const known = cueName === 'mix' || cueName === 'drag' || cueName === 'dragDanger' || cueName === 'dragSlack' || cueName === 'motor' || cueName === 'duckProbe' || isAmbPreset || isWildlife || !!CUE_BUILDERS[cueName];
+  const known = cueName === 'mix' || cueName === 'drag' || cueName === 'dragDanger' || cueName === 'dragSlack' || cueName === 'motor' || cueName === 'duckProbe' || cueName === 'stateDuckProbe' || isAmbPreset || isWildlife || !!CUE_BUILDERS[cueName];
   if (!known) return null;
   const rate = opt.rate || 44100;
   const secs = Math.max(0.25, Math.min(64, Number(seconds) || 2));
@@ -2077,6 +2142,15 @@ export async function audioRender(name, seconds = 2, wantWav = false, opt = {}) 
     o.connect(gn); gn.connect(offGraph.buses.ambience);
     o.start(0); o.stop(secs);
     duckAmbience(offGraph, 0.25, 0.25, 0.015, 0.28);
+  } else if (cueName === 'stateDuckProbe') {
+    // Steady 500 Hz bed on ambienceBus verifying CLIMAX_FIGHT -6 dB duck over 180 ms (t=0.35s) and +6 dB 500 ms recovery (t=0.95s)
+    const o = oc.createOscillator(), gn = oc.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(500, 0);
+    gn.gain.setValueAtTime(0.3, 0);
+    o.connect(gn); gn.connect(offGraph.buses.ambience);
+    o.start(0); o.stop(secs);
+    applyFightDuck(offGraph, true, 0.35, FIGHT_DUCK_SEC);
+    applyFightDuck(offGraph, false, 0.95, FIGHT_RECOVER_SEC);
   } else if (cueName === 'drag') {
     spUsed = scheduleOfflineDrag(offGraph, t0, Math.max(0.2, secs - 0.06), { tension: opt.tension ?? 0.82, smoothDrag: !!opt.smoothDrag, surge: opt.surge ?? true, seed: opt.seed ?? 41, x: opt.x, heading: opt.heading });
   } else if (cueName === 'dragDanger') {
