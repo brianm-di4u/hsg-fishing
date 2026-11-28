@@ -1118,7 +1118,8 @@ export function renderSpot3D(o) {
     else s.fightYaw = (s.fightYaw || 0) + (wantYaw - (s.fightYaw || 0)) * Math.min(1, o.dt * (fi ? 5 : 3.5));
     const dx0 = s.look0.x - cam.position.x, dz0 = s.look0.z - cam.position.z;
     const cy = Math.cos(s.fightYaw), sy = Math.sin(s.fightYaw);
-    let tgt = V.c.set(cam.position.x + dx0 * cy - dz0 * sy, s.look0.y, cam.position.z + dx0 * sy + dz0 * cy);
+    const hookKickY = (!o.reduced && (s.hookKickT || 0) > 0) ? Math.sin((s.hookKickT / 0.14) * Math.PI) * 0.32 : 0;
+    let tgt = V.c.set(cam.position.x + dx0 * cy - dz0 * sy, s.look0.y + hookKickY, cam.position.z + dx0 * sy + dz0 * cy);
     const want = fi && fi.jump > 0 && !o.reduced ? 1 : 0; s.zoom += (want - s.zoom) * Math.min(1, o.dt * (want ? 6 : 2.5));
     if (fi && s.zoom > 0.001) { const [X, Z] = toW(fi.x, fi.y); tgt = tgt.clone().lerp(V.a.set(X, 0.8, Z), 0.75 * s.zoom); }
     cam.lookAt(tgt); const f = s.fov0 * (1 - 0.55 * s.zoom); if (Math.abs(cam.fov - f) > 0.01) { cam.fov = f; cam.updateProjectionMatrix(); } cam.updateMatrixWorld(); }
@@ -1219,7 +1220,17 @@ export function renderSpot3D(o) {
   if (F && F.phase === 'retrieve' && curTwitchCd > (s.lastTwitchCd || 0) + 0.05) s.twitchT = 0.11;
   s.lastTwitchCd = curTwitchCd;
   if (s.twitchT > 0) s.twitchT = Math.max(0, s.twitchT - o.dt);
-  if (rawPhase === 'fight' && s.lastPhase !== 'fight') s.hookSetT = 0.12;
+  if (rawPhase === 'fight' && s.lastPhase !== 'fight') {
+    s.hookSetT = 0.12;
+    s.hookLockT = o.reduced ? 0 : 0.045; // 45 ms crisp non-blocking hook-set line/rod lock beat (CD-WF4-02)
+    s.hookKickT = o.reduced ? 0 : 0.14;  // subtle upward camera pitch kick, zero roll
+    s.hookLockFishTime = s.envTime;
+  } else if (rawPhase !== 'fight') {
+    s.hookLockT = 0;
+    s.hookKickT = 0;
+  }
+  const hookLockActive = inFight && !o.reduced && (s.hookLockT || 0) > 0;
+  s.lastHookLockActive = hookLockActive;
   if (rawPhase === 'retrieve' && s.lastPhase === 'snag') s.snagPopT = 0.09;
   if (rawPhase === 'lost' && s.lastPhase !== 'lost') {
     s.snapRecoilT = (F && F.lost && F.lost.why === 'snap' && !o.reduced) ? 0.41 : 0; // 50 ms recoil beat + 360 ms damped backward spring
@@ -1231,6 +1242,8 @@ export function renderSpot3D(o) {
   else s.landedT = 0;
   s.lastPhase = rawPhase;
   if (s.hookSetT > 0) s.hookSetT = Math.max(0, s.hookSetT - o.dt);
+  if (s.hookLockT > 0) s.hookLockT = o.reduced ? 0 : Math.max(0, s.hookLockT - o.dt);
+  if (s.hookKickT > 0) s.hookKickT = o.reduced ? 0 : Math.max(0, s.hookKickT - o.dt);
   if (s.snagPopT > 0) s.snagPopT = Math.max(0, s.snagPopT - o.dt);
   if (s.snapRecoilT > 0) s.snapRecoilT = o.reduced ? 0 : Math.max(0, s.snapRecoilT - o.dt);
 
@@ -1301,7 +1314,7 @@ export function renderSpot3D(o) {
   const twitchImp = s.twitchT > 0 ? Math.sin((s.twitchT / 0.11) * Math.PI) : 0;
   const snagPopImp = s.snagPopT > 0 ? Math.sin((s.snagPopT / 0.09) * Math.PI) * 1.15 : 0;
   const twitchSock = Math.max(twitchImp, snagPopImp);
-  const hookSetSock = s.hookSetT > 0 ? Math.sin((s.hookSetT / 0.12) * Math.PI) : 0;
+  const hookSetSock = hookLockActive ? 1.0 : (s.hookSetT > 0 ? Math.sin((s.hookSetT / 0.12) * Math.PI) : 0);
   let snapRecoil = 0;
   if (s.snapRecoilT > 0 && !o.reduced) {
     const el = 0.41 - s.snapRecoilT;
@@ -1314,6 +1327,7 @@ export function renderSpot3D(o) {
   }
   const fightArch = inFight ? fishArchetype(F.fight.sp, SPECIES[F.fight.sp]) : null;
   const windupHz = fightArch ? (fightArch.windupHz || 26) : 26;
+  s.lastWindupHz = windupHz;
   const surgeShake = (inFight && !o.reduced)
     ? (F.fight.surge > 0 ? Math.sin(s.animTime * 31) * 0.07 : F.fight.surgeWindup > 0 ? Math.sin(s.animTime * windupHz * 2.0) * 0.062 : 0)
     : 0;
@@ -1424,7 +1438,17 @@ export function renderSpot3D(o) {
       fm.updateMatrixWorld(true);
       fm.material.uniforms.swim.value = jumping ? 1.8 : arch.id === 'temperate_open_water_runner' ? (fi.surge > 0 ? 2.2 : 1.6) : 1 + (fi.surge > 0 ? 1.2 : 0);
       fm.material.uniforms.murk.value = jumping ? 0 : 0.48;
-      updateFishUniforms(s, fm, lt, o, arch, jumping, fi.surge > 0);
+      updateFishUniforms(s, fm, lt, o, arch, jumping, fi.surge > 0, hookLockActive);
+      if (fi.jumpWindup > 0) {
+        const wk = 1 - clamp(fi.jumpWindup / 0.4, 0, 1);
+        if (wk >= 0.45 && !s.jumpBoilMid) {
+          s.jumpBoilMid = true;
+          addRipple(s, X, Z, 1.25);
+          if (!o.reduced) s.spray.burst(X, 0.04, Z, 14, 0.9, 1.4, 0.045);
+        }
+      } else {
+        s.jumpBoilMid = false;
+      }
       if (jumping && !s.wasJump) { if (!o.reduced) s.spray.burst(X, 0.05, Z, 70, 2.2, 3.5, 0.09); addRipple(s, X, Z, 1.6); }
       if (!jumping && s.wasJump) { if (!o.reduced) s.spray.burst(X, 0.05, Z, 90, 2.6, 2.8, 0.1); addRipple(s, X, Z, 2); }
       s.wasJump = jumping;
@@ -1468,8 +1492,29 @@ export function renderSpot3D(o) {
     bend.y -= tension * 0.35;
   }
   const tip = s.rod.pose(rodButt, rodDir, 2.1, bend, s.reelAngle || 0, s.animTime, rs);
-  if (hasTarget) { s.line.visible = true; s.line.set(tip, targetV, sag); s.line.material.uniforms.res.value.set(o.W, o.H); s.line.material.uniforms.width.value = 1.5; s.line.material.uniforms.col.value.set(tension > 0.85 ? 0xff6b5a : 0xf6f3ec); }
-  else s.line.visible = false;
+  let lineWidth = 1.5;
+  let lineHex = tension > 0.85 ? 0xff6b5a : 0xf6f3ec;
+  if (hasTarget) {
+    if (hookLockActive) {
+      sag = 0;
+      lineWidth = 2.3;
+      lineHex = 0xfff4d2;
+    } else if (inFight && F.fight.jumpWindup > 0) {
+      const wk = 1 - clamp(F.fight.jumpWindup / 0.4, 0, 1);
+      sag = Math.min(sag, lerp(sag, 0.04, wk));
+      lineWidth = 1.85;
+      lineHex = 0xf2a541;
+    }
+    s.line.visible = true; s.line.set(tip, targetV, sag);
+    s.line.material.uniforms.res.value.set(o.W, o.H);
+    s.line.material.uniforms.width.value = lineWidth;
+    s.line.material.uniforms.col.value.set(lineHex);
+  } else {
+    s.line.visible = false;
+  }
+  s.lastLineSag = Math.round(sag * 1000) / 1000;
+  s.lastLineWidth = lineWidth;
+  s.lastLineHex = lineHex;
   // ripples, spray, and world-first ecological sightlines (W2-S5-01: eagle, breaking shad schools, freshwater jellyfish)
   if (o.eagle) {
     if (!s.eagle) { s.eagle = makeEagle3D(); s.scene.add(s.eagle); s.scene.userData.noRefl.push(s.eagle); }
@@ -1677,10 +1722,25 @@ export function splash3D(x, y, big, reduced) {
   addRipple(S3, X, Z, big ? 1.6 : 0.8);
   if (!(reduced != null ? reduced : S3.reduced)) S3.spray.burst(X, 0.05, Z, big ? 60 : 26, big ? 2 : 1.2, big ? 3 : 1.8, big ? 0.08 : 0.05);
 }
+export function boil3D(x, y, kind = 'surge', reduced) {
+  if (!S3) return;
+  const [X, Z] = toW(x, y);
+  const red = reduced != null ? reduced : S3.reduced;
+  if (kind === 'jump') {
+    addRipple(S3, X, Z, 1.35);
+    if (!red) S3.spray.burst(X, 0.04, Z, 20, 1.0, 1.7, 0.05);
+  } else if (kind === 'hook') {
+    addRipple(S3, X, Z, 1.2);
+    if (!red) S3.spray.burst(X, 0.05, Z, 18, 1.1, 1.6, 0.045);
+  } else {
+    addRipple(S3, X, Z, 1.05);
+    if (!red) S3.spray.burst(X, 0.03, Z, 12, 0.75, 1.1, 0.04);
+  }
+}
 export function clearSpotSpray() { if (S3) S3.spray.clear(); }
-function updateFishUniforms(s, fm, lt, o, arch, jumping, surge) {
+function updateFishUniforms(s, fm, lt, o, arch, jumping, surge, hookLockActive = false) {
   const u = fm.material.uniforms;
-  u.time.value = o.reduced ? 0 : s.envTime;
+  u.time.value = o.reduced ? 0 : (hookLockActive ? (s.hookLockFishTime ?? s.envTime) : s.envTime);
   u.sunDir.value.copy(s.sun.position).normalize();
   u.light.value = clamp(0.35 + lt.day * 0.75, 0.42, 1.15);
   setC(u.rimCol.value, [lerp(lt.hor[0], lt.zen[0], 0.4), lerp(lt.hor[1], lt.zen[1], 0.4), lerp(lt.hor[2], lt.zen[2], 0.4)]);
@@ -1924,6 +1984,12 @@ export function spotDebug() {
       reelVel: Math.round((S3.reelVel || 0) * 1000) / 1000,
       handleRotX: S3.rod.userData.handle ? Math.round(S3.rod.userData.handle.rotation.x * 1000) / 1000 : 0,
       landedLift: Math.round(clamp((S3.landedT || 0) / 0.35, 0, 1) * 1000) / 1000,
+      windupHz: S3.lastWindupHz || 26,
+      hookLockActive: !!S3.lastHookLockActive,
+      hookLockT: Math.round((S3.hookLockT || 0) * 1000) / 1000,
+      lineSag: S3.lastLineSag ?? 0,
+      lineWidth: S3.lastLineWidth ?? 1.5,
+      lineHex: S3.lastLineHex ?? 0xf6f3ec,
       sockets: S3.rod.userData.sockets ? { ...S3.rod.userData.sockets } : null,
       tip: S3.rod.userData.tip ? S3.rod.userData.tip.slice() : null,
     },

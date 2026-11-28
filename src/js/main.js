@@ -12,7 +12,7 @@ import { phaseOf, biteTable, fieldBag, weatherFactor, isNight, waterTempBase, ge
 import * as ui from './ui.js';
 import { GFX, initGL, glActive, resizeGL, frameTiming, glMemory, applyGraphicsSetting, setContextHooks } from './gfx/gl.js';
 import { renderMap3D, projectMap, mapHeight, mapScalePx, mapReady, mapDebug, dropMap } from './gfx/map3d.js';
-import { renderSpot3D, spotToScreen, screenToSpot, screenToMaxArc, splash3D, clearSpotSpray, spotBusy, spotDebug, underwaterRect, fishDebug, dropSpot } from './gfx/spot3d.js';
+import { renderSpot3D, spotToScreen, screenToSpot, screenToMaxArc, splash3D, boil3D, clearSpotSpray, spotBusy, spotDebug, underwaterRect, fishDebug, dropSpot } from './gfx/spot3d.js';
 import { loadScenePlates, loadFishPlates, PLATE_STATE } from './gfx/plates.js';
 import { GPU_STATS } from './gfx/util3d.js';
 import { modelsDebug } from './gfx/modelpack.js';
@@ -1047,11 +1047,11 @@ game.bus.on((type, d) => {
     case 'cast': sfx.cast(); break;
     case 'splash': sfx.plop(); addRipple(d.x, d.y); splash3D(d.x, d.y, false, S.ui.reduced); break;
     case 'bite': sfx.bite(); ui.announce('Bite! Set the hook.'); if (navigator.vibrate) try { navigator.vibrate(40); } catch (e) { /* ignore */ } break;
-    case 'hooked': sfx.hook(); ui.announce(`Fish on! Keep the tension in the good zone.`); break;
-    case 'surgeWindup': sfx.surgeWindup(); if (d) addRipple(d.x, d.y, false); break;
+    case 'hooked': sfx.hook(); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'hook', S.ui.reduced); } ui.announce(`Fish on! Keep the tension in the good zone.`); break;
+    case 'surgeWindup': sfx.surgeWindup(); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'surge', S.ui.reduced); } break;
     case 'lastRun': ui.announce('Boat-side last run! Ease off the reel.'); break;
     case 'softMouth': ui.announce('Soft mouth! Ease off to keep crappie hooked.'); break;
-    case 'jumpWindup': sfx.jumpWindup(); if (d) { addRipple(d.x, d.y, false); splash3D(d.x, d.y, false, S.ui.reduced); } break;
+    case 'jumpWindup': sfx.jumpWindup(); if (d) { addRipple(d.x, d.y, false); boil3D(d.x, d.y, 'jump', S.ui.reduced); } break;
     case 'jump': sfx.splash(); { const F = S.fish; if (F && F.fight) { addRipple(F.fight.x, F.fight.y, true); const [x, y] = [L.R.x + F.fight.x * L.R.w, L.R.y + F.fight.y * L.R.h]; if (!S.ui.reduced) for (let i = 0; i < 14; i++) FX.drops.push({ x, y, vx: (Math.random() - 0.5) * 220, vy: -Math.random() * 260, t: 0 }); } ui.announce('It jumped! Ease off but stay tight.'); } break;
     case 'lost': sfx[d === 'snap' ? 'snap' : 'lost'](); break;
     case 'spoolWarn': sfx.warn(); ui.announce('Low line! Almost spooled.'); break;

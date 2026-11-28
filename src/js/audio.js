@@ -163,6 +163,31 @@ function noiseOn(a, dst, t0, dur, filt = 1200, gain = 0.25, q = 1, sweep = 0, de
   const g = a.createGain(); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   s.connect(f); f.connect(g); g.connect(dst); s.start(t);
 }
+function riseToneOn(a, dst, t0, f0, f1, dur, attackFrac = 0.78, type = 'sine', peakGain = 0.18, delay = 0) {
+  const t = t0 + delay;
+  const peakT = t + Math.max(0.02, dur * attackFrac);
+  const o = a.createOscillator(), g = a.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(peakGain, peakT);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(dst); o.start(t); o.stop(t + dur + 0.04);
+}
+function riseNoiseOn(a, dst, t0, f0, f1, dur, attackFrac = 0.80, peakGain = 0.18, q = 1.6, delay = 0, rnd = Math.random) {
+  const t = t0 + delay;
+  const peakT = t + Math.max(0.02, dur * attackFrac);
+  const b = a.createBuffer(1, Math.max(1, Math.ceil(a.sampleRate * dur)), a.sampleRate); const d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = rnd() * 2 - 1;
+  const s = a.createBufferSource(); s.buffer = b;
+  const f = a.createBiquadFilter(); f.type = 'bandpass'; f.frequency.setValueAtTime(f0, t); f.Q.value = q;
+  f.frequency.exponentialRampToValueAtTime(Math.max(40, f1), t + dur);
+  const g = a.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(peakGain, peakT);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f); f.connect(g); g.connect(dst); s.start(t);
+}
 
 const CUE_BUILDERS = {
   click: (a, dst, t0) => toneOn(a, dst, t0, 660, 0.05, 'triangle', 0.08),
@@ -173,8 +198,14 @@ const CUE_BUILDERS = {
   hook: (a, dst, t0, rnd) => { noiseOn(a, dst, t0, 0.12, 3000, 0.25, 2, 0, 0, rnd); toneOn(a, dst, t0, 220, 0.1, 'sawtooth', 0.12, 0.5); },
   snap: (a, dst, t0, rnd) => { noiseOn(a, dst, t0, 0.08, 5000, 0.35, 4, 0, 0, rnd); toneOn(a, dst, t0, 1400, 0.15, 'square', 0.08, 0.3); },
   splash: (a, dst, t0, rnd) => noiseOn(a, dst, t0, 0.5, 700, 0.3, 0.7, 0.4, 0, rnd),
-  surgeWindup: (a, dst, t0, rnd) => { toneOn(a, dst, t0, 135, 0.14, 'triangle', 0.14, 0.72); noiseOn(a, dst, t0, 0.18, 1600, 0.08, 2.2, 1.35, 0.03, rnd); },
-  jumpWindup: (a, dst, t0, rnd) => { noiseOn(a, dst, t0, 0.28, 650, 0.14, 1.4, 2.2, 0, rnd); toneOn(a, dst, t0, 320, 0.24, 'sine', 0.1, 2.1, 0.04); },
+  surgeWindup: (a, dst, t0, rnd) => {
+    riseToneOn(a, dst, t0, 115, 165, 0.33, 0.78, 'triangle', 0.22, 0);
+    riseNoiseOn(a, dst, t0, 950, 2400, 0.32, 0.80, 0.16, 2.6, 0.02, rnd);
+  },
+  jumpWindup: (a, dst, t0, rnd) => {
+    riseNoiseOn(a, dst, t0, 420, 1850, 0.38, 0.80, 0.22, 1.6, 0, rnd);
+    riseToneOn(a, dst, t0, 280, 720, 0.34, 0.82, 'sine', 0.14, 0.04);
+  },
   catch: (a, dst, t0) => { [523, 659, 784].forEach((f, i) => toneOn(a, dst, t0, f, 0.22, 'triangle', 0.18, 1, i * 0.09)); },
   lost: (a, dst, t0) => toneOn(a, dst, t0, 300, 0.35, 'triangle', 0.18, 0.5),
   tick: (a, dst, t0) => toneOn(a, dst, t0, 1200, 0.03, 'square', 0.05),
@@ -308,6 +339,17 @@ export async function audioRender(name, seconds = 2, wantWav = false, opt = {}) 
   }
   const rms = Math.sqrt(mid / Math.max(1, n));
   const db = (x) => +(20 * Math.log10(Math.max(x, 1e-9))).toFixed(1);
+  // 4 x 90 ms envelope buckets starting at t0 for rising-attack anticipation verification (W4-S4-13)
+  const attackProfile = [];
+  const stepN = Math.max(1, Math.round(rate * 0.09));
+  const start0 = Math.min(n, Math.round(rate * t0));
+  for (let b = 0; b < 4; b++) {
+    const i0 = Math.min(n, start0 + b * stepN);
+    const i1 = Math.min(n, i0 + stepN);
+    let e = 0;
+    for (let i = i0; i < i1; i++) { const m = (L[i] + R[i]) / 2; e += m * m; }
+    attackProfile.push(+Math.sqrt(e / Math.max(1, i1 - i0)).toFixed(5));
+  }
   const res = {
     seconds: secs,
     peak: +peak.toFixed(4),
@@ -318,6 +360,7 @@ export async function audioRender(name, seconds = 2, wantWav = false, opt = {}) 
     stereo: +(Math.sqrt(side / Math.max(1, n)) / (rms || 1)).toFixed(3),
     clippedSamples,
     secs: secRms,
+    attackProfile,
     built: { name: cueName, vol: clampedVol, rate },
   };
   if (wantWav) {

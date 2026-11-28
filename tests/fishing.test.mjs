@@ -1838,4 +1838,87 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'anticipation & hook-set feel: rising surge/jump windup audio, 3D boil & archetype tip-shake, and 45ms non-blocking hook-set lock beat (W4-S4-13)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 79, settings: { graphics: 'auto', motion: 'full', sound: true, volume: 1.0 } });
+      await fishAt(t, 'h-docks');
+      await waitFor(t, (q) => q.gfx && q.gfx.spot, 15000, '3D spot ready');
+      await t.game('pause');
+
+      // 1. Offline audioRender verifies true rising-attack anticipation envelopes (crescendo peak > 2x early 90 ms) & zero clipping at 100% volume (CD-WF4-07)
+      const swAud = await t.page.evaluate(() => window.__game.audioRender('surgeWindup', 1.0, false, { vol: 1.0 }));
+      const jwAud = await t.page.evaluate(() => window.__game.audioRender('jumpWindup', 1.0, false, { vol: 1.0 }));
+      const mixAud = await t.page.evaluate(() => window.__game.audioRender('mix', 2.0, false, { vol: 1.0 }));
+      t.expect(swAud && swAud.clippedSamples === 0 && swAud.peak > 0.03 && swAud.peak < 0.90, `surgeWindup renders cleanly at 100% vol without clipping (${JSON.stringify(swAud)})`);
+      t.expect(jwAud && jwAud.clippedSamples === 0 && jwAud.peak > 0.03 && jwAud.peak < 0.90, `jumpWindup renders cleanly at 100% vol without clipping (${JSON.stringify(jwAud)})`);
+      t.expect(mixAud && mixAud.clippedSamples === 0 && mixAud.peak < 0.90, `full-volume mix peak < 0.90 with 0 clipped samples (peak=${mixAud && mixAud.peak})`);
+      t.expect(swAud.attackProfile[2] > swAud.attackProfile[0] * 2.5, `surgeWindup uses a true rising-attack crescendo (${JSON.stringify(swAud.attackProfile)})`);
+      t.expect(jwAud.attackProfile[2] > jwAud.attackProfile[0] * 2.5, `jumpWindup uses a true rising-attack crescendo (${JSON.stringify(jwAud.attackProfile)})`);
+
+      // 2. 45 ms crisp non-blocking hook-set line/rod lock beat (HUD & sim stay 100% live per CD-WF4-02; 0 ms in reduced motion)
+      await castTo(t, 0.5, 0.36);
+      await t.game('act', 'forceBite', 'largemouth', 4.8);
+      await t.waitFrames(2);
+      await t.game('act', 'setHook');
+      await t.waitFrames(1);
+      const sLock = await t.state();
+      const rodLock = sLock.gfx.spot.rod;
+      t.equal(rodLock.hookLockActive, true, 'hook-set engages 45 ms crisp line/rod lock beat on fight entry');
+      t.equal(rodLock.sockets.hookSet, 1, 'rod locks at peak hookSet=1.0 during 45 ms lock beat');
+      t.expect(rodLock.lineSag === 0 && rodLock.lineWidth >= 2.2 && rodLock.lineHex === 0xfff4d2, `hook-set lock snaps 3D line taut with bright flash (${JSON.stringify({ sag: rodLock.lineSag, w: rodLock.lineWidth, hex: rodLock.lineHex })})`);
+      // Verify simulation & HUD inputs stay 100% live during the 45 ms lock beat (CD-WF4-02)
+      const tBefore = sLock.fish.fight.t;
+      await t.game('step', 1);
+      const tAfter = (await t.state()).fish.fight.t;
+      t.expect(tAfter > tBefore, `simulation stays 100% live during 45 ms visual lock beat (${tBefore} -> ${tAfter})`);
+      // Wait 5 frames (~83 ms > 45 ms): lock beat finishes cleanly
+      await t.waitFrames(6);
+      const rodPostLock = (await t.state()).gfx.spot.rod;
+      t.equal(rodPostLock.hookLockActive, false, '45 ms hook-set lock beat completes cleanly without lingering');
+
+      // Reduced motion disables the 45 ms hook-set lock beat (0 ms)
+      await t.game('setState', { settings: { motion: 'reduced' }, fish: { phase: 'aim', fight: null, lureP: null } });
+      await castTo(t, 0.5, 0.36);
+      await t.game('act', 'forceBite', 'largemouth', 4.8);
+      await t.game('act', 'setHook');
+      await t.waitFrames(1);
+      const rodRedLock = (await t.state()).gfx.spot.rod;
+      t.equal([rodRedLock.hookLockActive, rodRedLock.hookLockT], [false, 0], 'reduced motion zeroes 45 ms hook-set lock beat');
+      await t.game('setState', { settings: { motion: 'full' } });
+
+      // 3. 0.35 s surgeWindup: archetype-differentiated tip-shake Hz (bottom_bulldog 12 Hz vs panfish_flutter 38 Hz) + 3D surface swirl ripple
+      await t.game('setState', { fish: { fight: { sp: 'flathead', w: 18, dist: 45, stamina: 0.9, tension: 0.45, surge: 0, surgeWindup: 0.32, jump: 0, jumpWindup: 0, surgeT: 99, jumpT: 99, x: 0.5, y: 0.45 } } });
+      await t.waitFrames(3);
+      const rodCat = (await t.state()).gfx.spot.rod;
+      t.equal(rodCat.windupHz, 12, 'bottom_bulldog (flathead) drives slow 12 Hz surgeWindup head-shake');
+      let maxCatShake = 0;
+      for (let i = 0; i < 6; i++) {
+        await t.waitFrames(1);
+        maxCatShake = Math.max(maxCatShake, Math.abs((await t.state()).gfx.spot.rod.sockets.surgeShake));
+      }
+      t.expect(maxCatShake > 0.015, `surgeWindup drives visible 3D rod-tip head-shake (${maxCatShake})`);
+
+      await t.game('setState', { fish: { fight: { sp: 'bluegill', w: 0.8, surgeWindup: 0.32 } } });
+      await t.waitFrames(2);
+      const rodPan = (await t.state()).gfx.spot.rod;
+      t.equal(rodPan.windupHz, 38, 'panfish_flutter (bluegill) drives rapid 38 Hz surgeWindup tip buzz');
+
+      // 4. 0.40 s jumpWindup: rising 3D fish + tightened Alert Gold line + surface boil ripples
+      await t.game('setState', { fish: { fight: { sp: 'largemouth', w: 5.5, dist: 40, stamina: 0.85, tension: 0.42, surge: 0, surgeWindup: 0, jump: 0, jumpWindup: 0.36, jumpT: 99, surgeT: 99, x: 0.5, y: 0.44 } } });
+      await t.waitFrames(2);
+      const sJ1 = await t.state();
+      const y1 = sJ1.gfx.fish3d ? sJ1.gfx.fish3d.pos[1] : -9;
+      t.expect(sJ1.gfx.spot.rod.lineHex === 0xf2a541 && sJ1.gfx.spot.rod.lineWidth >= 1.8, `jumpWindup tightens and warms 3D line to Alert Gold (${JSON.stringify({ hex: sJ1.gfx.spot.rod.lineHex, w: sJ1.gfx.spot.rod.lineWidth })})`);
+      await t.game('setState', { fish: { fight: { jumpWindup: 0.08 } } });
+      await t.waitFrames(2);
+      const sJ2 = await t.state();
+      const y2 = sJ2.gfx.fish3d ? sJ2.gfx.fish3d.pos[1] : -9;
+      t.expect(y2 > y1 + 0.15 && sJ2.gfx.spot.activeRipples >= 1, `jumpWindup rises fish toward surface with active 3D boil ripples (y: ${y1} -> ${y2}, ripples=${sJ2.gfx.spot.activeRipples})`);
+      await t.shot('52h-w4-s4-13-windup-hooklock', { wait: false });
+
+      await t.game('setState', { settings: { motion: 'auto' } });
+      await t.game('resume');
+    },
+  },
 ];
