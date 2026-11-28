@@ -22,6 +22,16 @@ const SUBSURFACE_LPF_MAX_HZ = 900;
 const BOAT_X = 0.5;
 const BOAT_Y = 1.0;
 const FT_PER_UNIT = 100;
+const LAKE_OPENNESS = Object.freeze({ catherine: 0.50, hamilton: 0.65, degray: 0.85, ouachita: 1.00 });
+const SPOT_OPENNESS = Object.freeze({
+  open: 1.00, channel: 0.92, point: 0.88, island: 0.85, riprap: 0.80, brush: 0.72,
+  grass: 0.68, tailrace: 0.65, flat: 0.62, docks: 0.55, ramp: 0.50, creek: 0.45, cove: 0.40,
+});
+const GEN_BOOST_LINEAR = Math.pow(10, 7 / 20); // +7.0 dB Carpenter Dam generation roar boost (W4-S5-01)
+const WILDLIFE_MIN_S = 14;
+const WILDLIFE_MAX_S = 30;
+const THUNDER_MIN_S = 18;
+const THUNDER_MAX_S = 30;
 
 let ac = null, master = null, graph = null, drag = null, motor = null;
 let lastGainTarget = null, gainWrites = 0, bufferAllocs = 0, duckCount = 0;
@@ -35,6 +45,10 @@ const uiCueCounts = {};
 const cueCounts = {};
 let suspended = false, suspendTimer = 0;
 const ambientNodes = new Set();
+let ambRig = { water: null, weather: null, venue: null };
+let ambEnv = { mode: 'dockside', lake: 'catherine', spotType: 'ramp', sky: 'clear', wind: 4, gen: false, month: 5, clock: 600, sun: { rise: 365, set: 1210 }, eagleAtSpot: false, allowWildlife: false };
+let ambStats = { active: false, mode: 'dockside', lake: 'catherine', spotType: 'ramp', sky: 'clear', wind: 4, gen: false, waterGain: 0, weatherGain: 0, venueKind: null, venueGain: 0, tailraceGain: 0, pavilionGain: 0, wildlifeCount: 0, lastWildlife: null, wildlifeCd: 18, thunderCount: 0, thunderCd: 22 };
+const ambRnd = seededPrng(4051);
 export const AUDIO = { on: true, vol: 0.5, ambVol: 0.55 };
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -484,10 +498,373 @@ function fadeAndStop(node, fadeSec = FADE_CONT) {
   } catch (e) { /* already stopped */ }
 }
 
-function stopAmbient() {
+function stopAmbient(fadeSec = FADE_CONT) {
+  ambRig = { water: null, weather: null, venue: null };
+  ambStats.active = false;
+  ambStats.waterGain = 0;
+  ambStats.weatherGain = 0;
+  ambStats.venueKind = null;
+  ambStats.venueGain = 0;
+  ambStats.tailraceGain = 0;
+  ambStats.pavilionGain = 0;
   if (!ambientNodes.size) return;
-  for (const node of ambientNodes) fadeAndStop(node, FADE_CONT);
+  for (const node of ambientNodes) fadeAndStop(node, fadeSec);
   ambientNodes.clear();
+}
+
+function rampParam(param, value, now, tc = 0.08) {
+  try {
+    if (param.cancelAndHoldAtTime) param.cancelAndHoldAtTime(now);
+    else param.cancelScheduledValues(now);
+    param.setTargetAtTime(value, now, Math.max(0.01, tc));
+  } catch (e) { /* ignore */ }
+}
+
+// Compute procedural ambient bed targets for W4-S5-01 (strictly <= 3 continuous ambient voices, <= -20 dBFS pre-duck @ vol=0.5/ambVol=0.55).
+function computeAmbienceProfile(env = {}) {
+  const mode = env.mode || 'dockside';
+  const lake = env.lake || 'catherine';
+  const spotType = env.spotType || 'ramp';
+  const sky = env.sky || 'clear';
+  const wind = clamp(Number.isFinite(env.wind) ? env.wind : 4, 0, 14);
+  const gen = !!env.gen;
+  const openness = clamp((LAKE_OPENNESS[lake] ?? 0.65) * 0.6 + (SPOT_OPENNESS[spotType] ?? 0.6) * 0.4, 0.35, 1.0);
+  const windNorm = wind / 14;
+
+  if (mode === 'dockside') {
+    return {
+      mode, lake, spotType, sky, wind, gen: false, openness,
+      water: { gain: 0.78, freq: 390, q: 1.2, lfoHz: 0.21, lfoDepth: 95 },
+      weather: { gain: 0.46, type: 'bandpass', freq: 540, q: 1.5, lfoHz: 0.12, lfoDepth: 85 },
+      venue: null,
+    };
+  }
+  if (mode === 'pavilion') {
+    return {
+      mode, lake, spotType, sky, wind, gen: false, openness,
+      water: { gain: 0.56, freq: 360, q: 1.25, lfoHz: 0.20, lfoDepth: 80 },
+      weather: null,
+      venue: { kind: 'pavilion', gain: 1.95, f1: 340, f2: 880, lpf: 2150, lfoHz: 0.22, lfoDepth: 55 },
+    };
+  }
+
+  // Lake soundscape (map or fishing spot): water lap + weather layer + optional tailrace/creek roar
+  const isTail = spotType === 'tailrace';
+  const isCreek = spotType === 'creek';
+  const isRiprap = spotType === 'riprap';
+  const tailGen = isTail && gen;
+  const trim = isTail ? (tailGen ? 0.65 : 0.72) : 1.0;
+
+  const waterGain = lerp(0.44, 0.92, clamp(windNorm * 0.65 + openness * 0.35, 0, 1)) * trim;
+  const waterFreq = lerp(350, 690, clamp(windNorm * 0.6 + openness * 0.4, 0, 1));
+  const waterLfoHz = lerp(0.20, 0.34, windNorm);
+  const waterLfoDepth = lerp(95, 200, windNorm);
+
+  let weather;
+  if (sky === 'snow') {
+    weather = { gain: 0.22 * trim, type: 'lowpass', freq: 480, q: 0.7, lfoHz: 0.11, lfoDepth: 65 };
+  } else if (sky === 'rain') {
+    weather = { gain: 0.68 * trim, type: 'bandpass', freq: 1850, q: 0.75, lfoHz: 0.16, lfoDepth: 210 };
+  } else if (sky === 'storm') {
+    weather = { gain: 0.74 * trim, type: 'bandpass', freq: 2050, q: 0.68, lfoHz: 0.19, lfoDepth: 260 };
+  } else {
+    weather = { gain: lerp(0.36, 0.84, windNorm) * trim, type: 'bandpass', freq: lerp(460, 880, windNorm), q: 1.45, lfoHz: lerp(0.11, 0.17, windNorm), lfoDepth: lerp(85, 165, windNorm) };
+  }
+
+  let venue = null;
+  if (env.inSpot || env.forceVenue) {
+    if (isTail) {
+      const baseTail = 0.38;
+      venue = {
+        kind: 'tailrace',
+        gain: tailGen ? baseTail * GEN_BOOST_LINEAR : baseTail,
+        freq: tailGen ? 410 : 285,
+        q: tailGen ? 0.72 : 0.85,
+        lfoHz: tailGen ? 0.31 : 0.24,
+        lfoDepth: tailGen ? 68 : 42,
+      };
+    } else if (isCreek) {
+      venue = { kind: 'tailrace', gain: 0.34, freq: 510, q: 1.0, lfoHz: 0.26, lfoDepth: 60 };
+    } else if (isRiprap) {
+      venue = { kind: 'tailrace', gain: 0.24, freq: 245, q: 0.9, lfoHz: 0.20, lfoDepth: 32 };
+    }
+  }
+
+  return {
+    mode, lake, spotType, sky, wind, gen: tailGen, openness,
+    water: { gain: waterGain, freq: waterFreq, q: 1.15, lfoHz: waterLfoHz, lfoDepth: waterLfoDepth },
+    weather,
+    venue,
+  };
+}
+
+function createNoiseBedVoice(g, color, filtCfg, initGain, now, offset, dur = null) {
+  const a = g.ac;
+  const src = a.createBufferSource();
+  src.buffer = g.noise[color] || g.noise.pink;
+  src.loop = true;
+  const filt = a.createBiquadFilter();
+  filt.type = filtCfg.type || 'bandpass';
+  filt.frequency.setValueAtTime(Math.max(40, filtCfg.freq), now);
+  filt.Q.setValueAtTime(filtCfg.q || 1.0, now);
+  const lfo = a.createOscillator();
+  lfo.type = 'sine';
+  lfo.frequency.setValueAtTime(filtCfg.lfoHz || 0.2, now);
+  const lfoG = a.createGain();
+  lfoG.gain.setValueAtTime(filtCfg.lfoDepth || 80, now);
+  lfo.connect(lfoG);
+  lfoG.connect(filt.frequency);
+  const gn = a.createGain();
+  gn.gain.setValueAtTime(Math.max(MUTE_GAIN, initGain), now);
+  src.connect(filt);
+  filt.connect(gn);
+  gn.connect(g.buses.ambience);
+  if (dur != null) {
+    src.start(now, offset % NOISE_SEC, dur + 0.04);
+    lfo.start(now);
+    lfo.stop(now + dur + 0.04);
+  } else {
+    src.start(now, offset % NOISE_SEC);
+    lfo.start(now);
+  }
+  return { src, filt, lfo, lfoG, g: gn, gains: [gn], nodes: [src, lfo] };
+}
+
+function createPavilionBedVoice(g, cfg, initGain, now, offset, dur = null) {
+  const a = g.ac;
+  const src = a.createBufferSource();
+  src.buffer = g.noise.pink;
+  src.loop = true;
+  const f1 = a.createBiquadFilter();
+  f1.type = 'bandpass'; f1.frequency.setValueAtTime(cfg.f1 || 340, now); f1.Q.setValueAtTime(3.0, now);
+  const f2 = a.createBiquadFilter();
+  f2.type = 'bandpass'; f2.frequency.setValueAtTime(cfg.f2 || 880, now); f2.Q.setValueAtTime(3.6, now);
+  const lpf = a.createBiquadFilter();
+  lpf.type = 'lowpass'; lpf.frequency.setValueAtTime(cfg.lpf || 2150, now); lpf.Q.setValueAtTime(0.707, now);
+  const lfo = a.createOscillator();
+  lfo.type = 'sine'; lfo.frequency.setValueAtTime(cfg.lfoHz || 0.22, now);
+  const lfoG = a.createGain();
+  lfoG.gain.setValueAtTime(cfg.lfoDepth || 55, now);
+  lfo.connect(lfoG); lfoG.connect(f2.frequency);
+  const gn = a.createGain();
+  gn.gain.setValueAtTime(Math.max(MUTE_GAIN, initGain), now);
+  const g1 = a.createGain(); g1.gain.setValueAtTime(0.62, now);
+  const g2 = a.createGain(); g2.gain.setValueAtTime(0.48, now);
+  src.connect(f1); f1.connect(g1); g1.connect(lpf);
+  src.connect(f2); f2.connect(g2); g2.connect(lpf);
+  lpf.connect(gn); gn.connect(g.buses.ambience);
+  if (dur != null) {
+    src.start(now, offset % NOISE_SEC, dur + 0.04);
+    lfo.start(now);
+    lfo.stop(now + dur + 0.04);
+  } else {
+    src.start(now, offset % NOISE_SEC);
+    lfo.start(now);
+  }
+  return { kind: 'pavilion', src, f1, f2, lpf, lfo, lfoG, g: gn, gains: [gn], nodes: [src, lfo] };
+}
+
+// Sparse Garland County seasonal wildlife accents (zero northern-lake loons per CD-WF4-06) + storm muffled thunder.
+function buildWildlifeBird(g, dst, t0, rnd) {
+  const a = g.ac;
+  const j = jit(rnd, 0.06);
+  let out = dst;
+  if (typeof a.createStereoPanner === 'function') {
+    const p = a.createStereoPanner();
+    p.pan.setValueAtTime((rnd() * 2 - 1) * 0.65, t0);
+    p.connect(dst);
+    out = p;
+  }
+  // Arkansas cardinal / wren warm melodic 3-note morning phrase
+  const notes = [
+    [2750 * j, 0.11, 1.24, 0],
+    [3350 * j, 0.13, 0.78, 0.14],
+    [2550 * j, 0.16, 0.88, 0.30],
+  ];
+  for (const [f, d, sl, dly] of notes) {
+    toneOn(a, out, t0, f, d, 'sine', 0.095, sl, dly, 0.012);
+    toneOn(a, out, t0, f * 0.5, d * 0.8, 'sine', 0.025, sl, dly, 0.015);
+  }
+}
+
+function buildWildlifeInsect(g, dst, t0, rnd) {
+  const a = g.ac;
+  const j = jit(rnd, 0.04);
+  let out = dst;
+  if (typeof a.createStereoPanner === 'function') {
+    const p = a.createStereoPanner();
+    p.pan.setValueAtTime((rnd() * 2 - 1) * 0.6, t0);
+    p.connect(dst);
+    out = p;
+  }
+  // Summer dusk Garland County cricket / cicada rhythmic soft trill (3 pulses)
+  for (let i = 0; i < 3; i++) {
+    const dly = i * 0.24;
+    noiseOn(g, out, t0, 0.15, 4150 * j, 0.09, 8.0, 1.0, dly, rnd, 'pink', 'bandpass', 0.025);
+    toneOn(a, out, t0, 4280 * j, 0.14, 'sine', 0.032, 0.99, dly, 0.025);
+  }
+}
+
+function buildWildlifeEagle(g, dst, t0, rnd) {
+  const a = g.ac;
+  const j = jit(rnd, 0.05);
+  let out = dst;
+  if (typeof a.createStereoPanner === 'function') {
+    const p = a.createStereoPanner();
+    p.pan.setValueAtTime((rnd() * 2 - 1) * 0.65, t0);
+    p.connect(dst);
+    out = p;
+  }
+  // Distant winter bald eagle chirp across Ouachita/DeGray
+  const car = a.createOscillator(), mod = a.createOscillator(), modG = a.createGain(), gn = a.createGain();
+  car.type = 'sine';
+  car.frequency.setValueAtTime(2950 * j, t0);
+  car.frequency.exponentialRampToValueAtTime(2080 * j, t0 + 0.42);
+  mod.type = 'sine';
+  mod.frequency.setValueAtTime(22 * j, t0);
+  modG.gain.setValueAtTime(80, t0);
+  mod.connect(modG); modG.connect(car.frequency);
+  applyAdsr(gn.gain, t0, 0.10, 0.035, 0.18, 0.25, 0.22);
+  car.connect(gn); gn.connect(out);
+  car.start(t0); mod.start(t0);
+  car.stop(t0 + 0.48); mod.stop(t0 + 0.48);
+}
+
+function buildThunderRoll(g, dst, t0, rnd) {
+  const j = jit(rnd, 0.08);
+  // Muffled distant Ouachita mountain thunder roll (low-passed brown noise, 2.2 s swell & decay)
+  noiseOn(g, dst, t0, 2.2, 135 * j, 0.24, 0.8, 0.58, 0, rnd, 'brown', 'lowpass', 0.35);
+  noiseOn(g, dst, t0, 1.6, 175 * j, 0.12, 1.1, 0.62, 0.42, rnd, 'brown', 'bandpass', 0.28);
+}
+
+function pickWildlifeKind(env) {
+  const m = env.month || 5;
+  const clk = env.clock != null ? env.clock : 600;
+  const sun = env.sun || { rise: 365, set: 1210 };
+  const sky = env.sky || 'clear';
+  if ((m === 12 || m <= 2) && (env.eagleAtSpot || env.lake === 'ouachita' || env.lake === 'degray')) return 'wildlifeEagle';
+  if (m >= 5 && m <= 9 && clk >= sun.set - 90 && sky !== 'storm') return 'wildlifeInsect';
+  if ((clk <= sun.rise + 150 || (m >= 3 && m <= 6 && clk < 11 * 60)) && sky !== 'storm' && sky !== 'snow') return 'wildlifeBird';
+  if (sky !== 'storm' && sky !== 'snow') return 'wildlifeBird';
+  return null;
+}
+
+export function updateAmbience(env = {}, fadeSec = 0.70) {
+  ambEnv = { ...ambEnv, ...env };
+  const prof = computeAmbienceProfile(ambEnv);
+  ambStats.mode = prof.mode;
+  ambStats.lake = prof.lake;
+  ambStats.spotType = prof.spotType;
+  ambStats.sky = prof.sky;
+  ambStats.wind = prof.wind;
+  ambStats.gen = prof.gen;
+
+  if (!ac || !graph || !AUDIO.on || suspended) {
+    ambStats.active = false;
+    ambStats.waterGain = 0;
+    ambStats.weatherGain = 0;
+    ambStats.venueKind = null;
+    ambStats.venueGain = 0;
+    ambStats.tailraceGain = 0;
+    ambStats.pavilionGain = 0;
+    return prof;
+  }
+
+  const now = ac.currentTime;
+  const tc = clamp(fadeSec / 3, 0.04, 0.35);
+
+  // Voice 1: Lake water lap (always active while ambience runs)
+  if (!ambRig.water) {
+    const v = createNoiseBedVoice(graph, 'pink', prof.water, MUTE_GAIN, now, 0.15);
+    ambRig.water = v;
+    ambientNodes.add(v);
+  }
+  rampParam(ambRig.water.filt.frequency, prof.water.freq, now, tc);
+  rampParam(ambRig.water.filt.Q, prof.water.q, now, tc);
+  rampParam(ambRig.water.lfo.frequency, prof.water.lfoHz, now, tc);
+  rampParam(ambRig.water.lfoG.gain, prof.water.lfoDepth, now, tc);
+  rampParam(ambRig.water.g.gain, Math.max(MUTE_GAIN, prof.water.gain), now, tc);
+
+  // Voice 2: Weather layer (pine wind / rain / storm / snow; faded out & stopped in pavilion mode)
+  if (prof.weather) {
+    if (!ambRig.weather) {
+      const v = createNoiseBedVoice(graph, 'pink', prof.weather, MUTE_GAIN, now, 1.15);
+      ambRig.weather = v;
+      ambientNodes.add(v);
+    }
+    if (ambRig.weather.filt.type !== prof.weather.type) ambRig.weather.filt.type = prof.weather.type;
+    rampParam(ambRig.weather.filt.frequency, prof.weather.freq, now, tc);
+    rampParam(ambRig.weather.filt.Q, prof.weather.q, now, tc);
+    rampParam(ambRig.weather.lfo.frequency, prof.weather.lfoHz, now, tc);
+    rampParam(ambRig.weather.lfoG.gain, prof.weather.lfoDepth, now, tc);
+    rampParam(ambRig.weather.g.gain, Math.max(MUTE_GAIN, prof.weather.gain), now, tc);
+  } else if (ambRig.weather) {
+    const oldW = ambRig.weather;
+    ambRig.weather = null;
+    ambientNodes.delete(oldW);
+    fadeAndStop(oldW, Math.max(FADE_CONT, Math.min(fadeSec, 0.6)));
+  }
+
+  // Voice 3: Venue bed (tailrace/creek rushing roar OR dusk pavilion murmur, strictly mutually exclusive so <= 3 ambient voices)
+  const wantVenueKind = prof.venue ? prof.venue.kind : null;
+  if (ambRig.venue && ambRig.venue.kind !== wantVenueKind) {
+    const oldV = ambRig.venue;
+    ambRig.venue = null;
+    ambientNodes.delete(oldV);
+    fadeAndStop(oldV, Math.max(FADE_CONT, Math.min(fadeSec, 0.35)));
+  }
+  if (prof.venue) {
+    if (!ambRig.venue) {
+      const v = prof.venue.kind === 'pavilion'
+        ? createPavilionBedVoice(graph, prof.venue, MUTE_GAIN, now, 0.65)
+        : Object.assign(createNoiseBedVoice(graph, 'brown', prof.venue, MUTE_GAIN, now, 0.45), { kind: 'tailrace' });
+      ambRig.venue = v;
+      ambientNodes.add(v);
+    }
+    if (prof.venue.kind === 'tailrace') {
+      rampParam(ambRig.venue.filt.frequency, prof.venue.freq, now, tc);
+      rampParam(ambRig.venue.filt.Q, prof.venue.q, now, tc);
+      rampParam(ambRig.venue.lfo.frequency, prof.venue.lfoHz, now, tc);
+      rampParam(ambRig.venue.lfoG.gain, prof.venue.lfoDepth, now, tc);
+    }
+    rampParam(ambRig.venue.g.gain, Math.max(MUTE_GAIN, prof.venue.gain), now, tc);
+  }
+
+  ambStats.active = ambientNodes.size > 0;
+  ambStats.waterGain = +prof.water.gain.toFixed(4);
+  ambStats.weatherGain = prof.weather ? +prof.weather.gain.toFixed(4) : 0;
+  ambStats.venueKind = wantVenueKind;
+  ambStats.venueGain = prof.venue ? +prof.venue.gain.toFixed(4) : 0;
+  ambStats.tailraceGain = wantVenueKind === 'tailrace' ? +prof.venue.gain.toFixed(4) : 0;
+  ambStats.pavilionGain = wantVenueKind === 'pavilion' ? +prof.venue.gain.toFixed(4) : 0;
+  return prof;
+}
+
+export function stepAmbience(dt) {
+  if (!ac || !graph || !AUDIO.on || suspended || !ambStats.active || !dt || dt <= 0) return;
+  const now = ac.currentTime;
+  if (ambEnv.allowWildlife) {
+    ambStats.wildlifeCd -= dt;
+    if (ambStats.wildlifeCd <= 0) {
+      ambStats.wildlifeCd = WILDLIFE_MIN_S + ambRnd() * (WILDLIFE_MAX_S - WILDLIFE_MIN_S);
+      const kind = pickWildlifeKind(ambEnv);
+      if (kind === 'wildlifeEagle') buildWildlifeEagle(graph, graph.buses.ambience, now, ambRnd);
+      else if (kind === 'wildlifeInsect') buildWildlifeInsect(graph, graph.buses.ambience, now, ambRnd);
+      else if (kind === 'wildlifeBird') buildWildlifeBird(graph, graph.buses.ambience, now, ambRnd);
+      if (kind) {
+        ambStats.wildlifeCount++;
+        ambStats.lastWildlife = kind;
+      }
+    }
+  }
+  if (ambEnv.mode === 'lake' && ambEnv.sky === 'storm') {
+    ambStats.thunderCd -= dt;
+    if (ambStats.thunderCd <= 0) {
+      ambStats.thunderCd = THUNDER_MIN_S + ambRnd() * (THUNDER_MAX_S - THUNDER_MIN_S);
+      buildThunderRoll(graph, graph.buses.ambience, now, ambRnd);
+      ambStats.thunderCount++;
+    }
+  }
 }
 
 function applyConvolverSend() {
@@ -588,6 +965,9 @@ export function resumeAudio() {
   if (ac && AUDIO.on && ac.state === 'suspended') ac.resume().catch(() => {});
   applyMasterGain(true);
 }
+export function unlockAudio() {
+  return !!ctx();
+}
 export function audioDebug() {
   return {
     on: AUDIO.on,
@@ -602,6 +982,8 @@ export function audioDebug() {
     dragActive: !!drag,
     motorActive: !!motor,
     ambientCount: ambientNodes.size,
+    totalContinuousVoices: ambientNodes.size + (drag ? 1 : 0) + (motor ? 1 : 0),
+    ambience: { ...ambStats },
     buses: [...BUS_NAMES],
     limiter: { ...LIMITER_CFG },
     masterHpfHz: 35,
@@ -1482,9 +1864,56 @@ export function stopMotor(immediate = false) {
 }
 
 // ---------- offline verification hooks (render-audio.mjs / full-volume.mjs) ----------
-// Soundscape-first design (CD-WF6-03): no continuous synthesized music loops; exposes cues + continuous beds.
+// Soundscape-first design (CD-WF6-03): no continuous synthesized music loops; exposes cues + continuous ambient beds.
+const AMBIENCE_PRESETS = Object.freeze({
+  ambDockside: { mode: 'dockside', lake: 'catherine', spotType: 'ramp', sky: 'clear', wind: 3, gen: false },
+  ambLakeCalm: { mode: 'lake', lake: 'hamilton', spotType: 'point', sky: 'clear', wind: 6, gen: false },
+  ambRain: { mode: 'lake', lake: 'hamilton', spotType: 'point', sky: 'rain', wind: 9, gen: false },
+  ambStorm: { mode: 'lake', lake: 'ouachita', spotType: 'open', sky: 'storm', wind: 13, gen: false },
+  ambSnow: { mode: 'lake', lake: 'degray', spotType: 'cove', sky: 'snow', wind: 4, gen: false },
+  ambTailrace: { mode: 'lake', lake: 'catherine', spotType: 'tailrace', sky: 'clear', wind: 4, gen: false, inSpot: true, forceVenue: true },
+  ambTailraceGen: { mode: 'lake', lake: 'catherine', spotType: 'tailrace', sky: 'clear', wind: 4, gen: true, inSpot: true, forceVenue: true },
+  ambPavilion: { mode: 'pavilion', lake: 'hamilton', spotType: 'ramp', sky: 'clear', wind: 3, gen: false },
+});
+const WILDLIFE_OFFLINE = Object.freeze({
+  wildlifeBird: buildWildlifeBird,
+  wildlifeInsect: buildWildlifeInsect,
+  wildlifeEagle: buildWildlifeEagle,
+  thunder: buildThunderRoll,
+});
+const AMBIENCE_NAMES = Object.freeze([...Object.keys(AMBIENCE_PRESETS), ...Object.keys(WILDLIFE_OFFLINE)]);
+
+function scheduleOfflineAmbience(g, t0, dur, env = {}) {
+  const prof = computeAmbienceProfile(env);
+  const fadeIn = Math.min(0.06, dur * 0.15);
+  const fadeOut = Math.min(0.08, dur * 0.15);
+  const envVoice = (v, targetGainVal) => {
+    const p = v.g.gain;
+    const pk = Math.max(MUTE_GAIN * 2, targetGainVal);
+    p.setValueAtTime(MUTE_GAIN, t0);
+    p.linearRampToValueAtTime(pk, t0 + fadeIn);
+    p.setValueAtTime(pk, Math.max(t0 + fadeIn + 0.01, t0 + dur - fadeOut));
+    p.exponentialRampToValueAtTime(MUTE_GAIN, t0 + dur);
+  };
+  if (prof.water) {
+    const v = createNoiseBedVoice(g, 'pink', prof.water, MUTE_GAIN, t0, 0.15, dur);
+    envVoice(v, prof.water.gain);
+  }
+  if (prof.weather) {
+    const v = createNoiseBedVoice(g, 'pink', prof.weather, MUTE_GAIN, t0, 1.15, dur);
+    envVoice(v, prof.weather.gain);
+  }
+  if (prof.venue) {
+    const v = prof.venue.kind === 'pavilion'
+      ? createPavilionBedVoice(g, prof.venue, MUTE_GAIN, t0, 0.65, dur)
+      : createNoiseBedVoice(g, 'brown', prof.venue, MUTE_GAIN, t0, 0.45, dur);
+    envVoice(v, prof.venue.gain);
+  }
+  return prof;
+}
+
 export function audioList() {
-  return { music: [], ambience: [], cues: [...CUE_NAMES, 'drag', 'dragDanger', 'dragSlack', 'motor'] };
+  return { music: [], ambience: [...AMBIENCE_NAMES], cues: [...CUE_NAMES, 'drag', 'dragDanger', 'dragSlack', 'motor'] };
 }
 
 function scheduleOfflineDrag(g, t0, dur, opt = {}) {
@@ -1595,8 +2024,10 @@ export async function audioRender(name, seconds = 2, wantWav = false, opt = {}) 
   const OC = typeof window !== 'undefined' && (window.OfflineAudioContext || window.webkitOfflineAudioContext);
   if (!OC || !name) return null;
   const raw = String(name);
-  const cueName = raw.startsWith('cue:') ? raw.slice(4) : raw;
-  const known = cueName === 'mix' || cueName === 'drag' || cueName === 'dragDanger' || cueName === 'dragSlack' || cueName === 'motor' || cueName === 'duckProbe' || !!CUE_BUILDERS[cueName];
+  const cueName = raw.startsWith('cue:') ? raw.slice(4) : raw.startsWith('ambience:') ? raw.slice(9) : raw;
+  const isAmbPreset = !!AMBIENCE_PRESETS[cueName];
+  const isWildlife = !!WILDLIFE_OFFLINE[cueName];
+  const known = cueName === 'mix' || cueName === 'drag' || cueName === 'dragDanger' || cueName === 'dragSlack' || cueName === 'motor' || cueName === 'duckProbe' || isAmbPreset || isWildlife || !!CUE_BUILDERS[cueName];
   if (!known) return null;
   const rate = opt.rate || 44100;
   const secs = Math.max(0.25, Math.min(64, Number(seconds) || 2));
@@ -1612,8 +2043,12 @@ export async function audioRender(name, seconds = 2, wantWav = false, opt = {}) 
   const offGraph = buildGraph(oc, clampedVol * MASTER_TRIM, clampedAmb, false, { tier: effTier, space: effSpace, glue: opt.glue });
   const t0 = 0.02;
   let spUsed = null;
+  let ambBuilt = null;
   if (cueName === 'mix') {
     const list = Array.isArray(opt.cues) && opt.cues.length ? opt.cues : ['fanfare', 'cheer', 'bite', 'splash'];
+    if (opt.ambience && AMBIENCE_PRESETS[opt.ambience]) {
+      ambBuilt = scheduleOfflineAmbience(offGraph, t0, Math.max(0.4, secs - 0.08), { ...AMBIENCE_PRESETS[opt.ambience], ...opt });
+    }
     for (const n of list) {
       if (CUE_BUILDERS[n]) {
         const routed = spatializeDst(offGraph, busFor(offGraph, n), t0, n, opt);
@@ -1621,6 +2056,19 @@ export async function audioRender(name, seconds = 2, wantWav = false, opt = {}) 
       }
     }
     if (opt.drag !== false) spUsed = scheduleOfflineDrag(offGraph, t0, Math.max(0.4, secs - 0.1), { tension: opt.tension ?? 0.95, surge: true, seed: opt.seed ?? 41, x: opt.x, heading: opt.heading });
+  } else if (isAmbPreset) {
+    const baseEnv = AMBIENCE_PRESETS[cueName];
+    const mergedEnv = {
+      ...baseEnv,
+      ...(opt.lake != null ? { lake: opt.lake } : {}),
+      ...(opt.spotType != null ? { spotType: opt.spotType } : {}),
+      ...(opt.sky != null ? { sky: opt.sky } : {}),
+      ...(opt.wind != null ? { wind: opt.wind } : {}),
+      ...(opt.gen != null ? { gen: !!opt.gen } : {}),
+    };
+    ambBuilt = scheduleOfflineAmbience(offGraph, t0, Math.max(0.25, secs - 0.06), mergedEnv);
+  } else if (isWildlife) {
+    WILDLIFE_OFFLINE[cueName](offGraph, offGraph.buses.ambience, t0, rnd);
   } else if (cueName === 'duckProbe') {
     // Constant 500 Hz bed on ambienceBus with a -6 dB duck triggered at t=0.25s to verify sidechain attenuation
     const o = oc.createOscillator(), gn = oc.createGain();
@@ -1690,12 +2138,26 @@ export async function audioRender(name, seconds = 2, wantWav = false, opt = {}) 
     attackProfile,
     built: {
       name: cueName,
-      bus: CUE_BUS[cueName] || cueName,
+      bus: isAmbPreset || isWildlife ? 'ambience' : (CUE_BUS[cueName] || cueName),
       vol: clampedVol,
       ambVol: clampedAmb,
       rate,
       limiter: true,
       sharedBuffers: 3,
+      ...(ambBuilt ? {
+        ambience: {
+          mode: ambBuilt.mode,
+          lake: ambBuilt.lake,
+          spotType: ambBuilt.spotType,
+          sky: ambBuilt.sky,
+          wind: ambBuilt.wind,
+          gen: ambBuilt.gen,
+          waterGain: +ambBuilt.water.gain.toFixed(4),
+          weatherGain: ambBuilt.weather ? +ambBuilt.weather.gain.toFixed(4) : 0,
+          venueKind: ambBuilt.venue ? ambBuilt.venue.kind : null,
+          venueGain: ambBuilt.venue ? +ambBuilt.venue.gain.toFixed(4) : 0,
+        },
+      } : {}),
       spatial: {
         tier: effTier,
         space: effSpace,

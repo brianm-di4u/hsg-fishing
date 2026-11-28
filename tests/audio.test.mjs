@@ -623,4 +623,126 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'soundscape-first ambient beds across lakes, weather, generating tailrace (+7 dB), dusk pavilion, and seasonal wildlife (W4-S5-01)',
+    async run(t) {
+      // 1. Live unlock on lake map activates procedural water + weather beds with <= 4 continuous voices
+      await quick(t, { lake: 'catherine', month: 3, hour: 7 * 60, weather: { sky: 'clear', exact: true }, seed: 109 });
+      await t.game('setState', { day: { gen: [], weather: { sky: 'clear', wind: 1 } } });
+      await t.page.locator('#mapbar [data-act="scan"]').click();
+      let s = await waitFor(t, (q) => q.audio && q.audio.created && q.audio.state === 'running' && q.audio.ambience && q.audio.ambience.active, 3000, 'ambient bed active');
+      const expectedInitBuffers = s.audio.convolverActive ? 4 : 3;
+      t.equal(s.audio.bufferAllocs, expectedInitBuffers, 'ambient beds reuse pre-generated noise buffers with zero extra AudioBuffer allocations');
+      t.expect(s.audio.ambientCount >= 2 && s.audio.ambientCount <= 3 && s.audio.totalContinuousVoices <= 4,
+        `lake map runs 2-3 ambient voices within <= 4 continuous cap (ambient=${s.audio.ambientCount}, total=${s.audio.totalContinuousVoices})`);
+      const calmWater = s.audio.ambience.waterGain;
+      const calmWx = s.audio.ambience.weatherGain;
+
+      // Wind + lake openness scale water lap & weather layer up
+      await quick(t, { lake: 'ouachita', month: 5, hour: 10 * 60, weather: { sky: 'storm', exact: true }, seed: 110 });
+      await t.game('setState', { day: { weather: { sky: 'storm', wind: 14 } } });
+      s = await t.state();
+      t.expect(s.audio.ambience.waterGain > calmWater * 1.4 && s.audio.ambience.weatherGain > calmWx * 1.4 && s.audio.ambience.sky === 'storm',
+        `stormy open Lake Ouachita scales water & weather beds up (water ${calmWater}->${s.audio.ambience.waterGain}, wx ${calmWx}->${s.audio.ambience.weatherGain})`);
+
+      // Storm thunder roll fires deterministically during step()
+      await t.game('pause');
+      const th0 = s.audio.ambience.thunderCount;
+      await t.game('step', 60 * 32); // 32 s deterministic sim time
+      s = await t.state();
+      t.expect(s.audio.ambience.thunderCount > th0, `storm weather triggers rare muffled thunder roll (count=${s.audio.ambience.thunderCount})`);
+
+      // 2. Carpenter Dam tailrace rushing-water roar intensifies +7 dB (~2.24x) during gen === true, keeping totalContinuousVoices <= 4 even mid-fight
+      await t.game('resume');
+      await quick(t, { lake: 'catherine', month: 3, hour: 10 * 60, weather: { sky: 'clear', wind: 4, exact: true }, seed: 111 });
+      await t.game('setState', { day: { gen: [] } });
+      await fishAt(t, 'c-tail');
+      s = await waitFor(t, (q) => q.audio.ambience.venueKind === 'tailrace', 2000, 'tailrace bed active');
+      const baseTail = s.audio.ambience.tailraceGain;
+      t.expect(baseTail > 0.05 && s.audio.totalContinuousVoices <= 4, `tailrace activates rushing-water bed (gain=${baseTail}, voices=${s.audio.totalContinuousVoices})`);
+
+      await t.game('setState', { day: { gen: [[9 * 60, 12 * 60]] } });
+      s = await t.state();
+      const genTail = s.audio.ambience.tailraceGain;
+      const genRatio = genTail / Math.max(1e-6, baseTail);
+      t.expect(s.audio.ambience.gen === true && genRatio >= 2.18 && genRatio <= 2.30,
+        `Carpenter Dam generation intensifies tailrace roar by +7 dB (~2.24x: ${baseTail} -> ${genTail}, ratio=${genRatio.toFixed(3)})`);
+
+      // Mid-fight with drag active at generating tailrace still stays <= 4 continuous voices
+      await castTo(t, 0.5, 0.3);
+      await t.game('act', 'forceBite', 'largemouth', 4.5);
+      await t.game('act', 'setHook');
+      s = await waitFor(t, (q) => q.audio.dragActive === true, 2000, 'drag active at tailrace');
+      t.expect(s.audio.totalContinuousVoices <= 4, `tailrace beds + active drag stay <= 4 continuous voices (ambient=${s.audio.ambientCount}, total=${s.audio.totalContinuousVoices})`);
+      await t.game('act', 'land');
+      await t.game('act', 'keep');
+
+      // 3. Dusk weigh-in pavilion murmur activates on weighin with <= 2 ambient voices
+      await t.game('act', 'endDay');
+      s = await waitFor(t, (q) => q.scene === 'weighin' && q.audio.ambience.venueKind === 'pavilion', 2000, 'pavilion murmur active');
+      t.expect(s.audio.ambience.pavilionGain > 0.1 && s.audio.ambientCount <= 2,
+        `weigh-in activates warm dusk pavilion murmur + soft water (gain=${s.audio.ambience.pavilionGain}, ambientCount=${s.audio.ambientCount})`);
+
+      // 4. Seasonal Garland County wildlife accents (dawn songbirds, summer dusk insects, winter eagle chirp — zero loons)
+      await quick(t, { lake: 'hamilton', month: 5, hour: 6 * 60 + 30, weather: { sky: 'clear', wind: 3, exact: true }, seed: 113 });
+      await t.game('pause');
+      let w0 = (await t.state()).audio.ambience.wildlifeCount;
+      await t.game('step', 60 * 31);
+      s = await t.state();
+      t.expect(s.audio.ambience.wildlifeCount > w0 && s.audio.ambience.lastWildlife === 'wildlifeBird',
+        `May dawn fires Arkansas songbird accent (last=${s.audio.ambience.lastWildlife}, count=${s.audio.ambience.wildlifeCount})`);
+
+      await t.game('setState', { day: { month: 7, clock: 20 * 60 + 10, sun: { rise: 370, set: 1225 }, weather: { sky: 'clear', wind: 3 } } });
+      w0 = (await t.state()).audio.ambience.wildlifeCount;
+      await t.game('step', 60 * 31);
+      s = await t.state();
+      t.expect(s.audio.ambience.wildlifeCount > w0 && s.audio.ambience.lastWildlife === 'wildlifeInsect',
+        `July dusk fires summer insect accent (last=${s.audio.ambience.lastWildlife}, count=${s.audio.ambience.wildlifeCount})`);
+
+      await quick(t, { lake: 'ouachita', month: 1, hour: 10 * 60, weather: { sky: 'clear', exact: true }, seed: 114 });
+      await t.game('pause');
+      w0 = (await t.state()).audio.ambience.wildlifeCount;
+      await t.game('step', 60 * 31);
+      s = await t.state();
+      t.expect(s.audio.ambience.wildlifeCount > w0 && s.audio.ambience.lastWildlife === 'wildlifeEagle',
+        `January Ouachita fires winter bald eagle chirp (last=${s.audio.ambience.lastWildlife}, count=${s.audio.ambience.wildlifeCount})`);
+      await t.game('resume');
+
+      // 5. Offline PCM verification of all ambient beds & wildlife accents (loudness ceiling <= -20 dBFS pre-duck @ default, 0 clips @ vol=1.0)
+      const list = await t.game('audioList');
+      t.equal(list.music, [], 'soundscape-first mix ships zero continuous music loops (CD-WF6-03)');
+      for (const req of ['ambDockside', 'ambLakeCalm', 'ambRain', 'ambStorm', 'ambSnow', 'ambTailrace', 'ambTailraceGen', 'ambPavilion', 'wildlifeBird', 'wildlifeInsect', 'wildlifeEagle', 'thunder']) {
+        t.expect(list.ambience.includes(req), `audioList.ambience exposes ${req}`);
+      }
+      const bedNames = ['ambDockside', 'ambLakeCalm', 'ambRain', 'ambStorm', 'ambSnow', 'ambTailrace', 'ambTailraceGen', 'ambPavilion'];
+      const beds = {};
+      for (const b of bedNames) {
+        const defR = await t.game('audioRender', b, 1.5, false, { vol: 0.5, ambVol: 0.55, seed: 211 });
+        const fullR = await t.game('audioRender', b, 1.5, false, { vol: 1.0, ambVol: 1.0, seed: 211 });
+        beds[b] = defR;
+        t.expect(defR && defR.rms > 0.006 && defR.rmsDb <= -24.0 && defR.peakDb <= -19.5,
+          `${b} audible and capped <= -20 dBFS pre-duck at default (rmsDb=${defR && defR.rmsDb}, peakDb=${defR && defR.peakDb})`);
+        t.expect(fullR && fullR.clippedSamples === 0 && fullR.peak < 0.90,
+          `${b} never clips at full volume (peak=${fullR && fullR.peak}, clipped=${fullR && fullR.clippedSamples})`);
+      }
+      const tailDeltaDb = beds.ambTailraceGen.rmsDb - beds.ambTailrace.rmsDb;
+      t.expect(tailDeltaDb >= 2.5 && beds.ambTailraceGen.built.ambience.venueGain / beds.ambTailrace.built.ambience.venueGain >= 2.18,
+        `generating tailrace lifts bed audibly (+${tailDeltaDb.toFixed(1)} dB total RMS, +7 dB tailrace voice)`);
+      t.expect(beds.ambStorm.rms > beds.ambSnow.rms * 1.4,
+        `storm rain bed is clearly louder than snow hush (storm=${beds.ambStorm.rmsDb} dBFS vs snow=${beds.ambSnow.rmsDb} dBFS)`);
+
+      const calmCath = await t.game('audioRender', 'ambLakeCalm', 1.2, false, { vol: 0.5, ambVol: 0.55, lake: 'catherine', spotType: 'cove', wind: 0, seed: 211 });
+      const windyOua = await t.game('audioRender', 'ambLakeCalm', 1.2, false, { vol: 0.5, ambVol: 0.55, lake: 'ouachita', spotType: 'open', wind: 14, seed: 211 });
+      t.expect(windyOua.rms > calmCath.rms * 1.5,
+        `wind & lake openness audibly scale water/wind bed (calm Catherine=${calmCath.rmsDb} dBFS vs windy Ouachita=${windyOua.rmsDb} dBFS)`);
+
+      for (const wName of ['wildlifeBird', 'wildlifeInsect', 'wildlifeEagle', 'thunder']) {
+        const r = await t.game('audioRender', wName, wName === 'thunder' ? 2.4 : 1.0, false, { vol: 1.0, ambVol: 1.0, seed: 215 });
+        t.expect(r && r.clippedSamples === 0 && r.peak > 0.005 && r.peak < 0.90,
+          `${wName} renders cleanly at full volume (peak=${r && r.peak}, clipped=${r && r.clippedSamples})`);
+      }
+      const afterAllocs = (await t.state()).audio.bufferAllocs;
+      t.equal(afterAllocs, expectedInitBuffers, 'zero per-trigger createBuffer allocations across entire ambient soundscape session');
+    },
+  },
 ];

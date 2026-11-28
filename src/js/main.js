@@ -7,7 +7,7 @@ import * as game from './game.js';
 import * as fishing from './fishing.js';
 import { drawSpot, FX, addRipple, fxBusy } from './fishview.js';
 import { drawBoat, drawTitle, drawWeighIn, PLATES } from './art.js';
-import { sfx, setAudio, setAudioTier, setAudioSpace, setDrag, stopDrag, startMotor, stopMotor, stopAllContinuous, suspendAudio, resumeAudio, audioDebug, audioList, audioRender } from './audio.js';
+import { sfx, setAudio, setAudioTier, setAudioSpace, updateAmbience, stepAmbience, unlockAudio, setDrag, stopDrag, startMotor, stopMotor, stopAllContinuous, suspendAudio, resumeAudio, audioDebug, audioList, audioRender } from './audio.js';
 import { phaseOf, biteTable, fieldBag, weatherFactor, isNight, waterTempBase, genAt, sunTimes, sampleWeight, makeWeather } from './sim.js';
 import * as ui from './ui.js';
 import { GFX, initGL, glActive, resizeGL, frameTiming, glMemory, applyGraphicsSetting, setContextHooks } from './gfx/gl.js';
@@ -48,8 +48,27 @@ window.addEventListener('pagehide', () => onBackground(true, true));
 window.addEventListener('pageshow', () => onForeground());
 window.addEventListener('blur', () => onBackground(false, false));
 window.addEventListener('focus', () => onForeground());
-document.addEventListener('pointerdown', (e) => { st.kbdFocus = false; if (e.pointerType) st.lastPtr = e.pointerType; if (!document.hidden) { if (st.hidden) onForeground(); else resumeAudio(); } }, true);
-window.addEventListener('keydown', (e) => { if (e.key === 'Tab') st.kbdFocus = true; if (!document.hidden) { if (st.hidden) onForeground(); else resumeAudio(); } }, true);
+document.addEventListener('pointerdown', (e) => {
+  st.kbdFocus = false;
+  if (e.pointerType) st.lastPtr = e.pointerType;
+  if (!document.hidden) {
+    if (st.hidden) onForeground();
+    else {
+      resumeAudio();
+      if (!G.S.ui.modal && !(e.target && e.target.closest && e.target.closest('#btn-sound')) && unlockAudio()) syncAmbience(0.60);
+    }
+  }
+}, true);
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Tab') st.kbdFocus = true;
+  if (!document.hidden) {
+    if (st.hidden) onForeground();
+    else {
+      resumeAudio();
+      if (!G.S.ui.modal && e.key !== 'm' && e.key !== 'M' && unlockAudio()) syncAmbience(0.60);
+    }
+  }
+}, true);
 mq && mq.addEventListener && mq.addEventListener('change', () => { applySettings(); if (G.S.scene === 'settings') ui.patchSettings(); else ui.syncPrefs(); kick(); });
 mqDark && mqDark.addEventListener && mqDark.addEventListener('change', () => { applySettings(); if (G.S.scene === 'settings') ui.patchSettings(); else ui.syncPrefs(); });
 ui.renderScene();
@@ -124,6 +143,7 @@ function onForeground() {
     st.last = performance.now();
   }
   resumeAudio();
+  if (!G.S.ui.modal) syncAmbience(0.60);
   kick();
 }
 
@@ -134,6 +154,7 @@ function applySettings() {
   if (G.S.ui.reduced && !wasReduced) clearSpotSpray();
   G.S.ui.theme = s.theme === 'auto' ? (mqDark && mqDark.matches ? 'dark' : 'light') : s.theme;
   setAudio(s.sound, s.volume, s.ambienceVol);
+  if (s.sound && !G.S.ui.modal) syncAmbience(0.60);
   const gRes = applyGraphicsSetting();
   syncAudioTier();
   if (gRes.dropped) { dropSpot(); dropMap(); st.glDrawn = ''; L.mapKey = ''; }
@@ -144,6 +165,39 @@ function syncAudioTier() {
   const g = G.S && G.S.settings && G.S.settings.graphics;
   const explicit = g === 'high' || g === 'low' ? g : null;
   setAudioTier(explicit || (GFX.ready ? GFX.tier : 'low'));
+}
+
+function buildAmbienceEnv() {
+  const S = G.S;
+  const D = S.day;
+  const sc = S.scene;
+  const mode = (sc === 'weighin' || sc === 'results') ? 'pavilion' : ((sc === 'map' || sc === 'fish') && D ? 'lake' : 'dockside');
+  const inSpot = sc === 'fish' && !!(D && S.fish);
+  const lake = D ? D.lake : 'catherine';
+  const Lk = D ? getLake(D.lake) : null;
+  const sp = Lk && D ? Lk.spot(inSpot ? S.fish.spot : D.boat.at) : null;
+  const spotType = sp ? sp.type : 'ramp';
+  const wx = D && D.weather ? D.weather : { sky: 'clear', wind: 4 };
+  const inFight = inSpot && S.fish && (S.fish.phase === 'bite' || S.fish.phase === 'fight');
+  return {
+    mode,
+    lake,
+    spotType,
+    inSpot,
+    sky: wx.sky || 'clear',
+    wind: wx.wind ?? 4,
+    gen: !!(D && game.generating()),
+    month: D ? D.month : 5,
+    clock: D ? D.clock : 600,
+    sun: (D && D.sun) || { rise: 365, set: 1210 },
+    eagleAtSpot: !!(D && D.eagle && sp && D.eagle.spot === sp.id),
+    allowWildlife: mode === 'lake' && !inFight,
+  };
+}
+
+function syncAmbience(fadeSec = 0.70) {
+  if (!G.S || (G.S.ui && G.S.ui.modal)) return;
+  updateAmbience(buildAmbienceEnv(), fadeSec);
 }
 
 function syncAudioSpace() {
@@ -158,6 +212,7 @@ function syncAudioSpace() {
     }
   }
   setAudioSpace(space);
+  syncAmbience(S.scene === 'weighin' || S.scene === 'results' ? 0.80 : 0.70);
 }
 
 function readSafeInsets() {
@@ -285,6 +340,7 @@ function frame(now) {
 
 function tick(dt) {
   const S = G.S;
+  if (!S.ui.modal && !st.hidden) stepAmbience(dt);
   if (S.day && S.day.jellyRem > 0 && (S.scene === 'fish' || S.scene === 'map') && !S.ui.modal) {
     S.day.jellyRem = Math.max(0, S.day.jellyRem - dt);
   }
@@ -320,7 +376,7 @@ function tick(dt) {
         st.reelPhase = 0;
       }
       const isStill = F.phase === 'retrieve' && !F.reel && (F.stillT || 0) > 3.5;
-      if (before !== F.phase) { ui.renderFishbar(); statusHint(); }
+      if (before !== F.phase) { ui.renderFishbar(); statusHint(); syncAmbience(0.50); }
       else if (wasStill !== isStill || F.phase === 'fight') statusHint();
     }
   } else if (S.scene === 'fish' && S.ui.modal) {
@@ -1083,7 +1139,7 @@ function goScene(name) {
     if (name !== 'fish') { dropSpot(); st.uwExpanded = false; }
   }
   if (name !== 'fish') syncUwBtn(false, false);
-  if (leaving) { flushInputs(); stopAllContinuous(); }
+  if (leaving) { flushInputs(); stopDrag(true); stopMotor(true); }
   if (leaving && (name === 'title' || name === 'campaign')) { dropMap(); st.glDrawn = ''; }
   if (['campaign', 'setup', 'briefing', 'map', 'fish', 'journal', 'weighin', 'results'].includes(name)) ensureFishPlates();
   S.scene = name;
@@ -1225,7 +1281,8 @@ game.bus.on((type, d) => {
     case 'jelly': sfx.shimmer(); ui.toast('A harmless freshwater jellyfish drifts past (journal).', 3500); break;
     case 'lights': sfx.shimmer(); ui.toast('Garvan Holiday Lights glow across the water (journal).', 3500); break;
     case 'timeup': if (!st.suppressTimeup && S.scene === 'fish' && S.fish && ['aim', 'back', 'lost', 'snag'].includes(S.fish.phase) && !S.ui.modal) afterAction(); break;
-    case 'arrived': if (S.day.eagle && S.day.eagle.spot === d.id) { sfx.eagle(); game.journalEvent('eagle'); ui.toast('A bald eagle circles here: baitfish below.'); } break;
+    case 'arrived': if (S.day.eagle && S.day.eagle.spot === d.id) { sfx.eagle(); game.journalEvent('eagle'); ui.toast('A bald eagle circles here: baitfish below.'); } syncAmbience(0.60); break;
+    case 'clock': case 'day': syncAmbience(0.60); break;
     default: break;
   }
   if (['bite', 'hooked', 'ready', 'cast', 'splash', 'back', 'resolved', 'twitch', 'snag', 'snagPop', 'snagMiss'].includes(type)) { statusHint(); ui.renderFishbar(); }
@@ -1455,12 +1512,13 @@ function doAct(a, ds = {}) {
     case 'lureMenu': if (catchLocked() || !fishing.canSwapLure()) break; ui.lureMenu(); break;
     case 'livewell': if (catchLocked()) break; ui.livewellDrawer(); break;
     case 'pickLure': if (fishing.setLure(ds.id, ds.c)) { ui.patchLureMenu(); ui.renderFishbar(); } break;
-    case 'closeModal': if (S.ui.modal === 'catch' || S.ui.modal === 'stock') break; ui.closeModal(); if (S.scene === 'map' && S.day && S.day.run) startMotor(game.mph()); statusHint(); kick(); break;
+    case 'closeModal': if (S.ui.modal === 'catch' || S.ui.modal === 'stock') break; ui.closeModal(); syncAmbience(0.50); if (S.scene === 'map' && S.day && S.day.run) startMotor(game.mph()); statusHint(); kick(); break;
     case 'keep': case 'release': {
       clearCatchTimer();
       const wasOnboarding = onboardingActive();
       const r = fishing.resolveCatch(a === 'keep');
       ui.closeModal();
+      syncAmbience(0.50);
       if (wasOnboarding) {
         S.profile.onboarded = true;
         save();
@@ -1701,7 +1759,7 @@ function buttonDeferSpace() {
 window.addEventListener('keydown', (e) => {
   const S = G.S; const k = e.key;
   if (k === 'Escape') {
-    if (S.ui.modal) { if (S.ui.modal !== 'catch' && S.ui.modal !== 'stock') { ui.closeModal(); if (S.scene === 'map' && S.day && S.day.run) startMotor(game.mph()); statusHint(); kick(); } return; }
+    if (S.ui.modal) { if (S.ui.modal !== 'catch' && S.ui.modal !== 'stock') { ui.closeModal(); syncAmbience(0.50); if (S.scene === 'map' && S.day && S.day.run) startMotor(game.mph()); statusHint(); kick(); } return; }
     if (catchLocked()) return;
     if (S.scene === 'map' && ui.UI.cardFor) { selectPoint(null, false); return; }
     if (S.scene === 'fish' && S.fish && ['aim', 'back'].includes(S.fish.phase)) { doAct('leave'); return; }
