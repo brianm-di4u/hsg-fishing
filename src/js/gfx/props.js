@@ -737,19 +737,27 @@ export function makeLure(type, color) {
     lureClass = 'craw_jig'; noseX = 0.044;
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.007, 0.052, 6), mat); body.rotation.z = -Math.PI / 2; body.position.x = 0.004; g.add(body);
     const weight = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.016, 5), darkMat); weight.rotation.z = -Math.PI / 2; weight.position.x = 0.036; g.add(weight);
+    const claws = [];
     for (const sgn of [-1, 1]) {
       const claw = new THREE.Mesh(new THREE.BoxGeometry(0.030, 0.005, 0.011), accentMat);
-      claw.position.set(-0.032, 0, sgn * 0.011); claw.rotation.y = sgn * 0.32; g.add(claw);
+      claw.position.set(-0.032, 0, sgn * 0.011); claw.rotation.y = sgn * 0.32;
+      claw.userData.baseRotY = sgn * 0.32; claw.userData.sgn = sgn;
+      g.add(claw); claws.push(claw);
     }
+    g.userData.claws = claws;
   } else if (/^jig$/.test(type)) {
     // Class 1b: skirted bass jig + twin craw trailer
     lureClass = 'craw_jig'; noseX = 0.042;
     const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.013, 0), darkMat); head.position.x = 0.030; g.add(head);
     const skirt = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.036, 6, 1, true), mat); skirt.rotation.z = -Math.PI / 2; skirt.position.x = 0.006; skirt.material.side = THREE.DoubleSide; g.add(skirt);
+    const claws = [];
     for (const sgn of [-1, 1]) {
       const tr = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.004, 0.009), accentMat);
-      tr.position.set(-0.024, -0.002, sgn * 0.009); tr.rotation.y = sgn * 0.25; g.add(tr);
+      tr.position.set(-0.024, -0.002, sgn * 0.009); tr.rotation.y = sgn * 0.25;
+      tr.userData.baseRotY = sgn * 0.25; tr.userData.sgn = sgn;
+      g.add(tr); claws.push(tr);
     }
+    g.userData.claws = claws;
   } else if (/dropshot|crawler|waxworm|worm/.test(type)) {
     // Class 2: slender finesse worm / nightcrawler / grub
     lureClass = 'worm_finesse'; noseX = 0.044;
@@ -762,12 +770,16 @@ export function makeLure(type, color) {
     lureClass = 'tube'; noseX = 0.036;
     const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.009, 0), darkMat); head.position.x = 0.028; g.add(head);
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.0095, 0.036, 6), mat); body.rotation.z = -Math.PI / 2; body.position.x = 0.006; g.add(body);
+    const tentacles = [];
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * Math.PI * 2;
       const t = new THREE.Mesh(new THREE.ConeGeometry(0.0028, 0.024, 3, 1, true), accentMat);
       t.rotation.z = Math.PI / 2; t.position.set(-0.022, Math.sin(a) * 0.006, Math.cos(a) * 0.006);
-      t.rotation.y = Math.cos(a) * 0.25; g.add(t);
+      t.rotation.y = Math.cos(a) * 0.25;
+      t.userData.baseRotY = Math.cos(a) * 0.25; t.userData.spreadY = Math.cos(a); t.userData.spreadZ = Math.sin(a);
+      g.add(t); tentacles.push(t);
     }
+    g.userData.tentacles = tentacles;
   } else if (/eggfly|dough/.test(type)) {
     // Class 4: buoyant eggfly / trout dough bead cluster (fixes crankbait fallthrough)
     lureClass = 'egg_bead'; noseX = 0.024;

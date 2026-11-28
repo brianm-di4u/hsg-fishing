@@ -2039,4 +2039,164 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'W4-S1-04: boat buoyancy & brace (roll-free camera), 7-class lure kinematics, fight-damped reel crank, and wildlife motion curves',
+    async run(t) {
+      await quick(t, { lake: 'degray', month: 1, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear', wind: 14 }, seed: 96 });
+      await ready3d(t);
+      await t.game('setState', { profile: { lures: ['craw', 'jig', 'crankS', 'crankD', 'spinner', 'popper', 'dropshot', 'jerk', 'swim', 'tube', 'crawler', 'dough', 'waxworm', 'eggfly'] } });
+      await fishAt(t, 'd-flats');
+      await t.waitFrames(3);
+      await t.game('pause');
+
+      // 1. Deterministic 0.033 s rod normals + boat wave buoyancy (roll-free camera per CD-WF4-02; zeroed in reduced motion)
+      const n0 = (await t.state()).gfx.spot.rodNormals;
+      let heaveMin = 99, heaveMax = -99, heaveAbs = 0, rollMax = 0, camRollMax = 0;
+      for (let i = 0; i < 40; i++) {
+        await t.waitFrames(1);
+        const sp = (await t.state()).gfx.spot;
+        heaveMin = Math.min(heaveMin, sp.boat.motion.heave);
+        heaveMax = Math.max(heaveMax, sp.boat.motion.heave);
+        heaveAbs = Math.max(heaveAbs, Math.abs(sp.boat.motion.heave));
+        rollMax = Math.max(rollMax, Math.abs(sp.boat.motion.roll));
+        camRollMax = Math.max(camRollMax, Math.abs(sp.camInfo.horizonRollRad));
+      }
+      const n1 = (await t.state()).gfx.spot.rodNormals;
+      t.expect(n1 > n0, `deterministic s.animTime updates rod vertex normals (${n0} -> ${n1})`);
+      t.expect(heaveAbs > 0.005 && heaveMax - heaveMin > 0.001 && rollMax > 0.002, `s.boat responds to wind wave heave/roll (absHeave=${heaveAbs.toFixed(4)}, dHeave=${(heaveMax - heaveMin).toFixed(4)}, maxRoll=${rollMax.toFixed(4)})`);
+      t.expect(camRollMax <= 0.002, `CD-WF4-02: s.camera stays strictly horizon-level during boat roll (maxCamRoll=${camRollMax})`);
+
+      // Heavy-fight boat brace lean + fight load-damped reel crank
+      await castTo(t, 0.5, 0.42);
+      await t.game('act', 'forceBite', 'striper', 18.0);
+      await t.game('act', 'setHook');
+      await t.game('act', 'speed', 'med');
+      await t.game('act', 'reel', true);
+      await t.game('setState', { fish: { fight: { tension: 0.80, dist: 40, x: 0.5, y: 0.44, rodNow: 1, surge: 0, surgeWindup: 0, jump: 0, surgeT: 99, jumpT: 99 } } });
+      await t.waitFrames(12);
+      const sFight = (await t.state()).gfx.spot;
+      t.expect(sFight.boat.motion.braceY < -0.015 && Math.abs(sFight.boat.motion.braceRoll) > 0.008, `heavy fight engages boat brace lean (${JSON.stringify(sFight.boat.motion)})`);
+      t.expect(Math.abs(sFight.camInfo.horizonRollRad) <= 0.002, `camera stays roll-stabilized during heavy-fight boat brace (${sFight.camInfo.horizonRollRad})`);
+      t.expect(sFight.rod.reelVel > 5 && sFight.rod.reelVel < 11, `fight tension load-damps reel crank speed (vel=${sFight.rod.reelVel} vs 14 med)`);
+
+      // Reduced motion zeroes boat heave/roll/brace cleanly
+      await t.game('setState', { settings: { motion: 'reduced' } });
+      await t.waitFrames(2);
+      const sRedBoat = (await t.state()).gfx.spot;
+      t.equal([sRedBoat.boat.motion.heave, sRedBoat.boat.motion.roll, sRedBoat.boat.motion.braceY, sRedBoat.boat.motion.braceRoll], [0, 0, 0, 0], 'reduced motion zeroes all boat buoyancy and brace motion');
+      await t.game('setState', { settings: { motion: 'full' } });
+
+      // 2. All 7 lure class kinematics + noseLineDist < 0.02
+      const castLure = async (id, depth = 3.5) => {
+        await t.game('act', 'reel', false);
+        await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null, fouled: false, twitchCd: 0 } });
+        await t.game('act', 'lure', id);
+        await t.game('act', 'cast', 0.5, 0.42, 1);
+        await t.game('act', 'finishAnim');
+        await t.game('setState', { fish: { lureP: { x: 0.5, y: 0.42, depth } } });
+      };
+
+      // (a) Crankbait: 18 Hz wobble + dive pitch while reeling, buoyant float paused
+      await castLure('crankD', 5);
+      await t.game('act', 'reel', true);
+      let crankMaxRoll = 0, crankDive = 0;
+      for (let i = 0; i < 6; i++) {
+        await t.waitFrames(1);
+        const lu = (await t.state()).gfx.spot.lure;
+        crankMaxRoll = Math.max(crankMaxRoll, Math.abs(lu.anim.rotX));
+        crankDive = lu.anim.rotZ;
+        t.expect(lu.noseLineDist < 0.02, `crankD keeps nose line anchored (${lu.noseLineDist})`);
+      }
+      t.expect(crankMaxRoll > 0.05 && crankDive <= -0.25, `crankD wobbles & dives on retrieve (maxRoll=${crankMaxRoll}, pitch=${crankDive})`);
+      await t.game('act', 'reel', false);
+      await t.waitFrames(2);
+      const crankPause = (await t.state()).gfx.spot.lure;
+      t.expect(crankPause.anim.mode === 'crank_float' && crankPause.anim.rotZ > 0.05, `crankD floats gently nose-up paused (${JSON.stringify(crankPause.anim)})`);
+
+      // (b) Popper: twitch nose-dip vs surface bob
+      await castLure('popper', 0);
+      await t.game('act', 'setHook'); // triggers twitch in retrieve
+      await t.waitFrames(1);
+      const popDip = (await t.state()).gfx.spot.lure;
+      t.expect(popDip.anim.mode === 'popper_dip' && popDip.anim.rotZ < -0.10, `popper dips nose on twitch (${JSON.stringify(popDip.anim)})`);
+      t.expect(popDip.noseLineDist < 0.02, `popper keeps nose line anchored (${popDip.noseLineDist})`);
+
+      // (c) Bottom-bait (craw): hop pitch reeling vs claw settle flare paused
+      await castLure('craw', 4);
+      await t.game('act', 'reel', true);
+      await t.waitFrames(2);
+      const crawHop = (await t.state()).gfx.spot.lure;
+      t.expect(crawHop.anim.mode === 'bottom_hop' && crawHop.anim.rotZ > 0.12, `craw hops nose-up on retrieve (${JSON.stringify(crawHop.anim)})`);
+      await t.game('act', 'reel', false);
+      await t.waitFrames(2);
+      const crawFlare = (await t.state()).gfx.spot.lure;
+      t.expect(crawFlare.anim.mode === 'bottom_flare' && crawFlare.anim.flareRad > 0.14, `craw flares claws on pause settle (${JSON.stringify(crawFlare.anim)})`);
+
+      // (d) Swimbait: 14 Hz paddle-tail wag
+      await castLure('swim', 4);
+      await t.game('act', 'reel', true);
+      let maxTail = 0;
+      for (let i = 0; i < 6; i++) {
+        await t.waitFrames(1);
+        maxTail = Math.max(maxTail, Math.abs((await t.state()).gfx.spot.lure.anim.tailRotY));
+      }
+      t.expect(maxTail > 0.15, `swimbait wags paddle-tail cleanly (maxTail=${maxTail})`);
+
+      // (e) Spinnerbait: speed-scaled blade spin (fast > slow)
+      await castLure('spinner', 3.5);
+      await t.game('act', 'speed', 'slow');
+      await t.game('act', 'reel', true);
+      await t.waitFrames(2);
+      const b0 = (await t.state()).gfx.spot.lure.anim.bladeRotX;
+      await t.waitFrames(6);
+      const b1 = (await t.state()).gfx.spot.lure.anim.bladeRotX;
+      await t.game('act', 'speed', 'fast');
+      await t.waitFrames(2);
+      const b2 = (await t.state()).gfx.spot.lure.anim.bladeRotX;
+      await t.waitFrames(6);
+      const b3 = (await t.state()).gfx.spot.lure.anim.bladeRotX;
+      t.expect((b3 - b2) > (b1 - b0) * 1.4, `spinnerbait blade spin scales with retrieve speed (slow d=${(b1 - b0).toFixed(2)} vs fast d=${(b3 - b2).toFixed(2)})`);
+
+      // (f) Jerkbait: +-0.45 rad slash on twitch + level suspend paused
+      await castLure('jerk', 3.5);
+      await t.waitFrames(2);
+      const jerkSusp = (await t.state()).gfx.spot.lure;
+      t.expect(jerkSusp.anim.mode === 'jerk_suspend' && jerkSusp.anim.rotX === 0 && jerkSusp.anim.rotZ === 0, `jerkbait suspends level when paused (${JSON.stringify(jerkSusp.anim)})`);
+      await t.game('act', 'setHook');
+      await t.waitFrames(1);
+      const jerkSlash = (await t.state()).gfx.spot.lure;
+      t.expect(jerkSlash.anim.mode === 'jerk_slash' && Math.abs(jerkSlash.anim.rotY) >= 0.18, `jerkbait slashes laterally on twitch (${JSON.stringify(jerkSlash.anim)})`);
+      t.expect(jerkSlash.noseLineDist < 0.02, `jerkbait keeps nose line anchored during slash (${jerkSlash.noseLineDist})`);
+
+      // (g) Finesse (dropshot): subtle quiver + reduced-motion static freeze
+      await castLure('dropshot', 4);
+      let finMaxZ = 0;
+      for (let i = 0; i < 6; i++) {
+        await t.waitFrames(1);
+        finMaxZ = Math.max(finMaxZ, Math.abs((await t.state()).gfx.spot.lure.anim.rotZ));
+      }
+      t.expect(finMaxZ > 0.02, `finesse dropshot quivers subtly underwater (maxRotZ=${finMaxZ})`);
+      varied(t, await t.shot('51j-w4-s1-04-boat-lure', { wait: false }), 'W4-S1-04 buoyant boat & animated underwater finesse lure');
+      await t.game('setState', { settings: { motion: 'reduced' } });
+      await t.waitFrames(2);
+      const finRed = (await t.state()).gfx.spot.lure;
+      t.equal([finRed.anim.mode, finRed.anim.rotX, finRed.anim.rotZ], ['static', 0, 0], 'reduced motion freezes lure animation cleanly');
+      await t.game('setState', { settings: { motion: 'full' } });
+
+      // 3. WF-3 wildlife trio motion curves (eagle +-0.18 rad thermal bank + 4 s eased wingbeat, jellyfish 1.8 s easeOutQuad bell pulse)
+      await t.game('setState', { day: { eagle: { spot: 'd-flats' }, jellyRem: 18 } });
+      await t.waitFrames(3);
+      const c0 = (await t.state()).gfx.spot.cues;
+      await t.waitFrames(10);
+      const c1 = (await t.state()).gfx.spot.cues;
+      t.expect(c1.eagleVis && c1.eagleAnim.cycleS === 4 && Math.abs(c1.eagleAnim.bank) <= 0.181, `eagle flies with <= 0.18 rad thermal bank & 4 s eased wingbeat (${JSON.stringify(c1.eagleAnim)})`);
+      t.expect(c1.jellyVis && c1.jellyAnim.periodS === 1.8 && c1.jellyAnim.curve === 'easeOutQuad' && c1.jellyAnim.pulse !== c0.jellyAnim.pulse, `jellyfish pulses with 1.8 s easeOutQuad bell curve (${c0.jellyAnim.pulse} -> ${c1.jellyAnim.pulse})`);
+      await t.game('setState', { settings: { motion: 'reduced' } });
+      await t.waitFrames(2);
+      const cRed = (await t.state()).gfx.spot.cues;
+      t.equal(cRed.jellyAnim.pulse, 0, 'reduced motion freezes jellyfish bell pulse');
+      await t.game('setState', { settings: { motion: 'auto' } });
+      await t.game('resume');
+    },
+  },
 ];

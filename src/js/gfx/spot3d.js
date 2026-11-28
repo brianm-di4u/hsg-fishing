@@ -551,7 +551,7 @@ function build(o) {
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, landmarksInfo, islandMarkerObj, garvanLights, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, rod, line, spray, crowns, bubbles, precip, lureFor, lures, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, jelly: null, jellyInUw: false, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, rodRoll: 0, basePitch: 0, reelAngle: 0, reelVel: 0, reelPeakVel: 14, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, hookLockT: 0, hookKickT: 0, hookZipT: 0, dartGlintT: 0, snagPopT: 0, snapRecoilT: 0, snapKickT: 0, snapWhipT: 0, snapTipDropPending: false, lastSnapWhipActive: false, lastTargetV: new THREE.Vector3(0, 0.1, -10), snapStart: new THREE.Vector3(0, 0.1, -10), lastCamKickRad: 0, lastSnapHoldActive: false, landedT: 0, lastPhase: '', fightRipAcc: 0, jumpBubbleAcc: 0, lastSplash: null, lastVfxBeat: null, flightAnim: null, jumpStretch: [1, 1], lastSurgeAmp: 0, buttOffX: 0, buttOff: [0, 0, 0], rodSockets: { rodYaw: 0, rodRoll: 0, basePitch: 0, flexExp: 2.0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, snagPop: 0, snapRecoil: 0, surgeShake: 0 }, rodPhase: 'aim', fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, landmarksInfo, islandMarkerObj, garvanLights, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, boatBase: [0.15, 0, 2.2], boatMotion: { heave: 0, roll: 0, braceY: 0, braceRoll: 0, windScale: 0.6 }, rod, line, spray, crowns, bubbles, precip, lureFor, lures, lureBladeAng: 0, jerkDir: 1, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, eagleAnim: { bank: 0, flap: 0.1, cycleS: 4.0 }, jelly: null, jellyInUw: false, jellyAnim: { pulse: 0, periodS: 1.8, curve: 'easeOutQuad' }, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, rodRoll: 0, basePitch: 0, reelAngle: 0, reelVel: 0, reelPeakVel: 14, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, hookLockT: 0, hookKickT: 0, hookZipT: 0, dartGlintT: 0, snagPopT: 0, snapRecoilT: 0, snapKickT: 0, snapWhipT: 0, snapTipDropPending: false, lastSnapWhipActive: false, lastTargetV: new THREE.Vector3(0, 0.1, -10), snapStart: new THREE.Vector3(0, 0.1, -10), lastCamKickRad: 0, lastSnapHoldActive: false, landedT: 0, lastPhase: '', fightRipAcc: 0, jumpBubbleAcc: 0, lastSplash: null, lastVfxBeat: null, flightAnim: null, jumpStretch: [1, 1], lastSurgeAmp: 0, buttOffX: 0, buttOff: [0, 0, 0], rodSockets: { rodYaw: 0, rodRoll: 0, basePitch: 0, flexExp: 2.0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, snagPop: 0, snapRecoil: 0, surgeShake: 0 }, rodPhase: 'aim', fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 // Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
@@ -1146,7 +1146,8 @@ export function renderSpot3D(o) {
     const hfov = portrait ? 62 : 58; const rAsp = o.R.w / o.R.h; const vfov = 2 * Math.atan(Math.tan(hfov * Math.PI / 360) / rAsp) * 180 / Math.PI;
     cam.fov = clamp(vfov * (o.H / o.R.h), 30, 110); // the full-screen fov that gives this fov inside the rect
     // Subtle portrait bow/camera right/lower offset keeps bow, bottom-left UNDERWATER inset, and bottom-right radial gauge clear
-    s.boat.position.set(portrait ? 0.42 : 0.15, portrait ? -0.18 : 0, portrait ? 2.55 : 2.2);
+    s.boatBase = [portrait ? 0.42 : 0.15, portrait ? -0.18 : 0, portrait ? 2.55 : 2.2];
+    s.boat.position.set(s.boatBase[0], s.boatBase[1], s.boatBase[2]);
     cam.position.set(portrait ? 0.25 : 0.42, portrait ? 2.28 : 2.25, portrait ? 1.15 : 2.7);
     s.look0 = new THREE.Vector3(0, portrait ? -0.7 : 0.15, -15); s.look = s.look0.clone(); s.fov0 = cam.fov; s.zoom = 0; s.fightYaw = 0;
     cam.lookAt(s.look0);
@@ -1162,9 +1163,10 @@ export function renderSpot3D(o) {
   const rawPhase = F ? F.phase : 'aim';
   s.rodPhase = curPhase;
   const curTwitchCd = (F && F.twitchCd) || 0;
-  if (F && F.phase === 'retrieve' && curTwitchCd > (s.lastTwitchCd || 0) + 0.05) s.twitchT = 0.11;
+  if (F && F.phase === 'retrieve' && curTwitchCd > (s.lastTwitchCd || 0) + 0.05) { s.twitchT = 0.11; s.jerkDir = -(s.jerkDir || 1); }
   s.lastTwitchCd = curTwitchCd;
-  if (s.twitchT > 0) s.twitchT = Math.max(0, s.twitchT - o.dt);
+  if (rawPhase !== 'retrieve' || curTwitchCd <= 0) s.twitchT = 0;
+  else if (s.twitchT > 0) s.twitchT = Math.max(0, s.twitchT - o.dt);
   const justEnteredFight = rawPhase === 'fight' && s.lastPhase !== 'fight';
   if (justEnteredFight) {
     s.hookSetT = 0.12;
@@ -1466,6 +1468,32 @@ export function renderSpot3D(o) {
   }
   s.reelAngle = (s.reelAngle || 0) + (s.reelVel || 0) * o.dt;
 
+  // Wave-responsive boat bow buoyancy & heavy-fight brace lean applied strictly to s.boat (camera stays horizon-level; W4-S1-04 / CD-WF4-02)
+  {
+    const bb = s.boatBase || [0.15, 0, 2.2];
+    const windScale = clamp(((o.weather && o.weather.wind) || 6) / 10, 0.4, 1.8);
+    let heave = 0, roll = 0, braceY = 0, braceRoll = 0;
+    if (!o.reduced) {
+      heave = (Math.sin(s.envTime * 1.45) * 0.65 + Math.sin(s.envTime * 2.35 + 1.1) * 0.35) * 0.018 * windScale;
+      roll = (Math.sin(s.envTime * 1.15 + 0.6) * 0.70 + Math.sin(s.envTime * 2.05 + 2.2) * 0.30) * 0.014 * windScale;
+      if (inFight) {
+        const braceK = clamp(F.fight.tension || 0, 0, 1) * clamp(((F.fight.w || 2) - 1) / 11, 0, 1);
+        braceY = -0.025 * braceK;
+        braceRoll = clamp((s.rodYaw || 0) / MAX_ROD_YAW, -1, 1) * 0.018 * braceK;
+      }
+      s.boat.position.set(bb[0], bb[1] + heave + braceY, bb[2]);
+      s.boat.rotation.set(roll + braceRoll, Math.PI / 2, heave * 0.35);
+    } else {
+      s.boat.position.set(bb[0], bb[1], bb[2]);
+      s.boat.rotation.set(0, Math.PI / 2, 0);
+    }
+    s.boatMotion.heave = Math.round(heave * 10000) / 10000;
+    s.boatMotion.roll = Math.round(roll * 10000) / 10000;
+    s.boatMotion.braceY = Math.round(braceY * 10000) / 10000;
+    s.boatMotion.braceRoll = Math.round(braceRoll * 10000) / 10000;
+    s.boatMotion.windScale = Math.round(windScale * 1000) / 1000;
+  }
+
   // Aspect-aware rodButt + CoG brace: portrait clamps lateral shift strictly <= +-0.06 m (CD-WF4-08), desktop <= +-0.10 m
   const buttMaxX = s.portrait ? 0.055 : 0.10;
   const buttOffX = clamp((s.rodYaw / MAX_ROD_YAW) * buttMaxX, -buttMaxX, buttMaxX);
@@ -1512,14 +1540,104 @@ export function renderSpot3D(o) {
       const [X, Z] = toW(F.lureP.x, F.lureP.y); const dm = (F.lureP.depth || 0) * 0.3048;
       const lm = s.lureFor(lureType, F.color); lm.visible = true; lm.position.set(X, -dm + (dm < 0.05 ? 0.02 : 0), Z);
       if (F.phase === 'bite' && !o.reduced) { lm.position.x += Math.sin(s.animTime * 60) * 0.05; }
-      lm.rotation.y = Math.atan2(-X, -Z) + Math.PI / 2;
-      lm.rotation.z = s.dartGlintT > 0 && !o.reduced ? Math.sin((s.dartGlintT / 0.18) * Math.PI) * 0.42 : 0;
-      if (lm.userData.blade) lm.userData.blade.rotation.x = s.envTime * 30;
-      if (lm.userData.tail) lm.userData.tail.rotation.y = o.reduced ? 0 : Math.sin(s.envTime * 14) * 0.45;
+      const baseYaw = Math.atan2(-X, -Z) + Math.PI / 2;
+      lm.rotation.set(0, baseYaw, 0);
+      // 7-class lure kinematics (crank wobble+dive, popper dip, bottom-bait hop/flare, swimbait wag, spinner speed-scaled blade, jerk slash/suspend, finesse quiver; W4-S1-04 / WF-4 §1.D)
+      const lc = lm.userData.lureClass || 'crank_shallow';
+      const spdK = speedCad.rad / REEL_CADENCE.med.rad;
+      let lureAnimMode = 'static', flareRad = 0;
+      if (!o.reduced && F.phase !== 'snag') {
+        if (lc === 'crank_shallow' || lc === 'crank_deep') {
+          if (F.reel) {
+            lm.rotation.x = Math.sin(s.envTime * 18 * Math.PI * 2) * 0.28;
+            lm.rotation.z = lc === 'crank_deep' ? -0.34 : -0.22;
+            lureAnimMode = 'crank_wobble';
+          } else {
+            lm.rotation.x = Math.sin(s.envTime * 2.4) * 0.04;
+            lm.rotation.z = 0.10;
+            lureAnimMode = 'crank_float';
+          }
+        } else if (lc === 'popper') {
+          if (twitchImp > 0.01) {
+            lm.rotation.z = -0.40 * twitchImp;
+            lm.position.y -= 0.024 * twitchImp;
+            lureAnimMode = 'popper_dip';
+          } else {
+            lm.rotation.z = F.reel ? -0.14 : Math.sin(s.envTime * 3.1) * 0.06;
+            lm.position.y += Math.sin(s.envTime * 3.1) * 0.012;
+            lureAnimMode = 'popper_bob';
+          }
+        } else if (lc === 'craw_jig' || lc === 'tube') {
+          const hopK = Math.max(F.reel ? 0.65 : 0, twitchImp);
+          lm.rotation.z = hopK > 0 ? (0.28 * hopK + Math.sin(s.envTime * 9) * 0.05 * hopK) : -0.06;
+          if (hopK > 0) lm.position.y += 0.032 * hopK;
+          flareRad = hopK > 0 ? -0.12 * hopK : (0.24 + Math.sin(s.envTime * 2.8) * 0.06);
+          if (lm.userData.claws) {
+            for (const cl of lm.userData.claws) {
+              cl.rotation.y = cl.userData.baseRotY + cl.userData.sgn * flareRad;
+              cl.rotation.z = flareRad * 0.45;
+            }
+          }
+          if (lm.userData.tentacles) {
+            for (const tn of lm.userData.tentacles) {
+              tn.rotation.y = tn.userData.baseRotY + tn.userData.spreadY * flareRad;
+              tn.rotation.z = Math.PI / 2 + tn.userData.spreadZ * flareRad;
+            }
+          }
+          lureAnimMode = hopK > 0 ? 'bottom_hop' : 'bottom_flare';
+        } else if (lc === 'swimbait') {
+          const wagFreq = 14 * (F.reel ? spdK : 0.45);
+          if (lm.userData.tail) lm.userData.tail.rotation.y = Math.sin(s.envTime * wagFreq) * (F.reel ? 0.50 : 0.16);
+          lm.rotation.x = Math.sin(s.envTime * wagFreq * 0.5) * (F.reel ? 0.12 : 0.03);
+          lureAnimMode = 'swimbait_wag';
+        } else if (lc === 'spinnerbait') {
+          s.lureBladeAng = (s.lureBladeAng || 0) + (F.reel ? speedCad.rad * 2.5 : 3.2) * o.dt;
+          if (lm.userData.blade) lm.userData.blade.rotation.x = s.lureBladeAng;
+          lm.rotation.x = F.reel ? Math.sin(s.envTime * 26) * 0.07 : 0;
+          lureAnimMode = 'spinner_spin';
+        } else if (lc === 'jerkbait') {
+          const slashU = s.twitchT > 0
+            ? Math.sin(clamp(s.twitchT / 0.11, 0.15, 0.85) * Math.PI)
+            : (s.dartGlintT > 0 ? Math.sin(clamp(s.dartGlintT / 0.18, 0, 1) * Math.PI) : 0);
+          if (slashU > 0.01) {
+            lm.rotation.y = baseYaw + 0.45 * slashU * (s.jerkDir || 1);
+            lm.rotation.x = 0.22 * slashU * (s.jerkDir || 1);
+            lureAnimMode = 'jerk_slash';
+          } else if (F.reel) {
+            lm.rotation.y = baseYaw + Math.sin(s.envTime * 11 * spdK) * 0.16;
+            lm.rotation.z = -0.10;
+            lureAnimMode = 'jerk_swim';
+          } else {
+            lureAnimMode = 'jerk_suspend';
+          }
+        } else {
+          // worm_finesse & egg_bead: subtle vertical quiver + current drift sway
+          lm.rotation.z = Math.sin(s.envTime * 7.5) * 0.10;
+          lm.rotation.y = baseYaw + (s.sc.current ? Math.sin(s.envTime * 4.2) * 0.15 : Math.sin(s.envTime * 3.1) * 0.05);
+          lm.position.y += Math.sin(s.envTime * 3.8) * 0.008;
+          lureAnimMode = 'finesse_quiver';
+        }
+        if (s.dartGlintT > 0 && lc !== 'jerkbait') lm.rotation.z += Math.sin((s.dartGlintT / 0.18) * Math.PI) * 0.25;
+      } else {
+        if (lm.userData.tail) lm.userData.tail.rotation.y = 0;
+        if (lm.userData.claws) for (const cl of lm.userData.claws) { cl.rotation.y = cl.userData.baseRotY; cl.rotation.z = 0; }
+        if (lm.userData.tentacles) for (const tn of lm.userData.tentacles) { tn.rotation.y = tn.userData.baseRotY; tn.rotation.z = Math.PI / 2; }
+      }
       if (lm.userData.foulMesh) lm.userData.foulMesh.visible = !!F.fouled;
       lm.updateMatrixWorld(true);
       targetV.set(lm.userData.noseX || 0.04, 0, 0); lm.localToWorld(targetV);
-      s.activeLure = { type: lureType, mesh: lm, nose: [targetV.x, targetV.y, targetV.z] };
+      s.activeLure = {
+        type: lureType, mesh: lm, nose: [targetV.x, targetV.y, targetV.z],
+        anim: {
+          mode: lureAnimMode,
+          rotX: Math.round(lm.rotation.x * 1000) / 1000,
+          rotY: Math.round((lm.rotation.y - baseYaw) * 1000) / 1000,
+          rotZ: Math.round(lm.rotation.z * 1000) / 1000,
+          bladeRotX: lm.userData.blade ? Math.round(lm.userData.blade.rotation.x * 1000) / 1000 : 0,
+          tailRotY: lm.userData.tail ? Math.round(lm.userData.tail.rotation.y * 1000) / 1000 : 0,
+          flareRad: Math.round(flareRad * 1000) / 1000,
+        },
+      };
       const snagActive = F.phase === 'snag' && F.snag && !F.snag.missed;
       hasTarget = true; sag = snagActive ? 0.04 : F.reel ? 0.08 : 0.45; tension = snagActive ? 0.72 : F.phase === 'snag' ? 0.35 : F.reel ? 0.3 : 0;
     } else {
@@ -1718,18 +1836,32 @@ export function renderSpot3D(o) {
   s.lastLineWidth = lineWidth;
   s.lastLineHex = lineHex;
   s.lastLineDangerPulse = Math.round(lineDangerPulse * 1000) / 1000;
-  // ripples, spray, and world-first ecological sightlines (W2-S5-01: eagle, breaking shad schools, freshwater jellyfish)
+  // ripples, spray, and world-first ecological sightlines (W2-S5-01 / W4-S1-04: eagle thermal bank + 4 s eased wingbeat, shad gravity hops, 1.8 s easeOutQuad jellyfish)
   if (o.eagle) {
     if (!s.eagle) { s.eagle = makeEagle3D(); s.scene.add(s.eagle); s.scene.userData.noRefl.push(s.eagle); }
     s.eagle.visible = true;
     const ea = o.reduced ? 0.35 : s.envTime * 0.38;
     const ex = Math.cos(ea) * 11.5, ez = -52 + Math.sin(ea) * 7.5;
     const ey = 12.2 + (o.reduced ? 0 : Math.sin(ea * 2) * 0.7);
+    const bank = o.reduced ? 0.08 : clamp(Math.sin(ea) * 0.18, -0.18, 0.18);
     s.eagle.position.set(ex, ey, ez);
-    s.eagle.rotation.set(0, Math.atan2(-Math.sin(ea) * 11.5, Math.cos(ea) * 7.5), o.reduced ? 0.08 : 0.22);
-    const flap = o.reduced ? 0.12 : 0.12 + Math.sin(s.envTime * 3.4) * 0.14;
+    s.eagle.rotation.set(0, Math.atan2(-Math.sin(ea) * 11.5, Math.cos(ea) * 7.5), bank);
+    let flap = 0.10;
+    if (!o.reduced) {
+      const ePh = ((s.envTime % 4.0) + 4.0) % 4.0 / 4.0;
+      if (ePh < 0.38) {
+        const bu = ePh / 0.38;
+        const env = Math.sin(bu * Math.PI);
+        flap = 0.10 + Math.sin(bu * Math.PI * 4) * 0.22 * env;
+      } else {
+        const gu = (ePh - 0.38) / 0.62;
+        flap = 0.10 + Math.sin(gu * Math.PI) * 0.04;
+      }
+    }
     s.eagle.userData.wingL.rotation.z = -flap;
     s.eagle.userData.wingR.rotation.z = flap;
+    s.eagleAnim.bank = Math.round(bank * 1000) / 1000;
+    s.eagleAnim.flap = Math.round(flap * 1000) / 1000;
   } else if (s.eagle) {
     s.eagle.visible = false;
   }
@@ -1763,9 +1895,10 @@ export function renderSpot3D(o) {
         for (let i = 0; i < offs.length; i++) {
           const [ox2, oz2, lag] = offs[i];
           const lu = clamp((u - lag * 0.35) / 0.65, 0, 1);
-          const hop = lu > 0 && lu < 1 ? Math.sin(lu * Math.PI) * 0.28 : -1;
+          const luG = clamp(lu + 0.16 * Math.sin(2 * Math.PI * lu), 0, 1);
+          const hop = lu > 0 && lu < 1 ? 4 * luG * (1 - luG) * 0.28 : -1;
           d.position.set(cx + ox2 + lu * 0.55, hop, cz + oz2);
-          d.rotation.set(0, lu * 1.2 + i, (lu - 0.5) * 0.8);
+          d.rotation.set(0, lu * 1.2 + i, (0.5 - luG) * 0.9);
           d.scale.setScalar(hop > -0.02 ? 1.15 : 0.001);
           d.updateMatrix();
           s.school.setMatrixAt(i, d.matrix);
@@ -1781,12 +1914,27 @@ export function renderSpot3D(o) {
     if (!s.jelly) { s.jelly = makeJellyfish3D(); s.scene.add(s.jelly); s.scene.userData.noRefl.push(s.jelly); }
     s.jelly.visible = true;
     const jt = o.reduced ? 0 : s.envTime;
-    for (const jb of s.jelly.userData.bells) {
+    let firstPulse = 0;
+    for (let bi = 0; bi < s.jelly.userData.bells.length; bi++) {
+      const jb = s.jelly.userData.bells[bi];
       const [bx0, by0, bz0] = jb.base;
-      const pulse = o.reduced ? 0 : Math.sin(jt * 2.6 + jb.phase);
-      jb.node.position.set(bx0 + Math.sin(jt * 0.25 + jb.phase) * 0.35, by0 + Math.cos(jt * 0.7 + jb.phase) * 0.05, bz0 + Math.cos(jt * 0.2 + jb.phase) * 0.18);
-      jb.node.scale.set(1 + pulse * 0.14, 1 - pulse * 0.12, 1 + pulse * 0.14);
+      let pulse = 0;
+      if (!o.reduced) {
+        const ph = (((jt / 1.8) + jb.phase / (Math.PI * 2)) % 1 + 1) % 1;
+        if (ph < 0.35) {
+          const c = ph / 0.35;
+          pulse = 1 - (1 - c) * (1 - c); // 1.8 s easeOutQuad contraction
+        } else {
+          const rec = (ph - 0.35) / 0.65;
+          pulse = 1 - (1 - (1 - rec) * (1 - rec)); // easeOutQuad recovery
+        }
+      }
+      if (bi === 0) firstPulse = pulse;
+      const dp = o.reduced ? 0 : (pulse - 0.5) * 2;
+      jb.node.position.set(bx0 + Math.sin(jt * 0.25 + jb.phase) * 0.35, by0 + Math.cos(jt * 0.7 + jb.phase) * 0.05 + (o.reduced ? 0 : pulse * 0.03), bz0 + Math.cos(jt * 0.2 + jb.phase) * 0.18);
+      jb.node.scale.set(1 + dp * 0.14, 1 - dp * 0.12, 1 + dp * 0.14);
     }
+    s.jellyAnim.pulse = Math.round(firstPulse * 1000) / 1000;
   } else if (s.jelly) {
     s.jelly.visible = false;
   }
@@ -2363,6 +2511,7 @@ export function spotDebug() {
         hasLip: !!lm.userData.hasLip,
         fouledVis: !!(lm.userData.foulMesh && lm.userData.foulMesh.visible),
         noseLineDist: Math.round(Math.hypot(le[0] - n[0], le[1] - n[1], le[2] - n[2]) * 10000) / 10000,
+        anim: S3.activeLure.anim ? { ...S3.activeLure.anim } : null,
       };
     })() : null,
     uw: S3.uwInfo || null,
@@ -2371,11 +2520,14 @@ export function spotDebug() {
       defaultHullHex: BOAT_LIVERY.hullHex,
       defaultTrimHex: BOAT_LIVERY.trimHex,
       screenBacklit: !!(S3.boat && S3.boat.userData.screenBacklit),
-      pos: S3.boat ? S3.boat.position.toArray().map((v) => Math.round(v * 100) / 100) : null,
+      pos: S3.boat ? S3.boat.position.toArray().map((v) => Math.round(v * 1000) / 1000) : null,
+      rot: S3.boat ? S3.boat.rotation.toArray().slice(0, 3).map((v) => Math.round(v * 10000) / 10000) : null,
+      motion: S3.boatMotion ? { ...S3.boatMotion } : null,
     },
     cues: {
       eagleVis: !!(S3.eagle && S3.eagle.visible),
       eagleTris: S3.eagle ? (S3.eagle.userData.tris || 0) : 0,
+      eagleAnim: S3.eagleAnim ? { ...S3.eagleAnim } : null,
       eaglePos: S3.eagle && S3.eagle.visible ? S3.eagle.position.toArray().map((v) => Math.round(v * 100) / 100) : null,
       eagleScreen: S3.eagle && S3.eagle.visible && S3.lastW > 0 && S3.lastH > 0 ? (() => {
         V.a.copy(S3.eagle.position).project(S3.camera);
@@ -2391,6 +2543,7 @@ export function spotDebug() {
       jellyCount: S3.jelly ? S3.jelly.userData.bells.length : 0,
       jellyTris: S3.jelly ? (S3.jelly.userData.tris || 0) : 0,
       jellyInUw: !!S3.jellyInUw,
+      jellyAnim: S3.jellyAnim ? { ...S3.jellyAnim } : null,
       wildlifeTrisTotal: (S3.eagle ? (S3.eagle.userData.tris || 0) : 0) + (S3.school ? (S3.school.userData.tris || 0) : 0) + (S3.jelly ? (S3.jelly.userData.tris || 0) : 0),
     },
     aimRing: {
