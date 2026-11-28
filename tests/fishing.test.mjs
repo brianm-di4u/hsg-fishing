@@ -1522,6 +1522,75 @@ export const tests = [
     },
   },
   {
+    name: 'moving water pushes every hooked fish downstream, twice as hard while generating (W1-S5-14)',
+    viewports: ['desktop'],
+    async run(t) {
+      await quick(t, { lake: 'catherine', month: 3, tier: 'club', weather: { sky: 'clear' }, seed: 101 });
+      await t.game('setState', { day: { gen: [] } });
+      await fishAt(t, 'c-tail');
+
+      // 1. Live fight, heading held at 0 (no cuts, surges or jumps): only the current can move the fish. Measured in rad/s.
+      const liveDrift = async () => {
+        await t.game('pause');
+        await hookFish(t, 'largemouth', 3.5);
+        await t.game('act', 'rod', 0);
+        await t.game('act', 'reel', false);
+        await t.game('setState', { fish: { fight: { heading: 0, nextHeading: null, surge: 0, surgeWindup: 0, surgeT: 99, headingT: 99, jumpT: 99, jumpWindup: 0, dist: 40, ang: -1.2, stamina: 0.9, tension: 0.4 } } });
+        const a = (await t.state()).fish.fight;
+        await t.game('step', 30);
+        const b = (await t.state()).fish.fight;
+        await t.game('resume');
+        return { rate: (b.ang - a.ang) / Math.max(1e-6, b.t - a.t), dt: b.t - a.t, heading: b.heading };
+      };
+      const tailLive = await liveDrift();
+      await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null } });
+      await t.game('act', 'leave');
+      await fishAt(t, 'c-bluff');
+      const stillLive = await liveDrift();
+      await t.game('setState', { fish: { phase: 'aim', fight: null, lureP: null } });
+      t.log(`live largemouth drift: tailrace ${tailLive.rate.toFixed(4)} rad/s over ${tailLive.dt.toFixed(2)} s, still point ${stillLive.rate.toFixed(4)} rad/s`);
+      t.expect(tailLive.dt > 0.3 && tailLive.heading === 0, `live fight ran with heading held at 0 (${tailLive.dt.toFixed(2)} s)`);
+      t.expect(tailLive.rate > 0.02 && tailLive.rate < 0.05, `a largemouth hooked in the tailrace swings downstream gently (${tailLive.rate.toFixed(4)} rad/s)`);
+      t.expect(Math.abs(stillLive.rate) < 1e-6, `no drift in still water (${stillLive.rate.toFixed(6)} rad/s)`);
+
+      // 2. Whole fights (80 seeds, the same bot): downstream swing, a slightly heavier pull, and fairness unchanged.
+      // Seeded runs: without the bias the tailrace and still-water fights are tick-for-tick identical (push exactly 0).
+      await t.game('pause');
+      const sim = (sp, w, spot) => t.game('act', 'simFight', { sp, w, seeds: 80, dist: 60, spot, reactSteps: 12 });
+      const lmbTail = await sim('largemouth', 3.5, 'c-tail');
+      const lmbStill = await sim('largemouth', 3.5, 'c-bluff');
+      const catTail = await sim('drum', 4, 'c-tail');
+      const catStill = await sim('drum', 4, 'c-bluff');
+      const start = (await t.state()).day.start;
+      await t.game('setState', { day: { gen: [[start - 10, start + 600]] } });
+      const lmbGen = await sim('largemouth', 3.5, 'c-tail');
+      await t.game('setState', { day: { gen: [] } });
+      t.log(`largemouth tail=${JSON.stringify(lmbTail)} still=${JSON.stringify(lmbStill)} generating=${JSON.stringify(lmbGen)}`);
+      t.log(`drum tail=${JSON.stringify(catTail)} still=${JSON.stringify(catStill)}`);
+      const push = lmbTail.avgDownDrift - lmbStill.avgDownDrift, pushGen = lmbGen.avgDownDrift - lmbStill.avgDownDrift;
+      t.expect(push > 0.004, `largemouth fights drift downstream in the tailrace (+${push.toFixed(4)} rad/s over still water)`);
+      t.expect(catTail.avgDownDrift - catStill.avgDownDrift > 0.004, `drum fights drift downstream too (+${(catTail.avgDownDrift - catStill.avgDownDrift).toFixed(4)} rad/s)`);
+      t.expect(pushGen / push > 1.6 && pushGen / push < 2.5, `generation roughly doubles the push (x${(pushGen / push).toFixed(2)})`);
+      t.expect(lmbTail.avgTension > lmbStill.avgTension, `the current adds a little pull (${lmbTail.avgTension} vs ${lmbStill.avgTension})`);
+      for (const [n, r] of [['tail', lmbTail], ['generating', lmbGen], ['drum tail', catTail]]) {
+        t.equal(r.snap, 0, `${n}: no line snaps`);
+        t.expect(r.maxNonReelT <= 0.825 && r.maxNonSurgeReelT <= 0.845, `${n}: slipping drag and non-surge reeling stay under the caps (${r.maxNonReelT}, ${r.maxNonSurgeReelT})`);
+      }
+      t.expect(lmbTail.landed >= lmbStill.landed - 4, `tailrace landings stay within 4 of still water (${lmbTail.landed} vs ${lmbStill.landed} of 80)`);
+
+      // 3. Hamilton creek mouth (weaker current, 0.025) pushes less than the tailrace (0.06).
+      await quick(t, { lake: 'hamilton', month: 5, tier: 'club', weather: { sky: 'clear' }, seed: 101 });
+      await fishAt(t, 'h-creek');
+      await t.game('pause');
+      const lmbCreek = await sim('largemouth', 3.5, 'h-creek');
+      const lmbHumpH = await sim('largemouth', 3.5, 'h-hump');
+      const pushCreek = lmbCreek.avgDownDrift - lmbHumpH.avgDownDrift;
+      t.log(`largemouth creek=${JSON.stringify(lmbCreek)} hump=${JSON.stringify(lmbHumpH)}`);
+      t.expect(pushCreek > 0.001 && pushCreek < push, `a creek mouth pushes gently, less than the tailrace (+${pushCreek.toFixed(4)} vs +${push.toFixed(4)} rad/s)`);
+      await t.game('resume');
+    },
+  },
+  {
     name: 'active-play Canvas HUD motion: easeOutExpo BITE! starburst, 140ms fight chevron ease & surgeWindup pulse, critically damped tension needle (W5-S4-03)',
     async run(t) {
       await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 73, settings: { graphics: 'auto', motion: 'full' } });

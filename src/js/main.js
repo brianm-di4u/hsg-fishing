@@ -2025,8 +2025,8 @@ window.__game = {
         const saved = { fish: clone(S.fish), day: clone(S.day), prof: clone(S.profile), rng: G.rng.state };
         const fns = game.bus.fns.splice(0);
         const out = { arch: fishing.fightProfile(sp).id, landed: 0, snap: 0, spooled: 0, thrown: 0, pulled: 0, timeout: 0, maxDist: 0, maxNonReelT: 0, maxNonSurgeReelT: 0,
-          avgDur: 0, avgSurges: 0, avgSurgeDur: 0, avgFlips: 0, avgJumps: 0, avgGlides: 0, avgLunges: 0, downstreamShare: 0, avgTurnSpeed: 0, softMouthWarns: 0, avgHeadShake: 0 };
-        let totDur = 0, totSurges = 0, totSurgeSec = 0, totFlips = 0, totJumps = 0, totGlides = 0, totLunges = 0, totDown = 0, totTicks = 0, totTurn = 0, totShake = 0;
+          avgDur: 0, avgSurges: 0, avgSurgeDur: 0, avgFlips: 0, avgJumps: 0, avgGlides: 0, avgLunges: 0, downstreamShare: 0, avgTurnSpeed: 0, softMouthWarns: 0, avgHeadShake: 0, avgDownDrift: 0, avgTension: 0 };
+        let totDur = 0, totSurges = 0, totSurgeSec = 0, totFlips = 0, totJumps = 0, totGlides = 0, totLunges = 0, totDown = 0, totTicks = 0, totTurn = 0, totShake = 0, totDrift = 0, totTen = 0;
         try {
           if (o.reelUp != null) S.profile.upgrades.reel = !!o.reelUp;
           if (o.spot) S.fish.spot = o.spot;
@@ -2067,6 +2067,8 @@ window.__game = {
                 if (ff.heading > 0) totDown++;
                 if (ff.softMouthWarn) sawSoft = true;
                 totTurn += Math.abs(ff.ang - prevAng) / TICK;
+                totDrift += (ff.ang - prevAng) / TICK; // signed: + swings the fish downstream (+X)
+                totTen += ff.tension;
                 totShake += Math.abs(ff.headShake || 0);
                 totTicks++;
                 prevSurge = ff.surge; prevJump = ff.jump; prevGlide = ff.glide; prevLunge = !!ff.lunge; prevAng = ff.ang;
@@ -2094,6 +2096,8 @@ window.__game = {
         out.downstreamShare = Math.round((totTicks ? totDown / totTicks : 0) * 1000) / 1000;
         out.avgTurnSpeed = Math.round((totTicks ? totTurn / totTicks : 0) * 1000) / 1000;
         out.avgHeadShake = Math.round((totTicks ? totShake / totTicks : 0) * 1000) / 1000;
+        out.avgDownDrift = Math.round((totTicks ? totDrift / totTicks : 0) * 10000) / 10000; // rad/s
+        out.avgTension = Math.round((totTicks ? totTen / totTicks : 0) * 1000) / 1000;
         return out;
       }
       case 'holdPlate': {

@@ -37,6 +37,14 @@ export const BEAT_SEC = 1.4;
 export const FOLLOW_T = 1.6;
 export const JUMP_BOW_FLOOR = 0.25;
 const LAST_RUN_SPECIES = new Set(['striper', 'hybrid', 'pike', 'muskie']);
+// Moving water in fights (W1-S5-14): every fish hooked in a tailrace or creek mouth is pushed downstream (+X), twice as
+// hard while the dam generates. Current darters keep their own stronger bias (prof.currentBias); other species get a gentle one.
+export const FIGHT_CURRENT_BIAS = 0.3;
+export const GEN_CURRENT_MUL = 2;
+export function fightCurrent(sc) {
+  const D = G.S.day;
+  return sc.current > 0 ? sc.current * (D && genAt(D.gen, D.clock) ? GEN_CURRENT_MUL : 1) : 0;
+}
 export function qualifiesLastRun(spId, w) {
   const sp = SPECIES[spId];
   if (!sp) return false;
@@ -579,7 +587,8 @@ function startFight() {
   const sc = sceneFor(getLake(S.day.lake).spot(F.spot));
   const d = dist(F.lureP.x, F.lureP.y, BOAT.x, BOAT.y) * FT;
   const Pw = (0.4 + 0.2 * Math.log(1 + F.bite.w)) * sp.fight;
-  const initH = (prof.currentBias > 0 && sc.current > 0) ? pickHeading(prof, 1, sc.current) : G.rng.range(-1, 1);
+  const cur = fightCurrent(sc);
+  const initH = (prof.currentBias > 0 && cur > 0) ? pickHeading(prof, 1, cur) : G.rng.range(-1, 1);
   const jumpWin = prof.firstJump || [2.5, 5];
   F.fight = { sp: F.bite.sp, w: F.bite.w, Pw, arch: prof.id, archLabel: prof.label, dist: d, d0: d, stamina: 1, tension: 0.35, heading: initH, nextHeading: null,
     headingT: prof.headingCadence ? G.rng.range(prof.headingCadence[0], prof.headingCadence[1]) : 1e9,
@@ -626,6 +635,7 @@ function fight(dt) {
   const S = G.S, F = S.fish, f = F.fight, up = S.profile.upgrades, assist = S.settings.assist;
   const prof = fightProfile(f.sp);
   const sc = sceneFor(getLake(S.day.lake).spot(F.spot));
+  const cur = fightCurrent(sc), curBias = cur > 0 ? (prof.currentBias || FIGHT_CURRENT_BIAS) : 0;
   f.t += dt;
   // Asymmetric frame-rate-independent exponential steering damper with 0.08 deadzone (W4-S2-02)
   const rawRod = Math.abs(F.rod) < ROD_DEADZONE ? 0 : F.rod;
@@ -687,7 +697,7 @@ function fight(dt) {
     f.surgeT -= dt;
     if (f.surgeT <= 0 && f.stamina < 0.2) f.surgeT = 0.5; // a spent fish no longer runs
     else if (f.surgeT <= 0) {
-      f.nextHeading = pickHeading(prof, f.heading, sc.current);
+      f.nextHeading = pickHeading(prof, f.heading, cur);
       f.surgeWindup = SURGE_WINDUP;
       bus.emit('surgeWindup', f);
     }
@@ -696,7 +706,7 @@ function fight(dt) {
       f.headingT = (f.headingT ?? prof.headingCadence[0]) - dt;
       if (f.headingT <= 0) {
         f.headingT = G.rng.range(prof.headingCadence[0], prof.headingCadence[1]);
-        f.heading = pickHeading(prof, f.heading, sc.current);
+        f.heading = pickHeading(prof, f.heading, cur);
       }
     }
   }
@@ -735,7 +745,7 @@ function fight(dt) {
   } else {
     f.headShake = 0;
   }
-  const curBoost = (prof.currentBias && sc.current > 0) ? (1 + clamp(sc.current / 0.06, 0, 1.5) * 0.14 * prof.currentBias) : 1;
+  const curBoost = curBias ? 1 + clamp(cur / 0.06, 0, 1.5) * 0.14 * curBias : 1;
   const pull = f.Pw * Math.sqrt(Math.max(0.05, f.stamina)) * (f.surge > 0 ? f.surgeMul : baseMul) * shakeMod * curBoost;
   const steerH = (f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading;
   const opposite = Math.abs(rod) > 0.25 && Math.sign(rod) === -Math.sign(steerH);
@@ -779,7 +789,7 @@ function fight(dt) {
   const edge = lerp(0.88, 0.66, clamp((f.dist - 8) / 52, 0, 1));
   const turnRate = prof.turnRate || 0.45;
   const surgeTurn = prof.surgeTurnMul || 1.8;
-  const curPush = (prof.currentBias && sc.current > 0) ? sc.current * prof.currentBias * 1.8 : 0;
+  const curPush = curBias ? cur * curBias * 1.8 : 0;
   f.ang = clamp(f.ang + (f.heading * turnRate * (f.surge > 0 ? surgeTurn : 1) + curPush) * dt, -Math.PI + edge, -edge);
   const r = f.dist / FT;
   f.x = BOAT.x + Math.cos(f.ang) * r; f.y = BOAT.y + Math.sin(f.ang) * r;
