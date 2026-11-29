@@ -1110,7 +1110,9 @@ export const tests = [
       t.expect(slider && slider.val === '0.55' && slider.min === 0 && slider.max === 1,
         `#amb-vol renders the 0.55 default unsnapped on a 0..1 range (got ${JSON.stringify(slider)})`);
       const writesBefore = s.audio.gainWrites;
-      t.expect(s.audio.ambGain != null && Math.abs(s.audio.ambGain - 0.55) < 0.005, `live ambience bus starts at the 0.55 default (graph ambGain ${s.audio.ambGain})`);
+      // the AudioParam reports a scheduled value only after the audio thread has rendered it: wait for that state
+      s = await waitFor(t, (q) => q.audio.ambGain != null && Math.abs(q.audio.ambGain - 0.55) < 0.005, 2000, 'live ambience bus at the 0.55 default');
+      t.expect(Math.abs(s.audio.ambGain - 0.55) < 0.005, `live ambience bus starts at the 0.55 default (graph ambGain ${s.audio.ambGain})`);
       await t.page.locator('#amb-vol').evaluate((el) => { el.value = '0.2'; el.dispatchEvent(new Event('input', { bubbles: true })); });
       s = await waitFor(t, (q) => q.audio.ambVol === 0.2, 2000, 'ambience slider reaches audio');
       // the live bus itself must move, not only the stored setting: read the running graph's ambGain AudioParam
