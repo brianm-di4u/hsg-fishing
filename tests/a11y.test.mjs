@@ -2441,4 +2441,64 @@ export const tests = [
       await t.game('setState', { settings: { motion: 'auto', graphics: 'auto' } });
     },
   },
+  {
+    name: 'folded #btn-help moves How to Play right under Resume in the Pause menu, measured at 390, 320 and 130% text (W5-S3-08)',
+    viewports: ['mobile'],
+    async run(t) {
+      const orig = t.page.viewportSize();
+      const readPause = async () => {
+        await t.page.locator('#btn-menu').click();
+        await waitFor(t, (q) => q.ui.modal === 'pause', 2000, 'pause modal open');
+        return t.page.evaluate(() => {
+          const help = document.getElementById('btn-help');
+          const r = help.getBoundingClientRect();
+          const hud = document.getElementById('hud');
+          return {
+            helpShown: getComputedStyle(help).display !== 'none' && r.width >= 44 && r.height >= 44,
+            hudOverflow: hud.scrollWidth > hud.clientWidth + 1,
+            items: [...document.querySelectorAll('#modal .menu button')].map((b) => b.textContent.trim()),
+          };
+        });
+      };
+      const closePause = async () => {
+        await t.page.locator('#modal [data-act="closeModal"]').click();
+        await waitFor(t, (q) => !q.ui.modal, 2000, 'pause modal closed');
+      };
+      try {
+        await quick(t, { mode: 'free', lake: 'hamilton', month: 5, hour: 7 * 60 + 6, seed: 61, settings: { textScale: 1 } });
+        // 390x844 @ 100%: #btn-help stays in the HUD, so the Pause menu keeps its usual order.
+        let m = await readPause();
+        t.equal(m.helpShown, true, '390px @ 100% keeps the 44x44 #btn-help in the HUD');
+        t.equal(m.items.slice(0, 3), ['Resume', 'Journal', 'How to Play'], `390px Pause menu keeps its usual order (${m.items.join(' | ')})`);
+        await closePause();
+
+        // 320x568 @ 100%: #btn-help folds out of the HUD; How to Play is the first item under Resume.
+        await t.page.setViewportSize({ width: 320, height: 568 });
+        await t.waitFrames(3);
+        m = await readPause();
+        t.equal(m.helpShown, false, '320px folds #btn-help out of the HUD (CD-WF5-08)');
+        t.equal(m.hudOverflow, false, '320px #hud has zero overflow');
+        t.equal(m.items.slice(0, 2), ['Resume', 'How to Play'], `320px Pause menu puts How to Play right under Resume (${m.items.join(' | ')})`);
+        t.equal(m.items.filter((x) => x === 'How to Play').length, 1, 'How to Play appears exactly once');
+        await t.page.locator('#modal [data-act="go"][data-to="help"]').click();
+        await waitFor(t, (q) => q.scene === 'help', 2000, 'help scene from the folded Pause entry');
+        await t.shot('08d-w5-s3-08-320-help-from-pause');
+        await t.page.keyboard.press('Escape');
+        await waitFor(t, (q) => q.scene === 'map', 2000, 'back to the map');
+
+        // 390x844 @ 130% text: #btn-help folds; How to Play again sits under Resume.
+        await t.page.setViewportSize({ width: 390, height: 844 });
+        await t.game('setState', { settings: { textScale: 1.3 } });
+        await t.waitFrames(3);
+        m = await readPause();
+        t.equal(m.helpShown, false, '390px @ 130% folds #btn-help out of the HUD (CD-WF5-08)');
+        t.equal(m.hudOverflow, false, '390px @ 130% #hud has zero overflow');
+        t.equal(m.items.slice(0, 2), ['Resume', 'How to Play'], `130% Pause menu puts How to Play right under Resume (${m.items.join(' | ')})`);
+        await closePause();
+      } finally {
+        await t.game('setState', { settings: { textScale: 1 } });
+        await t.page.setViewportSize(orig);
+      }
+    },
+  },
 ];

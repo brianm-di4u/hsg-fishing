@@ -891,10 +891,15 @@ export function pauseMenu() {
   if (isCatchLocked()) return;
   stopAllContinuous();
   const S = G.S, T = S.event ? TIERS[S.event.tier] : null;
-  showModal(`<h2>Paused</h2><div class="menu">
+  // W5-S3-08 / CD-WF5-08: when the narrow or 130% text-scale HUD folds #btn-help away, How to Play moves up to sit right under Resume.
+  const helpEl = document.getElementById('btn-help');
+  const helpFolded = !!helpEl && getComputedStyle(helpEl).display === 'none';
+  const helpBtn = `<button class="btn" data-act="go" data-to="help">How to Play</button>`;
+  showModal(`<h2>Paused</h2><div class="menu${helpFolded ? ' help-folded' : ''}">
     <button class="btn primary" data-act="closeModal" autofocus>Resume</button>
+    ${helpFolded ? helpBtn : ''}
     <button class="btn" data-act="go" data-to="journal">Journal</button>
-    <button class="btn" data-act="go" data-to="help">How to Play</button>
+    ${helpFolded ? '' : helpBtn}
     <button class="btn" data-act="go" data-to="settings">Settings</button>
     ${S.day && !S.day.done ? `<button class="btn" data-act="endDay">${T && T.free ? 'Call it a day' : 'Head in and weigh in'}</button>` : ''}
     <button class="btn ghost" data-act="quit">Quit to title</button></div>`, 'pause');
