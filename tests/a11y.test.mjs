@@ -882,6 +882,73 @@ export const tests = [
     },
   },
   {
+    // W6-S6-06: two tabs of one origin share one save. Tab B writes through the game's own save paths; tab A is read
+    // through its DOM, its toast and what is on disk. Every wait is for a state, never for a time.
+    name: 'two tabs, one save: idle tab adopts, tournament tab keeps its run and warns, newer save goes read-only (W6-S6-06)',
+    viewports: ['desktop'],
+    async run(t) {
+      const KEY = 'hsg.fishing.v1';
+      await assetsReady(t);
+      const B = await t.page.context().newPage();
+      B.on('pageerror', (e) => t.fail('tab B pageerror: ' + e.message));
+      await B.goto(t.page.url(), { waitUntil: 'load' });
+      await B.waitForFunction(() => !!window.__game, null, { timeout: 10000 });
+      const raw = () => t.page.evaluate((k) => localStorage.getItem(k), KEY);
+      const toastText = async () => (await t.page.locator('#toast').isVisible()) ? (await t.page.locator('#toast').innerText()).trim() : '';
+      let s = await t.state();
+      t.equal([s.scene, s.profile.money, s.profile.lures.includes('dough'), s.settings.units, s.resume], ['title', 300, false, 'lb-oz', false], 'tab A starts on a fresh Title');
+      await t.page.locator('#scene-title [data-act="go"][data-to="journal"]').focus();
+
+      // 1. Idle Title tab adopts tab B's purchase and settings change, without writing back
+      t.equal(await B.evaluate(() => window.__game.act('buy', 'dough')), true, 'tab B buys a $40 dough bait (game.buy -> save)');
+      await B.evaluate(() => window.__game.scene('settings'));
+      await B.locator('[data-act="set"][data-k="units"][data-v="lb"]').click();
+      s = await waitFor(t, (q) => q.tabSync && q.tabSync.adopted >= 2 && q.settings.units === 'lb', 5000, 'tab A adopts both of tab B\'s saves');
+      t.equal([s.profile.money, s.profile.lures.includes('dough'), s.settings.units, s.tabSync.held, s.tabSync.last], [260, true, 'lb', 0, 'adopted'], 'tab A holds tab B\'s money, lure and units in memory');
+      const vis = await t.page.evaluate(() => document.visibilityState);
+      if (vis === 'visible') t.equal(await toastText(), 'Progress updated from the game in another tab.', 'tab A shows the sync toast');
+      else t.equal(s.tabSync.pending, 'Progress updated from the game in another tab.', 'hidden tab A queues the sync toast for its return');
+      t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.dataset.to), 'journal', 'keyboard focus stays on the same Title button across the re-render');
+      const onDisk = JSON.parse(await raw());
+      t.equal([onDisk.profile.money, onDisk.settings.units], [260, 'lb'], 'disk holds tab B\'s write (tab A never wrote stale progress back)');
+
+      // 2. A live run in tab B reaches tab A's Title as a Resume button; a later idle save in B keeps that Resume on disk
+      await B.evaluate(() => window.__game.newGame({ mode: 'quick', lake: 'hamilton', month: 5, tier: 'regional', seed: 31, start: true }));
+      s = await waitFor(t, (q) => q.resume === true, 5000, 'tab A adopts tab B\'s resume point');
+      t.equal(await t.page.locator('#scene-title [data-act="resume"]').count(), 1, 'tab A Title now offers Resume');
+      await B.reload({ waitUntil: 'load' });
+      await B.waitForFunction(() => !!window.__game && window.__game.getState().resume === true, null, { timeout: 10000 });
+      const adoptedBefore = s.tabSync.adopted;
+      t.equal(await B.evaluate(() => window.__game.act('buy', 'waxworm')), true, 'tab B (Title, Resume pending) buys a $40 waxworm');
+      s = await waitFor(t, (q) => q.tabSync.adopted > adoptedBefore, 5000, 'tab A adopts the purchase');
+      t.expect(!!JSON.parse(await raw()).resume, 'an idle save with a pending Resume keeps the resume point on disk');
+      t.equal([s.resume, s.profile.money, await t.page.locator('#scene-title [data-act="resume"]').count()], [true, 220, 1], 'tab A keeps its Resume button and takes the new balance');
+
+      // 3. A tab in a tournament keeps its own run and warns instead of adopting
+      await quick(t, { lake: 'hamilton', month: 5, seed: 7 });
+      s = await t.state();
+      const moneyA = s.profile.money;
+      await B.waitForFunction(() => window.__game.getState().tabSync.adopted >= 1, null, { timeout: 5000 });
+      t.equal(await B.evaluate(() => window.__game.act('buy', 'eggfly')), true, 'tab B (idle, adopted A\'s run start) buys a $60 egg fly');
+      s = await waitFor(t, (q) => q.tabSync.held >= 1, 5000, 'tab A notices the other tab\'s save mid-tournament');
+      t.equal([s.scene, !!s.event, s.profile.money, s.profile.lures.includes('eggfly')], ['map', true, moneyA, false], 'mid-tournament tab A keeps its run and its own profile');
+      if (vis === 'visible') t.equal(await toastText(), 'This game is also open in another tab. Finishing this tournament here saves over progress made there.', 'tab A warns that its save will replace the other tab\'s');
+
+      // 4. Other keys and removals are ignored; a newer version's save turns tab A read-only
+      const before = (await t.state()).tabSync;
+      await B.evaluate(() => { localStorage.setItem('hsg.other.key', '1'); localStorage.removeItem('hsg.other.key'); });
+      const FUTURE = JSON.stringify({ v: 2, settings: {}, profile: { money: 5 }, resume: null });
+      await B.evaluate(([k, p]) => localStorage.setItem(k, p), [KEY, FUTURE]);
+      s = await waitFor(t, (q) => q.newerSave === true, 5000, 'tab A sees the newer-version save');
+      t.equal([s.tabSync.adopted, s.tabSync.held, s.tabSync.newer], [before.adopted, before.held, 1], 'only the SAVE_KEY write counted; other keys were ignored');
+      await t.game('act', 'endDay');
+      await t.game('act', 'finishAnim');
+      t.equal(await raw(), FUTURE, 'tab A never writes over the newer-version save (CD-WF0-01)');
+      t.log(`visibility ${vis}; tab A counts ${JSON.stringify((await t.state()).tabSync)}`);
+      await B.close();
+    },
+  },
+  {
     name: 'visibility-hidden pauses map run, fish fight, and cast charge',
     async run(t) {
       await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });

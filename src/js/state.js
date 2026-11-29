@@ -74,16 +74,7 @@ export function load() {
         if (d && typeof d.v === 'number' && d.v > 1) {
           G.newerSave = true;
         } else if (d && d.v === 1) {
-          Object.assign(S.settings, d.settings || {});
-          Object.assign(S.profile, d.profile || {});
-          S.profile.upgrades = { ...defaultProfile().upgrades, ...(d.profile && d.profile.upgrades) };
-          S.profile.campaign = { ...defaultProfile().campaign, ...(d.profile && d.profile.campaign) };
-          S.profile.journal = { ...defaultProfile().journal, ...(d.profile && d.profile.journal) };
-          if (!S.profile.journal.landmarks) S.profile.journal.landmarks = {};
-          if (d.profile && d.profile.onboarded == null && (Object.keys(S.profile.campaign.passed).length || S.profile.history.length)) {
-            S.profile.onboarded = true;
-          }
-          if (validResume(d.resume)) S.resume = d.resume;
+          applySave(S, d);
         }
       } catch (e) { /* damaged JSON: leave fresh state with G.storage = true so it repairs cleanly */ }
     }
@@ -92,12 +83,45 @@ export function load() {
   return S;
 }
 
+// Copy a v1 save's settings, profile and resume onto S (fresh defaults underneath). Shared by load() and the two-tab sync.
+function applySave(S, d) {
+  Object.assign(S.settings, d.settings || {});
+  Object.assign(S.profile, d.profile || {});
+  S.profile.upgrades = { ...defaultProfile().upgrades, ...(d.profile && d.profile.upgrades) };
+  S.profile.campaign = { ...defaultProfile().campaign, ...(d.profile && d.profile.campaign) };
+  S.profile.journal = { ...defaultProfile().journal, ...(d.profile && d.profile.journal) };
+  if (!S.profile.journal.landmarks) S.profile.journal.landmarks = {};
+  if (d.profile && d.profile.onboarded == null && (Object.keys(S.profile.campaign.passed).length || S.profile.history.length)) {
+    S.profile.onboarded = true;
+  }
+  if (validResume(d.resume)) S.resume = d.resume;
+}
+
+// Two tabs, one save (W6-S6-06). The browser fires 'storage' in every OTHER tab of this origin when one tab writes
+// SAVE_KEY. onChange gets { newer: true } for a save from a newer version, or the parsed v1 save as
+// { settings, profile, resume } on fresh defaults. Removals, clears, other keys and damaged JSON are ignored.
+export function watchOtherTabs(onChange) {
+  if (typeof window === 'undefined' || !window.addEventListener) return;
+  window.addEventListener('storage', (e) => {
+    if (e.key !== SAVE_KEY || e.newValue == null) return;
+    let d = null;
+    try { d = JSON.parse(e.newValue); } catch (err) { return; }
+    if (d && typeof d.v === 'number' && d.v > 1) { onChange({ newer: true }); return; }
+    if (!d || d.v !== 1) return;
+    const S = { settings: defaultSettings(), profile: defaultProfile(), resume: null };
+    applySave(S, d);
+    onChange({ settings: S.settings, profile: S.profile, resume: S.resume });
+  });
+}
+
 export function save() {
   const S = G.S; if (!S) return false;
   if (G.newerSave) return false;
   const ls = store(); if (!ls) { G.storage = false; return false; }
   try {
-    const resume = S.event && S.day && !S.event.over ? { event: clone(S.event), day: clone(S.day), rng: G.rng.state } : null;
+    // A live event saves as the resume point; otherwise keep a not-yet-taken Resume (Title) instead of writing it away
+    const resume = S.event && S.day && !S.event.over ? { event: clone(S.event), day: clone(S.day), rng: G.rng.state }
+      : S.resume && validResume(S.resume) ? S.resume : null;
     ls.setItem(SAVE_KEY, JSON.stringify({ v: 1, settings: S.settings, profile: S.profile, resume }));
     G.storage = true; return true;
   } catch (e) { G.storage = false; return false; }

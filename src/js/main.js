@@ -1,5 +1,5 @@
 // Entry: loop, layout, input, scene glue, map drawing and the window.__game hooks.
-import { G, load, save, freshState, validResume } from './state.js';
+import { G, load, save, freshState, validResume, watchOtherTabs } from './state.js';
 import { LAKES, SPECIES, LURES, SPOT_TYPES, TIERS, CHAPTERS, ANGLERS, EVENT_TEXT, REEL_CADENCE } from './data.js';
 import { getLake, makeView, renderMap, pathPoint, loadDem, demHeights, route } from './lakes.js';
 import { clamp, deepMerge, clone, lerp, fmtW, fmtClock, makeRng } from './util.js';
@@ -144,8 +144,51 @@ function onForeground() {
   }
   resumeAudio();
   if (!G.S.ui.modal) syncAmbience(0.60);
+  if (tabSync.pending) { const msg = tabSync.pending; tabSync.pending = ''; ui.toast(msg, 4200); ui.announcePolite(msg); }
   kick();
 }
+
+// ---------- two tabs, one save (W6-S6-06) ----------
+// Another tab saved. Outside a tournament this tab adopts that save (settings, unlocks, money, journal, Resume) so its
+// next write cannot put stale progress back; it never writes in reply, so two tabs never ping-pong. During a
+// tournament it keeps its own run and says so. A newer version's save turns this tab read-only (CD-WF0-01).
+const tabSync = { adopted: 0, held: 0, newer: 0, last: null, pending: '' };
+function tabNote(msg) {
+  if (document.hidden || st.hidden) { tabSync.pending = msg; return; }
+  ui.toast(msg, 4200); ui.announcePolite(msg);
+}
+function rerenderKeepFocus() {
+  const sc = G.S.scene; const root = document.getElementById('scene-' + sc);
+  const a = document.activeElement; let sel = '';
+  if (root && a && root.contains(a) && a.dataset) {
+    sel = ['act', 'to', 'mode', 'ch', 'k', 'v', 'id'].filter((k) => a.dataset[k] != null).map((k) => `[data-${k}="${CSS.escape(a.dataset[k])}"]`).join('');
+  }
+  ui.renderScene(); if (sc === 'journal') ui.paintJournal();
+  const b = sel && root && root.querySelector(sel);
+  if (b) try { b.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+}
+watchOtherTabs((o) => {
+  const S = G.S;
+  if (G.newerSave) return;
+  if (o.newer) {
+    G.newerSave = true; tabSync.newer++; tabSync.last = 'newer';
+    if (!S.ui.modal) rerenderKeepFocus();
+    tabNote('A newer version of the game saved in another tab: this tab will not save.');
+    return;
+  }
+  if (S.event || S.day || S.fish) {
+    tabSync.held++; tabSync.last = 'held';
+    tabNote('This game is also open in another tab. Finishing this tournament here saves over progress made there.');
+    return;
+  }
+  S.settings = o.settings; S.profile = o.profile;
+  if (o.resume) S.resume = o.resume; else delete S.resume;
+  tabSync.adopted++; tabSync.last = 'adopted';
+  applySettings(); updateSoundBtn();
+  if (!S.ui.modal) { if (S.scene === 'settings') ui.patchSettings(); else rerenderKeepFocus(); }
+  tabNote('Progress updated from the game in another tab.');
+  kick();
+});
 
 function applySettings() {
   const s = G.S.settings;
@@ -1900,7 +1943,7 @@ window.addEventListener('keyup', (e) => {
 function snapshot() {
   const S = G.S;
   const s = clone({ scene: S.scene, settings: S.settings, profile: S.profile, event: S.event, day: S.day, fish: S.fish, ui: S.ui, resume: !!S.resume });
-  s.storage = G.storage; s.newerSave = G.newerSave; s.paused = G.paused; s.hidden = !!(document.hidden || st.hidden); s.rng = G.rng.state; s.looping = !!st.raf;
+  s.storage = G.storage; s.newerSave = G.newerSave; s.tabSync = { adopted: tabSync.adopted, held: tabSync.held, newer: tabSync.newer, last: tabSync.last, pending: tabSync.pending }; s.paused = G.paused; s.hidden = !!(document.hidden || st.hidden); s.rng = G.rng.state; s.looping = !!st.raf;
   s.gfx = { mode: GFX.mode, ready: GFX.ready, loading: GFX.loading, plates: PLATE_STATE.ready, scenesReady: PLATE_STATE.scenesReady, fishReady: PLATE_STATE.fishReady, tier: GFX.tier, gpu: GFX.gpu, error: GFX.error, contextLost: !!GFX.contextLost, restores: GFX.restores || 0, map3d: !!(S.day && gl3d()), dbg: mapDebug(), spot: spotDebug(), fish3d: fishDebug(), mem: glMemory(), gpuStats: { ...GPU_STATS }, shared: { models: modelsDebug(), fishTex: fishTexDebug(), lakeRes: lakeResDebug(), shoreTex: shoreTexDebug() } };
   s.audio = audioDebug();
   s.ui.card = ui.UI.cardFor; s.ui.sel = st.sel; s.ui.wi = ui.UI.wi; s.ui.catchPending = !!st.catchT; s.ui.confetti = st.confettiInfo;
