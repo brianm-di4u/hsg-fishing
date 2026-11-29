@@ -2003,6 +2003,8 @@ const UW_FOG = { clear: [0.10, 0.32, 0.38], stained: [0.16, 0.26, 0.18], muddy: 
 // 8-26% of the inset's short side from the end, clear of the lure or fish head (with the run's local direction, kept
 // 4 px inside the inset's edges). Pooled vectors only (W3-S4-04).
 const UW_PROBE_K = [0.08, 0.115, 0.15, 0.185, 0.22, 0.255];
+// The measurement only runs in automated browsers (the test harness sets navigator.webdriver), not in normal play.
+const UW_MEASURE = typeof navigator !== 'undefined' && navigator.webdriver === true;
 function measureUwLine(s, c, rect, fighting) {
   if (!s.line.visible) return null;
   c.updateMatrixWorld();
@@ -2121,7 +2123,7 @@ function renderUnderwater(s, r, o, F, lt) {
     camY: Math.round(camY * 1000) / 1000,
     bedY: Math.round(bed * 1000) / 1000,
     lineVis,
-    line: measureUwLine(s, c, rect, fighting),
+    line: UW_MEASURE ? measureUwLine(s, c, rect, fighting) : null, // test-only: no per-frame projection in normal play
     sprayHidden: !s.spray.visible,
     crownsHidden: !s.crowns.visible,
     crossHidden: !s.cross.visible,
