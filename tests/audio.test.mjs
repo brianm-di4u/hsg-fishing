@@ -1060,4 +1060,68 @@ export const tests = [
       t.expect((s.audio.cueCounts.shopBuy || 0) > stockBefore, `funding striper stocking fires wooden counter + acoustic chime (${stockBefore} -> ${s.audio.cueCounts.shopBuy})`);
     },
   },
+  {
+    name: 'Ambience volume attenuates only the ambience bus; Master Volume and M still scale everything (W4-S4-06)',
+    viewports: ['desktop'],
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', wind: 6, exact: true }, seed: 406 });
+      const render = (name, secs, opt) => t.game('audioRender', name, secs, false, { seed: 406, w: 5.0, ...opt });
+      const dB = (a, b) => 20 * Math.log10(Math.max(a, 1e-9) / Math.max(b, 1e-9));
+
+      // 1. Offline PCM through the shared buildGraph: ambienceVol moves the lake bed by its own ratio...
+      const bedDef = await render('ambLakeCalm', 1.2, { vol: 0.5, ambVol: 0.55 });
+      const bedLow = await render('ambLakeCalm', 1.2, { vol: 0.5, ambVol: 0.2 });
+      const bedOff = await render('ambLakeCalm', 1.2, { vol: 0.5, ambVol: 0 });
+      const lowDb = dB(bedLow.rms, bedDef.rms);
+      const wantLowDb = dB(0.2, 0.55);
+      t.expect(bedDef.rms > 0.006 && Math.abs(lowDb - wantLowDb) <= 1.0,
+        `ambienceVol 0.55 -> 0.20 drops the lake bed ${lowDb.toFixed(2)} dB (want ${wantLowDb.toFixed(2)} +-1 dB; default rms ${bedDef.rmsDb} dBFS)`);
+      t.expect(bedOff.rms < bedDef.rms * 0.01,
+        `ambienceVol 0 silences the bed (rms ${bedOff.rmsDb} dBFS vs ${bedDef.rmsDb} dBFS at default)`);
+
+      // ...while gameplay cues (cue and foley buses) keep the same level at any ambienceVol
+      for (const [cue, secs] of [['bite', 0.6], ['surgeWindup', 0.8], ['drag', 1.2]]) {
+        const a = await render(cue, secs, { vol: 0.5, ambVol: 0.55 });
+        const b = await render(cue, secs, { vol: 0.5, ambVol: 0 });
+        const d = dB(b.rms, a.rms);
+        t.expect(a.rms > 0.001 && Math.abs(d) <= 0.2 && Math.abs(dB(b.peak, a.peak)) <= 0.2,
+          `${cue} keeps its level when ambience is turned off (rms ${a.rmsDb} -> ${b.rmsDb} dBFS, delta ${d.toFixed(2)} dB)`);
+      }
+
+      // 2. Master Volume still scales both the bed and the cues together
+      const bedHalf = await render('ambLakeCalm', 1.2, { vol: 0.25, ambVol: 0.55 });
+      const biteDef = await render('bite', 0.6, { vol: 0.5, ambVol: 0.55 });
+      const biteHalf = await render('bite', 0.6, { vol: 0.25, ambVol: 0.55 });
+      const bedMasterDb = dB(bedHalf.rms, bedDef.rms);
+      const biteMasterDb = dB(biteHalf.rms, biteDef.rms);
+      t.expect(bedMasterDb <= -5.0 && bedMasterDb >= -7.0 && biteMasterDb <= -5.0 && biteMasterDb >= -7.0,
+        `Master Volume 0.5 -> 0.25 lowers bed ${bedMasterDb.toFixed(2)} dB and bite ${biteMasterDb.toFixed(2)} dB (want about -6 dB each)`);
+
+      // 3. Live graph: the Ambience slider holds 0.55 exactly (its step must reach the default), moves audio.ambVol only,
+      //    and never rewrites master.gain; M still mutes the whole mix (master gain) and leaves the ambience level alone
+      await t.page.locator('#mapbar [data-act="scan"]').click();
+      let s = await waitFor(t, (q) => q.audio && q.audio.created && q.audio.state === 'running', 3000, 'AudioContext running');
+      t.expect(Math.abs(s.audio.targetGain - 0.39) < 0.001, `master target gain starts at vol * 0.78 (got ${s.audio.targetGain})`);
+      await t.game('scene', 'settings');
+      const slider = await t.page.evaluate(() => {
+        const el = document.getElementById('amb-vol');
+        return el ? { val: el.value, step: Number(el.step), min: Number(el.min), max: Number(el.max) } : null;
+      });
+      t.expect(slider && slider.val === '0.55' && slider.min === 0 && slider.max === 1,
+        `#amb-vol renders the 0.55 default unsnapped on a 0..1 range (got ${JSON.stringify(slider)})`);
+      const writesBefore = s.audio.gainWrites;
+      await t.page.locator('#amb-vol').evaluate((el) => { el.value = '0.2'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      s = await waitFor(t, (q) => q.audio.ambVol === 0.2, 2000, 'ambience slider reaches audio');
+      t.equal([s.settings.ambienceVol, s.settings.volume, s.audio.vol, s.audio.gainWrites], [0.2, 0.5, 0.5, writesBefore],
+        'Ambience slider changes ambienceVol only: Master Volume and master.gain writes untouched');
+      t.expect(Math.abs(s.audio.targetGain - 0.39) < 0.001, `master target gain stays 0.39 after the Ambience slider moves (got ${s.audio.targetGain})`);
+      await t.game('scene', 'map');
+      await t.page.keyboard.press('m');
+      s = await waitFor(t, (q) => q.audio.on === false && q.audio.masterGain != null && q.audio.masterGain <= 0.002, 2000, 'M mutes master');
+      t.equal([s.audio.targetGain, s.audio.ambVol, s.settings.ambienceVol], [0.0001, 0.2, 0.2], 'M mutes everything through master gain and keeps the Ambience setting');
+      await t.page.keyboard.press('m');
+      s = await waitFor(t, (q) => q.audio.on === true && q.audio.masterGain != null && q.audio.masterGain >= 0.33, 2000, 'M unmutes master');
+      t.equal(s.audio.ambVol, 0.2, 'unmute keeps the chosen Ambience level');
+    },
+  },
 ];
