@@ -481,7 +481,21 @@ body:not(.scene-fish) .btn-uw { display: none; }
 .owned { display: inline-flex; align-items: center; gap: 4px; font-weight: 800; color: var(--ok); }
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 12px; }
 .species { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
-.species li { display: flex; gap: 10px; align-items: center; background: var(--panel); border: 1.5px solid var(--border); border-radius: 10px; padding: 6px 10px; }
+.species li { display: flex; flex-direction: column; align-items: stretch; background: var(--panel); border: 1.5px solid var(--border); border-radius: 10px; padding: 0; min-width: 0; }
+.species .sp-card { display: flex; gap: 10px; align-items: center; padding: 6px 10px; min-height: 44px; width: 100%; box-sizing: border-box; text-align: left; background: transparent; border: none; border-radius: 9px; }
+.species button.sp-card { cursor: pointer; }
+.species button.sp-card > div { flex: 1; min-width: 0; }
+.species button.sp-card:focus-visible { outline: 3px solid var(--alert-gold); outline-offset: -3px; }
+.species .sp-chev { display: inline-flex; flex: none; color: var(--muted); }
+.species li.open { grid-column: 1 / -1; border-color: var(--border-brass); }
+.species li.open .sp-chev svg path { transform: rotate(180deg); transform-box: fill-box; transform-origin: center; }
+.field-note { padding: 6px 12px 10px; border-top: 1px solid var(--border); }
+.field-note[hidden] { display: none; }
+.field-note h4 { display: flex; align-items: center; gap: 6px; margin: 2px 0 6px; font-size: 0.95em; }
+.field-note dl { margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 14px; }
+.field-note dt { font-size: 0.8em; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.field-note dd { margin: 0; overflow-wrap: anywhere; }
+.field-note .sm { margin: 8px 0 0; }
 .species li:not(.got) canvas { filter: brightness(0) opacity(0.35); }
 :root[data-theme="dark"] .species li:not(.got) canvas { filter: brightness(0) invert(0.75) opacity(0.42); }
 .species small { display: block; color: var(--muted); }

@@ -9,7 +9,7 @@ import { drawFish, SCENES as ART_SCENES } from './art.js';
 import { stopAllContinuous } from './audio.js';
 
 const $ = (s) => document.querySelector(s);
-export const UI = { wi: null, cardFor: null, noteIdx: 0, journalTab: 'species', lastScene: null, currentNote: null, noteKey: null };
+export const UI = { wi: null, cardFor: null, noteIdx: 0, journalTab: 'species', lastScene: null, currentNote: null, noteKey: null, fieldNotes: {} };
 let NOTES = [];
 export function setNotes(n) { NOTES = n; }
 export function nextNote() { const n = NOTES[UI.noteIdx % NOTES.length]; UI.noteIdx++; if (n && G.S) G.S.profile.journal.notes[n.id] = 1; return n; }
@@ -1114,8 +1114,8 @@ R.shop = () => {
 };
 
 const HAB_LABEL = { shallow: 'coves/flats', docks: 'docks', point: 'points', brush: 'brush', grass: 'grass', channel: 'channels', riprap: 'riprap', tailrace: 'tailrace', creek: 'creeks', island: 'islands', open: 'open water' };
-function speciesHint(id, sp) {
-  const lakes = LAKE_IDS.filter((lid) => ABUNDANCE[lid] && ABUNDANCE[lid][id] > 0).map((lid) => LAKES[lid].short);
+function speciesFacts(id, sp) {
+  const lakeIds = LAKE_IDS.filter((lid) => ABUNDANCE[lid] && ABUNDANCE[lid][id] > 0);
   const habTbl = HABITAT[sp.group] || {};
   const phases = Object.values(habTbl);
   const score = {};
@@ -1129,11 +1129,50 @@ function speciesHint(id, sp) {
   const topHabs = Object.entries(score).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => HAB_LABEL[k]);
   const depthTxt = minD <= maxD ? `${minD}–${maxD} ft` : '';
   const seasonTxt = sp.group === 'trout' ? 'Nov–Apr stocked' : (sp.spawn && sp.spawn[0] > 0 ? `spawns ~${sp.spawn[0]}–${sp.spawn[1]}°F` : '');
+  return { lakeIds, topHabs, depthTxt, seasonTxt };
+}
+function speciesHint(id, sp) {
+  const { lakeIds, topHabs, depthTxt, seasonTxt } = speciesFacts(id, sp);
+  const lakes = lakeIds.map((lid) => LAKES[lid].short);
   const parts = [];
   if (lakes.length) parts.push(`${lakes.length === 1 ? 'Lake' : 'Lakes'}: ${lakes.join(', ')}`);
   if (topHabs.length) parts.push(`${topHabs.join(', ')}${depthTxt ? ` (${depthTxt})` : ''}`);
   if (seasonTxt) parts.push(seasonTxt);
   return parts.join(' · ') || 'not caught yet';
+}
+// W5-S5-05: Naturalist Field Note for a caught species. Built only from data.js (ABUNDANCE, HABITAT, SPECIES.spawn,
+// the statewide limits and STATE_RECORDS) and the player's own Journal entry, so it adds no new real-world fact (CD-WF0-04).
+function fieldNoteHTML(id, sp, e, open) {
+  const { lakeIds, topHabs, depthTxt, seasonTxt } = speciesFacts(id, sp);
+  const rec = STATE_RECORDS.find((r) => r.sp.toLowerCase() === sp.name.toLowerCase());
+  const rows = [];
+  rows.push(['Your log', `${e.n} caught · best ${W(e.best)}${e.lakes.length ? ` · on ${e.lakes.map((l) => LAKES[l].short).join(', ')}` : ''}`]);
+  if (lakeIds.length) rows.push(['Found in', lakeIds.map((lid) => LAKES[lid].name).join(', ')]);
+  if (topHabs.length) rows.push(['Where to look', `${topHabs.join(', ')}${depthTxt ? ` · ${depthTxt} across the year` : ''}`]);
+  if (seasonTxt) rows.push(['Season', seasonTxt]);
+  if (sp.bass) rows.push(['Daily limit', sp.small ? 'Counts toward 10 black bass, no more than 4 of them smallmouth' : 'Counts toward 10 black bass']);
+  else if (sp.crappie) rows.push(['Daily limit', 'Counts toward 30 crappie']);
+  if (rec) rows.push(['Arkansas record', `${rec.w} · ${rec.water} · ${rec.date}`]);
+  return `<div class="field-note" id="fn-${id}" role="region" aria-label="${esc(sp.name)} field note"${open ? '' : ' hidden'}><h4>${uiSvg('anchor', 14)} Field Note</h4><dl>${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl><p class="sm">Habitat, depth and season are game estimates.</p></div>`;
+}
+function speciesCard(id, sp, e) {
+  const canvas = `<canvas data-fish="${id}" width="96" height="44" aria-hidden="true"></canvas>`;
+  if (!e) return `<li><div class="sp-card">${canvas}<div><b>???</b><small>${esc(speciesHint(id, sp))}</small></div></div></li>`;
+  const open = !!UI.fieldNotes[id];
+  return `<li class="got${open ? ' open' : ''}" data-sp="${id}"><button type="button" class="sp-card" data-act="fieldNote" data-id="${id}" aria-expanded="${open}" aria-controls="fn-${id}">${canvas}<div><b>${esc(sp.name)}</b><small>${e.n} caught · best ${W(e.best)} · ${e.lakes.map((l) => LAKES[l].short).join(', ')}</small></div><span class="sp-chev" aria-hidden="true">${uiSvg('chevron', 16)}</span></button>${fieldNoteHTML(id, sp, e, open)}</li>`;
+}
+// Toggled in place (CD-WF5-05): no renderScene, so focus, scroll and the painted fish canvases stay put.
+export function toggleFieldNote(id) {
+  const li = document.querySelector(`#scene-journal .species li[data-sp="${id}"]`);
+  const btn = li && li.querySelector('.sp-card[data-act="fieldNote"]');
+  const panel = li && li.querySelector('.field-note');
+  if (!li || !btn || !panel) return false;
+  const open = btn.getAttribute('aria-expanded') !== 'true';
+  if (open) UI.fieldNotes[id] = true; else delete UI.fieldNotes[id];
+  btn.setAttribute('aria-expanded', String(open));
+  panel.hidden = !open;
+  li.classList.toggle('open', open);
+  return open;
 }
 
 function journalBody(tab) {
@@ -1141,7 +1180,7 @@ function journalBody(tab) {
   const visMap = J.landmarks || {};
   const visCount = Object.keys(visMap).length;
   let body = '';
-  if (tab === 'species') body = `<p class="notes-count lake-tallies"><b>Species by lake</b> ${LAKE_IDS.map(lakeTallyChip).join(' ')}</p><ul class="species">${Object.entries(SPECIES).map(([id, sp]) => { const e = J.species[id]; return `<li class="${e ? 'got' : ''}"><canvas data-fish="${id}" width="96" height="44" aria-hidden="true"></canvas><div><b>${e ? esc(sp.name) : '???'}</b><small>${e ? `${e.n} caught · best ${W(e.best)} · ${e.lakes.map((l) => LAKES[l].short).join(', ')}` : esc(speciesHint(id, sp))}</small></div></li>`; }).join('')}</ul><p class="sm">Weights are game estimates; only species documented for each lake appear there. See Records &amp; rules for details.</p>`;
+  if (tab === 'species') body = `<p class="notes-count lake-tallies"><b>Species by lake</b> ${LAKE_IDS.map(lakeTallyChip).join(' ')}</p><ul class="species">${Object.entries(SPECIES).map(([id, sp]) => speciesCard(id, sp, J.species[id])).join('')}</ul><p class="sm">Weights are game estimates; only species documented for each lake appear there. See Records &amp; rules for details.</p>`;
   if (tab === 'records') body = `<table class="board"><caption>Arkansas state records (AGFC)</caption><thead><tr><th>Species</th><th>Weight</th><th>Water</th><th>Date</th></tr></thead><tbody>${STATE_RECORDS.map((r) => `<tr><td>${esc(r.sp)}</td><td>${esc(r.w)}</td><td>${esc(r.water)}</td><td>${esc(r.date)}</td></tr>`).join('')}</tbody></table>
     <p>${esc(RECORD_RULE)}</p><p>No Arkansas state records are listed from these four Hot Springs lakes, and AGFC does not publish per-lake records.</p><h3>Limits</h3><p>${esc(LIMITS_TEXT)}</p>${aboutFactsCard()}`;
   if (tab === 'events') {

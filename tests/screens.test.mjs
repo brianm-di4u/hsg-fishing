@@ -1514,4 +1514,89 @@ export const tests = [
       t.expect(/Palatino|Book Antiqua|Georgia/i.test(note || ''), `title Dock Note keeps the --font-serif heritage accent (${note})`);
     },
   },
+  {
+    name: 'caught Journal species open an in-place Naturalist Field Note built from data.js facts (W5-S5-05)',
+    async run(t) {
+      await quick(t, { mode: 'free', lake: 'hamilton', month: 5, hour: 9 * 60, seed: 62 });
+      await t.game('setState', { profile: { journal: { species: {
+        largemouth: { n: 3, best: 4.2, lakes: ['hamilton', 'ouachita'] },
+        striper: { n: 1, best: 12.5, lakes: ['ouachita'] },
+      } } } });
+      await t.game('scene', 'journal');
+      await t.page.locator('[data-act="jtab"][data-v="species"]').click();
+      const read = (id) => t.page.evaluate((sid) => {
+        const li = document.querySelector(`#scene-journal .species li[data-sp="${sid}"]`);
+        const btn = li && li.querySelector('button.sp-card');
+        const panel = li && li.querySelector('.field-note');
+        const pr = panel ? panel.getBoundingClientRect() : null;
+        return {
+          tag: btn ? btn.tagName : null,
+          expanded: btn ? btn.getAttribute('aria-expanded') : null,
+          controls: btn ? btn.getAttribute('aria-controls') : null,
+          panelId: panel ? panel.id : null,
+          panelRole: panel ? panel.getAttribute('role') : null,
+          panelShown: !!pr && pr.height > 40 && !panel.hidden,
+          panelText: panel && !panel.hidden ? [...panel.querySelectorAll('dl > div')].map((d) => `${d.querySelector('dt').textContent} ${d.querySelector('dd').textContent}`).concat([...panel.querySelectorAll('.sm')].map((x) => x.textContent)).join(' | ') : '',
+          btnH: btn ? Math.round(btn.getBoundingClientRect().height) : 0,
+          focused: !!btn && document.activeElement === btn,
+          marked: !!li && li.dataset.w5s505 === '1',
+        };
+      }, id);
+
+      // Uncaught species stay non-interactive '???' cards with data breadcrumbs; caught ones are real buttons.
+      const census = await t.page.evaluate(() => {
+        const lis = [...document.querySelectorAll('#scene-journal .species li')];
+        return {
+          total: lis.length,
+          caughtButtons: lis.filter((li) => li.querySelector('button.sp-card[data-act="fieldNote"]')).length,
+          uncaughtButtons: lis.filter((li) => !li.classList.contains('got') && li.querySelector('button')).length,
+          uncaughtMystery: lis.filter((li) => !li.classList.contains('got') && /\?\?\?/.test(li.innerText)).length,
+        };
+      });
+      t.equal(census.caughtButtons, 2, 'both caught species render as Field Note buttons');
+      t.equal(census.uncaughtButtons, 0, 'uncaught species cards carry no button');
+      t.equal(census.uncaughtMystery, census.total - 2, 'every uncaught species keeps its ??? title');
+
+      let m = await read('largemouth');
+      t.equal([m.tag, m.expanded, m.controls, m.panelId, m.panelRole, m.panelShown], ['BUTTON', 'false', 'fn-largemouth', 'fn-largemouth', 'region', false], 'closed card: button with aria-expanded=false controls its hidden field-note region');
+      t.expect(m.btnH >= 44, `caught card button is a >=44px target (${m.btnH}px)`);
+
+      // Click opens it in place: same <li> node, focus stays on the button, Field-Guide Page Brush cue.
+      await t.page.evaluate(() => { document.querySelector('#scene-journal .species li[data-sp="largemouth"]').dataset.w5s505 = '1'; });
+      const brush0 = ((await t.state()).audio.uiCueCounts || {}).uiBrush || 0;
+      await t.page.locator('#scene-journal .species li[data-sp="largemouth"] button.sp-card').click();
+      m = await read('largemouth');
+      t.equal([m.expanded, m.panelShown, m.marked, m.focused], ['true', true, true, true], 'click opens the Field Note in place (same node, focus kept on the card)');
+      t.expect(/Your log 3 caught/.test(m.panelText), `Field Note shows the player's own log (${m.panelText})`);
+      t.expect(/Found in Lake Catherine, Lake Hamilton, Lake Ouachita, DeGray Lake/.test(m.panelText), `Found in lists every lake ABUNDANCE documents for largemouth (${m.panelText})`);
+      t.expect(/Where to look .*ft across the year/.test(m.panelText), `habitat and depth come from HABITAT (${m.panelText})`);
+      t.expect(/Season spawns ~62–70°F/.test(m.panelText), `season comes from SPECIES.spawn (${m.panelText})`);
+      t.expect(/Daily limit Counts toward 10 black bass/.test(m.panelText) && !/smallmouth/.test(m.panelText), `largemouth limit row from the statewide limits (${m.panelText})`);
+      t.expect(/Arkansas record 16 lb 4 oz .*Mallard Lake/.test(m.panelText), `state record row from STATE_RECORDS (${m.panelText})`);
+      t.expect(/game estimates/.test(m.panelText), 'Field Note labels the habitat model as game estimates');
+      const s = await t.state();
+      t.expect(((s.audio.uiCueCounts || {}).uiBrush || 0) > brush0, `opening a Field Note plays the Field-Guide Page Brush (uiBrush ${brush0} -> ${(s.audio.uiCueCounts || {}).uiBrush})`);
+      await t.checkLayout({ allowScrollY: true });
+      await t.shot('35c-w5-s5-05-journal-field-note');
+
+      // Keyboard: Enter opens the striper note, Space closes it; no limit row for a non-limited species.
+      await t.page.locator('#scene-journal .species li[data-sp="striper"] button.sp-card').focus();
+      await t.page.keyboard.press('Enter');
+      m = await read('striper');
+      t.equal([m.expanded, m.panelShown, m.focused], ['true', true, true], 'Enter opens the striper Field Note');
+      t.expect(/Arkansas record 64 lb 8 oz/.test(m.panelText) && !/Daily limit/.test(m.panelText), `striper shows its record and no bass/crappie limit row (${m.panelText})`);
+      await t.page.keyboard.press(' ');
+      m = await read('striper');
+      t.equal([m.expanded, m.panelShown], ['false', false], 'Space closes it again');
+
+      // Open state survives a tab round trip (patched panel, no full re-render).
+      await t.page.locator('[data-act="jtab"][data-v="records"]').click();
+      await t.page.locator('[data-act="jtab"][data-v="species"]').click();
+      m = await read('largemouth');
+      t.equal([m.expanded, m.panelShown], ['true', true], 'largemouth Field Note stays open after Records -> Species');
+      t.equal(await t.page.locator('#scene-journal .species li[data-sp="striper"] .field-note').isHidden(), true, 'closed striper note stays closed');
+      await t.page.locator('#scene-journal .species li[data-sp="largemouth"] button.sp-card').click();
+      t.equal((await read('largemouth')).expanded, 'false', 'second click closes it');
+    },
+  },
 ];

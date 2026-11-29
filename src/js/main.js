@@ -1435,7 +1435,7 @@ function playUiCue(a, ds = {}) {
       sfx.uiCeramic(); break;
     case 'lureMenu': case 'pickLure': case 'livewell':
       sfx.uiBrass(); break;
-    case 'jtab': case 'spotList': case 'pause': case 'closeModal':
+    case 'jtab': case 'fieldNote': case 'spotList': case 'pause': case 'closeModal':
       sfx.uiBrush(); break;
     case 'go':
       if (ds.to === 'journal' || ds.to === 'help' || ds.to === 'settings') sfx.uiBrush();
@@ -1564,6 +1564,7 @@ function doAct(a, ds = {}) {
     case 'buy': if (game.buy(ds.id)) { sfx.shopBuy(); ui.toast('Bought!'); } else sfx.uiDeny(); ui.patchShop(); break;
     case 'stock': if (ds.v === 'yes') sfx.shopBuy(); else sfx.uiCedar(); game.stock(ds.v === 'yes'); ui.closeModal(false); ui.renderScene(); ui.focusScene(); ui.toast(ds.v === 'yes' ? 'Thanks: more stripers for Lake Ouachita.' : 'You kept the money.'); break;
     case 'jtab': ui.UI.journalTab = ds.v; ui.patchJournal(); break;
+    case 'fieldNote': if (S.scene === 'journal' && ds.id) ui.toggleFieldNote(ds.id); break;
     case 'set': {
       const s = S.settings; const k = ds.k;
       if (ds.v == null) s[k] = !s[k]; else s[k] = k === 'textScale' ? +ds.v : ds.v;
