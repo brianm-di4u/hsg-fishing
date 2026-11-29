@@ -1461,4 +1461,57 @@ export const tests = [
       }
     },
   },
+  {
+    name: 'shop bank and Buy prices use tabular numerals (measured digit advances), display shop heading, serif Dock Note kept (W5-S2-04)',
+    async run(t) {
+      // #card h3 and .res h2 on --font-display, .bag li b and .res .big on tabular-nums are already guarded by the
+      // W2-S2-01 and W5-S4-02 tests. This adds .money and .shop-row .btn (WF-5 CONTRACT, Tabular Numerals) and
+      // measures the digits: an absolutely placed probe inside each element inherits its live cascade, and every digit
+      // string of the same length must advance the same width. Also logs the proportional-nums spread of that font.
+      const digitProbe = (sel) => t.page.evaluate((q) => [...document.querySelectorAll(q)].map((el) => {
+        const w = (txt, fvn) => {
+          const p = document.createElement('span');
+          p.style.cssText = 'position:absolute;left:0;top:0;white-space:nowrap;visibility:hidden;display:inline-block;' + (fvn ? `font-variant-numeric:${fvn};` : '');
+          p.textContent = txt;
+          el.appendChild(p);
+          const width = p.getBoundingClientRect().width;
+          p.remove();
+          return width;
+        };
+        const runs = ['1111111111', '0000000000', '8888888888', '4444444444'];
+        const live = runs.map((r) => w(r));
+        const prop = runs.map((r) => w(r, 'proportional-nums'));
+        const spread = (a) => Math.round((Math.max(...a) - Math.min(...a)) * 100) / 100;
+        return { text: el.textContent.trim(), fvn: getComputedStyle(el).fontVariantNumeric, font: getComputedStyle(el).fontFamily.split(',')[0], spread: spread(live), propSpread: spread(prop) };
+      }), sel);
+
+      await t.game('setState', { profile: { money: 1200, upgrades: { whetstone: false, reel: false } } });
+      await t.game('scene', 'shop');
+      await waitFor(t, (s) => s.scene === 'shop', 4000, 'shop scene');
+      const check = async (label) => {
+        const money = await digitProbe('#scene-shop .page-h .money');
+        const buys = await digitProbe('#scene-shop .shop-row .btn[data-act="buy"]');
+        t.equal(money.length, 1, `${label}: one bank readout in the shop header`);
+        t.expect(buys.length >= 4, `${label}: shop lists Buy price buttons (${buys.length})`);
+        const bad = [...money, ...buys].filter((m) => !/tabular-nums/.test(m.fvn) || m.spread > 0.5);
+        t.equal(bad, [], `${label}: .money and every .shop-row Buy button set tabular-nums and 10-digit runs of 1/0/8/4 advance within 0.5 px`);
+        t.log(`${label}: .money "${money[0]?.text}" ${money[0]?.font} spread ${money[0]?.spread}px (proportional ${money[0]?.propSpread}px); Buy ${buys[0]?.font} max spread ${Math.max(...buys.map((b) => b.spread))}px (proportional ${Math.max(...buys.map((b) => b.propSpread))}px)`);
+      };
+      await check('shop open');
+      // In-place buy patch (a11y test 5) swaps .money text and re-labels Buy buttons; numerals must stay tabular.
+      await t.page.locator('#scene-shop [data-act="buy"][data-id="whetstone"]').click();
+      const s = await waitFor(t, (q) => q.profile.upgrades.whetstone === true, 4000, 'whetstone bought');
+      t.expect(s.profile.money < 1200, `buy spent the bank (${s.profile.money})`);
+      await check('after buy');
+
+      const heads = await t.page.evaluate(() => ({ shopH2: getComputedStyle(document.querySelector('#scene-shop .page-h h2')).fontFamily }));
+      t.expect(/Bahnschrift|DIN|Roboto Condensed|Arial Narrow/i.test(heads.shopH2), `shop .page-h h2 on --font-display (${heads.shopH2})`);
+      await t.shot('36-w5-s2-04-shop-tabular');
+
+      // --font-serif stays the heritage accent on Dock Notes (CD-WF5-08 forbids banning it there).
+      await t.game('scene', 'title');
+      const note = await t.page.evaluate(() => { const n = document.querySelector('#scene-title .note'); return n ? getComputedStyle(n).fontFamily : null; });
+      t.expect(/Palatino|Book Antiqua|Georgia/i.test(note || ''), `title Dock Note keeps the --font-serif heritage accent (${note})`);
+    },
+  },
 ];
