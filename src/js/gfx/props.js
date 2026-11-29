@@ -1275,16 +1275,57 @@ export function makeSubmergedBubbles(max = 16) {
   return pts;
 }
 
-// Rain streaks or snowflakes in a box that follows the camera, animated entirely in the vertex shader.
-export function makePrecip(n = 1600) {
+// Rain streaks or snowflakes in a box that follows the camera, animated entirely in the vertex shader (W4-S3-04):
+// - a 2.5 m vertical cylinder around the camera stays clear, so no streak sweeps across the lens, the rod tip or the
+//   aim reticle (positions are seeded outside it, and the shader drops any streak that a snow sway carries inside);
+// - the rain streak slant follows weather.wind (mph) instead of one fixed 0.06 m lean;
+// - rain alpha is capped at 0.28 (storm 0.28, rain 0.196), snow keeps its flake read;
+// - placement uses a seeded PRNG, so every spot build lays the same streaks.
+// spot3d.js builds it lazily, only on the first rain/storm/snow frame of a spot.
+export const PRECIP_CLEAR_R = 2.5;
+export const RAIN_ALPHA_MAX = 0.28;
+const PRECIP_RAIN_LEN = 0.45, PRECIP_SNOW_LEN = 0.06, PRECIP_SNOW_LEAN = 0.04, PRECIP_SNOW_SWAY = 0.8;
+// horizontal lean per metre of streak: 0.04 in still air, about 0.17 at 6 mph, 0.35 at 14 mph
+export function precipSlant(windMph) { const w = Number.isFinite(+windMph) ? +windMph : 6; return Math.min(0.35, Math.max(0.04, 0.04 + 0.022 * w)); }
+export function makePrecip(n = 1600, seed = 40417) {
   const geo = new THREE.BufferGeometry(); const pos = new Float32Array(n * 2 * 3), end = new Float32Array(n * 2);
-  for (let i = 0; i < n; i++) { const x = (Math.random() - 0.5) * 50, y = Math.random() * 24, z = -Math.random() * 46 + 6; pos.set([x, y, z, x, y, z], i * 6); end[i * 2] = 0; end[i * 2 + 1] = 1; }
+  const rnd = makeDetRng(seed);
+  // seed rain columns outside the cylinder plus the longest rain lean (0.35 x 0.45 m), so a rain streak never needs culling
+  const r0 = PRECIP_CLEAR_R + 0.35 * PRECIP_RAIN_LEN + 0.02;
+  for (let i = 0; i < n; i++) {
+    let x, z;
+    do { x = (rnd() - 0.5) * 50; z = -rnd() * 46 + 6; } while (x * x + z * z < r0 * r0);
+    const y = rnd() * 24;
+    pos.set([x, y, z, x, y, z], i * 6); end[i * 2] = 0; end[i * 2 + 1] = 1;
+  }
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('endp', new THREE.BufferAttribute(end, 1));
-  const mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { time: { value: 0 }, snow: { value: 0 }, amount: { value: 1 }, light: { value: 1 } },
-    vertexShader: `attribute float endp; uniform float time, snow; varying float vA;
+  const mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false,
+    uniforms: { time: { value: 0 }, snow: { value: 0 }, amount: { value: 1 }, light: { value: 1 }, slant: { value: precipSlant(6) }, clearR: { value: PRECIP_CLEAR_R }, rainMax: { value: RAIN_ALPHA_MAX } },
+    vertexShader: `attribute float endp; uniform float time, snow, slant, clearR; varying float vA;
       void main(){ vec3 p = position; float sp = mix(14.0, 1.4, snow); float y = mod(p.y - time * sp, 24.0) - 4.0;
-        vec3 q = vec3(p.x + sin(time * 0.7 + p.z) * snow * 0.8, y, p.z); q.y += endp * mix(0.45, 0.06, snow); q.x += endp * mix(0.06, 0.04, snow);
-        vA = mix(0.35, 0.85, snow); gl_Position = projectionMatrix * modelViewMatrix * vec4(q, 1.0); }`,
-    fragmentShader: `uniform float amount, light; varying float vA; void main(){ gl_FragColor = vec4(vec3(0.86, 0.9, 0.95) * light, vA * amount); }` });
-  const seg = new THREE.LineSegments(geo, mat); seg.frustumCulled = false; seg.renderOrder = 7; return seg;
+        vec3 q = vec3(p.x + sin(time * 0.7 + p.z) * snow * ${PRECIP_SNOW_SWAY.toFixed(2)}, y, p.z);
+        float len = mix(${PRECIP_RAIN_LEN.toFixed(2)}, ${PRECIP_SNOW_LEN.toFixed(2)}, snow), lean = mix(slant * len, ${PRECIP_SNOW_LEAN.toFixed(2)}, snow);
+        float clear = step(clearR + abs(lean), length(q.xz));
+        q.y += endp * len * clear; q.x += endp * lean * clear;
+        vA = mix(0.28, 0.85, snow) * clear; gl_Position = projectionMatrix * modelViewMatrix * vec4(q, 1.0); }`,
+    fragmentShader: `uniform float amount, light, snow, rainMax; varying float vA; void main(){ gl_FragColor = vec4(vec3(0.86, 0.9, 0.95) * light, min(vA * amount, mix(rainMax, 1.0, snow))); }` });
+  const seg = new THREE.LineSegments(geo, mat); seg.frustumCulled = false; seg.renderOrder = 7;
+  // Measured read of the streaks this frame: runs the vertex shader's own placement over the real position buffer and
+  // the live uniforms, and reports the nearest drawn streak end to the camera axis (m), the culled count and the lean.
+  seg.userData.measure = () => {
+    const u = mat.uniforms, t = u.time.value, sn = u.snow.value;
+    const len = PRECIP_RAIN_LEN + (PRECIP_SNOW_LEN - PRECIP_RAIN_LEN) * sn;
+    const lean = u.slant.value * len + (PRECIP_SNOW_LEAN - u.slant.value * len) * sn;
+    let minR = Infinity, culled = 0, drawn = 0;
+    for (let i = 0; i < n; i++) {
+      const k = i * 6, qx = pos[k] + Math.sin(t * 0.7 + pos[k + 2]) * sn * PRECIP_SNOW_SWAY, qz = pos[k + 2];
+      const r = Math.hypot(qx, qz);
+      if (r < u.clearR.value + Math.abs(lean)) { culled++; continue; }
+      drawn++;
+      minR = Math.min(minR, r, Math.hypot(qx + lean, qz));
+    }
+    const a = Math.min((sn ? 0.85 : 0.28) * u.amount.value, sn ? 1 : u.rainMax.value);
+    return { n, drawn, culled, minR: drawn ? Math.round(minR * 1000) / 1000 : null, lean: Math.round(lean * 10000) / 10000, leanPerM: Math.round(lean / len * 10000) / 10000, alpha: Math.round(a * 1000) / 1000, snow: sn };
+  };
+  return seg;
 }

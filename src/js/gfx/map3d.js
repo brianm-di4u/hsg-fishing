@@ -203,7 +203,7 @@ export function mapDebug() {
     pos: M.camera.position.toArray().map(Math.round),
     base: M.base && { d: Math.round(M.base.d), off: [M.base.offX, M.base.offY] },
     box: M.box, p: projectMap(500, 300),
-    light: M.lastLight || null, boat3dVisible: !!M.boat.visible, wakeActive: !!M.wakeActive,
+    light: M.lastLight || null, boat3dVisible: !!M.boat.visible, wakeActive: !!M.wakeActive, wake: M.wake.measure ? M.wake.measure() : null,
     boatPlane: { k: Math.round((M.planeK || 0) * 1000) / 1000, pitch: Math.round(M.boat.rotation.z * 10000) / 10000, lift: Math.round(M.boat.position.y * 1000) / 1000 },
     perf: {
       segW: M.segW, segH: M.segH, terrainTris: M.segW * M.segH * 2,

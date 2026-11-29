@@ -74,7 +74,9 @@ function proceduralBoat(colors = {}) {
   return g;
 }
 
-// Foam wake ribbon: a strip that follows a list of world points with widening, fading width.
+// Foam wake ribbon: a strip that follows a list of world points with widening, fading width. The foam breakup is
+// smooth bilinear value noise (smoothstep-faded lattice, two octaves), not one flat hash per floor() cell, and the V opens
+// with sqrt(age): fast behind the transom, easing out downstream (W4-S3-04 / WF-4 CONTRACT §B.8).
 export function makeWake(maxPts = 64) {
   const geo = new THREE.BufferGeometry();
   const pos = new Float32Array(maxPts * 2 * 3), aux = new Float32Array(maxPts * 2 * 2);
@@ -86,28 +88,40 @@ export function makeWake(maxPts = 64) {
     vertexShader: `attribute vec2 aux; varying vec2 vA; void main(){ vA = aux; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: `uniform float time, light; varying vec2 vA;
       float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
+      float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), u.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), u.x), u.y); }
       void main(){ float age = vA.x, side = abs(vA.y * 2.0 - 1.0);
         float edge = smoothstep(1.0, 0.55, side) * (0.35 + 0.65 * smoothstep(0.2, 0.95, side));
-        float n = h2(floor(vec2(vA.y * 18.0, age * 40.0 - time * 3.0)));
+        vec2 np = vec2(vA.y * 7.0, age * 16.0 - time * 1.4);
+        float n = 0.65 * vnoise(np) + 0.35 * vnoise(np * 2.03 + vec2(5.2, 1.3));
         float a = edge * (1.0 - age) * (0.55 + 0.45 * n);
         gl_FragColor = vec4(vec3(0.92, 0.95, 0.96) * light, a * 0.85); }`,
   });
   const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = 2;
   const pts = [];
-  mesh.reset = () => { pts.length = 0; geo.setDrawRange(0, 0); };
+  mesh.reset = () => { pts.length = 0; geo.setDrawRange(0, 0); mesh.userData.n = 0; };
   // p: [x, z] world; dir: heading radians; w0/w1: start/end half-width; y: water height
   mesh.push = (x, z, t) => { pts.unshift({ x, z, t }); if (pts.length > maxPts) pts.pop(); };
   mesh.update = (now, life, w0, w1, y = 0.02) => {
     while (pts.length && now - pts[pts.length - 1].t > life) pts.pop();
-    const n = pts.length; if (n < 2) { geo.setDrawRange(0, 0); return; }
+    const n = pts.length; if (n < 2) { geo.setDrawRange(0, 0); mesh.userData.n = 0; return; }
     for (let i = 0; i < n; i++) {
       const p = pts[i], q = pts[Math.min(n - 1, i + 1)], r = pts[Math.max(0, i - 1)];
       let dx = r.x - q.x, dz = r.z - q.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
-      const age = Math.min(1, (now - p.t) / life), w = w0 + (w1 - w0) * age;
+      const age = Math.min(1, (now - p.t) / life), w = w0 + (w1 - w0) * Math.sqrt(age);
       pos.set([p.x - dz * w, y, p.z + dx * w, p.x + dz * w, y, p.z - dx * w], i * 6); aux.set([age, 0, age, 1], i * 4);
     }
     geo.attributes.position.needsUpdate = true; geo.attributes.aux.needsUpdate = true; geo.setDrawRange(0, (n - 1) * 6);
-    mat.uniforms.time.value = now;
+    mat.uniforms.time.value = now; mesh.userData.w0 = w0; mesh.userData.w1 = w1; mesh.userData.n = n;
+  };
+  // Measured V profile: each live ribbon point's age and half-width (m), read back from the position buffer.
+  mesh.measure = () => {
+    const n = mesh.userData.n || 0, out = [];
+    for (let i = 0; i < n && i < pts.length; i++) {
+      const k = i * 6, hw = Math.hypot(pos[k + 3] - pos[k], pos[k + 5] - pos[k + 2]) / 2;
+      out.push([Math.round(aux[i * 4] * 1000) / 1000, Math.round(hw * 1000) / 1000]);
+    }
+    return { w0: mesh.userData.w0 ?? null, w1: mesh.userData.w1 ?? null, pts: out, noise: /vnoise\(np\)/.test(mat.fragmentShader) && !/h2\(floor\(/.test(mat.fragmentShader) ? 'bilinear' : 'cell' };
   };
   return mesh;
 }

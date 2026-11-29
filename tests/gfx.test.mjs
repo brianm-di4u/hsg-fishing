@@ -2643,4 +2643,125 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'W4-S3-04: rain and snow streaks are built only on wet or snowy spots, keep a 2.5 m cylinder round the camera clear, lean with the wind and cap rain alpha at 0.28',
+    async run(t) {
+      await quick(t, { lake: 'ouachita', month: 1, hour: 11 * 60, weather: { sky: 'clear', wind: 2 }, seed: 41 });
+      await ready3d(t);
+      await fishAt(t, 'o-dam');
+      await t.waitFrames(3);
+      let s = await t.state();
+      let v = s.gfx.spot.vfx;
+      const tier = s.gfx.tier;
+      t.equal(v.precip, { allocated: false, segments: 0 }, 'a clear-sky spot allocates no rain or snow streaks');
+      t.equal(v.noReflAll, true, 'every VFX pool that exists is still kept out of the water reflection');
+      // the sky turns to rain on the same spot (same spot key): the streaks are built on the first wet frame
+      await t.game('setState', { day: { weather: { sky: 'rain', wind: 2 } } });
+      await t.waitFrames(3);
+      v = (await t.state()).gfx.spot.vfx;
+      const p2 = v.precip;
+      t.expect(p2.allocated && p2.segments === (tier === 'high' ? 1800 : 900) && p2.visible && p2.inNoRefl, `rain builds ${tier === 'high' ? 1800 : 900} streaks on its first frame, visible and outside the reflection pass (${JSON.stringify(p2)})`);
+      t.expect(p2.minR != null && p2.minR >= 2.5 && p2.culled === 0, `no rain streak end comes within 2.5 m of the camera axis (nearest ${p2.minR} m, culled ${p2.culled})`);
+      t.expect(Math.abs(p2.alpha - 0.196) < 0.002, `steady rain draws at alpha 0.196 (${p2.alpha})`);
+      varied(t, await t.shot('53g-w4-s3-04-rain-wind2', { wait: false }), 'rain at the dam, light wind');
+      // the lean follows weather.wind: still air, 6 mph and 14 mph
+      const lean = {};
+      for (const w of [0, 6, 14]) {
+        await t.game('setState', { day: { weather: { sky: 'storm', wind: w } } });
+        await t.waitFrames(2);
+        const p = (await t.state()).gfx.spot.vfx.precip;
+        lean[w] = p.leanPerM;
+        t.expect(p.alpha <= 0.28 + 1e-9 && p.alpha >= 0.279, `storm rain alpha is capped at 0.28 (${p.alpha}, wind ${w} mph)`);
+        t.expect(p.minR >= 2.5 && p.culled === 0, `wind ${w} mph: the leaning streaks stay outside the 2.5 m cylinder (nearest ${p.minR} m)`);
+      }
+      t.expect(lean[0] < lean[6] && lean[6] < lean[14], `the streak lean grows with the wind (${JSON.stringify(lean)} m per m of streak)`);
+      t.expect(Math.abs(lean[0] - 0.04) < 1e-3 && Math.abs(lean[6] - 0.172) < 1e-3 && Math.abs(lean[14] - 0.348) < 1e-3, `lean is 0.04 in still air, 0.172 at 6 mph, 0.348 at 14 mph (${JSON.stringify(lean)})`);
+      varied(t, await t.shot('53h-w4-s3-04-storm-wind14', { wait: false }), 'storm at the dam, 14 mph wind');
+      // snow sways sideways; flakes that sway into the cylinder are dropped by the shader for that frame
+      await t.game('setState', { day: { weather: { sky: 'snow', wind: 4 } } });
+      for (let i = 0; i < 3; i++) {
+        await t.waitFrames(7);
+        const p = (await t.state()).gfx.spot.vfx.precip;
+        t.expect(p.snow === 1 && p.minR >= 2.5, `snow frame ${i}: no drawn flake within 2.5 m of the camera axis (nearest ${p.minR} m, culled ${p.culled})`);
+      }
+      // reduced motion hides the streaks but keeps the one allocation
+      await t.game('setState', { settings: { motion: 'reduced' } });
+      await t.waitFrames(2);
+      v = (await t.state()).gfx.spot.vfx;
+      t.equal([v.precip.allocated, v.precip.visible], [true, false], 'reduced motion hides the streaks without dropping them');
+      await t.game('setState', { settings: { motion: 'auto' }, day: { weather: { sky: 'clear' } } });
+      await t.waitFrames(2);
+      t.equal((await t.state()).gfx.spot.vfx.precip.visible, false, 'the streaks hide again when the sky clears');
+    },
+  },
+  {
+    name: 'W4-S3-04: fight surface ripples run on frame time (one per 0.35 s holding, 0.18 s surging), the same count at 30, 60 and 144 fps',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' }, settings: { motion: 'full' }, seed: 43 });
+      await ready3d(t);
+      await fishAt(t, 'h-channel');
+      await castTo(t, 0.5, 0.42);
+      await t.game('pause');
+      await t.game('act', 'forceBite', 'largemouth', 4.2);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { tension: 0.55, dist: 36, x: 0.48, y: 0.44, heading: 1, stamina: 0.85, jump: 0, jumpWindup: 0, surge: 0, surgeWindup: 0, surgeT: 99, jumpT: 99 } } });
+      await t.waitFrames(2);
+      await t.game('act', 'animAt', 0); // the loop renders with dt 0, so only the frames below move the ripple clock
+      await t.waitFrames(2);
+      // render `secs` of fight at `hz` frames per second inside the page, and count the ripples it laid
+      const ripplesOver = (hz, secs) => t.page.evaluate(([h, sec]) => {
+        const g = window.__game, a = g.getState().gfx.spot.vfx.fightRipples, n = Math.round(h * sec);
+        for (let i = 0; i < n; i++) g.act('renderDt', 1 / h);
+        const v = g.getState().gfx.spot.vfx;
+        return { n: v.fightRipples - a, period: v.fightRipPeriod, frames: n };
+      }, [hz, secs]);
+      // every frame here is a full 3D render, so the windows are short: 2.1 s at 30 and 60 fps (6 ripples), 0.7 s at 144 fps (2)
+      const calm = { 30: await ripplesOver(30, 2.1), 60: await ripplesOver(60, 2.1), 144: await ripplesOver(144, 0.7) };
+      for (const hz of [30, 60]) t.expect(calm[hz].n >= 5 && calm[hz].n <= 7, `holding fish: ${calm[hz].n} ripples in 2.1 s at ${hz} fps (6 at one per 0.35 s)`);
+      t.expect(calm[144].n >= 1 && calm[144].n <= 3, `holding fish: ${calm[144].n} ripples in 0.7 s at 144 fps (2 at one per 0.35 s)`);
+      t.expect(Math.abs(calm[30].n - calm[60].n) <= 1, `the ripple count does not depend on frame rate (${calm[30].n} at 30 fps, ${calm[60].n} at 60 fps over the same 2.1 s)`);
+      t.equal(calm[60].period, 0.35, 'the holding ripple period is 0.35 s');
+      await t.game('setState', { fish: { fight: { surge: 9 } } });
+      const surge = { 30: await ripplesOver(30, 1.08), 60: await ripplesOver(60, 1.08) };
+      for (const hz of [30, 60]) t.expect(surge[hz].n >= 5 && surge[hz].n <= 7, `surging fish: ${surge[hz].n} ripples in 1.08 s at ${hz} fps (6 at one per 0.18 s)`);
+      t.equal(surge[60].period, 0.18, 'the surge ripple period is 0.18 s');
+      // a stalled 250 ms frame lays at most 2 ripples, never a burst
+      const stall = await ripplesOver(4, 0.25);
+      t.expect(stall.n >= 1 && stall.n <= 2, `one 0.25 s frame lays ${stall.n} ripple(s)`);
+      t.equal((await t.state()).fish.phase, 'fight', 'still fighting');
+      await t.game('act', 'animAt', null);
+      await t.game('resume');
+    },
+  },
+  {
+    name: 'W4-S3-04: the 3D map wake opens with sqrt(age) and its foam breaks up with smooth bilinear noise',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 45 });
+      await ready3d(t);
+      await t.game('pause');
+      await t.game('act', 'animAt', 0);
+      await t.waitFrames(2);
+      // start the run and drive it in one synchronous page step: each pass ticks the run 1/30 s and renders one 1/30 s
+      // frame, so the ribbon gets exactly one point per frame at a new boat position, whatever the machine's frame rate
+      const wk = await t.page.evaluate(() => {
+        const g = window.__game;
+        if (!g.act('runTo', 'h-garvan')) return null;
+        for (let i = 0; i < 55 && g.getState().day.run; i++) { g.step(2); g.act('renderDt', 1 / 30); }
+        return g.getState().gfx.dbg.wake;
+      });
+      t.expect(!!wk && wk.pts.length >= 8, `the wake ribbon has live points (${wk && wk.pts.length})`);
+      t.equal([wk.w0, wk.w1], [2.5, 11], 'the map wake runs from 2.5 m to 11 m half-width');
+      const mid = wk.pts.filter(([age]) => age > 0.04 && age < 0.96);
+      t.expect(mid.length >= 5, `enough ribbon points along the V (${mid.length})`);
+      const err = Math.max(...mid.map(([age, hw]) => Math.abs((hw - wk.w0) / (wk.w1 - wk.w0) - Math.sqrt(age))));
+      t.expect(err < 0.01, `every ribbon point opens by sqrt(age) of the full widening (worst error ${err.toFixed(4)})`);
+      const early = mid.filter(([age]) => age < 0.3);
+      if (early.length) t.expect(early.every(([age, hw]) => (hw - wk.w0) / (wk.w1 - wk.w0) > age + 0.15), `young wake is already wide behind the transom (${JSON.stringify(early.slice(0, 3))})`);
+      t.equal(wk.noise, 'bilinear', 'wake foam uses smooth bilinear value noise, not one hash per floor() cell');
+      varied(t, await t.shot('50f-w4-s3-04-wake', { wait: false }), 'boat run wake on the 3D map');
+      await t.game('act', 'animAt', null);
+      await t.game('resume');
+      await t.game('act', 'finishAnim');
+    },
+  },
 ];
