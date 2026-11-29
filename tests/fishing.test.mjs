@@ -2302,4 +2302,85 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'a lost fish names its measured trigger and a tip; the tip clears on the next cast (W6-S3-05)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 37 });
+      await fishAt(t, 'h-hump');
+      await t.game('pause');
+      const tipOf = (s) => s.derived.status || '';
+      // 1. Reeling through a surge: a 1.35 tension line snaps on the first tick (break 1.0 on the base rig, +0.15 instant break)
+      await hookFish(t, 'largemouth', 6);
+      await t.game('act', 'reel', true);
+      await t.game('setState', { fish: { fight: { surge: 0.8, surgeMul: 1.8, surgeT: 99, jumpT: 99, jump: 0, jumpWindup: 0, tension: 1.35, overT: 0, dist: 40 } } });
+      await t.game('step', 3);
+      let s = await t.state();
+      let L = s.fish.lost || {};
+      t.equal([s.fish.phase, L.why, L.trigger, L.reeling], ['lost', 'snap', 'surge', true], `reeling through a surge reports a surge snap (${JSON.stringify(L)})`);
+      t.expect(L.linePct > 115 && L.linePct <= 141, `snap reports the measured line load as % of break, between the 1.15 instant break and the 1.4 reel cap (${L.linePct}%)`);
+      t.expect(Math.abs(L.distFt - 40) <= 2, `loss report carries line out in ft (${L.distFt})`);
+      t.expect(tipOf(s).includes(`Snap at ${L.linePct}% of break`) && /reeled through its run/.test(tipOf(s)) && /Ease off when it surges/.test(tipOf(s)), `status names the surge and the fix (${tipOf(s)})`);
+      const surgeTip = tipOf(s);
+      t.log(`surge snap: ${JSON.stringify(L)} | ${surgeTip}`);
+      await t.shot('w6-s3-05-loss-tip', { wait: false });
+      // the tip stays up through the lost beat and back in aim (it never blocks input)
+      await t.game('step', 40);
+      s = await t.state();
+      t.equal([s.fish.phase, tipOf(s)], ['lost', surgeTip], 'tip holds through the lost beat');
+      await t.game('step', 60);
+      s = await t.state();
+      t.equal([s.fish.phase, tipOf(s)], ['aim', surgeTip], 'tip still readable back in aim, about 1.7 s after the loss');
+      // casting again retires it
+      await castTo(t);
+      await t.game('step', 2);
+      s = await t.state();
+      t.expect(s.fish.phase !== 'aim' && tipOf(s) !== surgeTip && s.fish.msg !== surgeTip, `the next cast clears the loss tip (${s.fish.phase}: ${tipOf(s)})`);
+      await t.game('setState', { fish: { phase: 'aim', lureP: null, bite: null, fight: null } });
+
+      // 2. Holding DANGER without a surge, reel up: a tension snap, not a surge
+      await hookFish(t, 'largemouth', 6);
+      await t.game('act', 'reel', false);
+      await t.game('setState', { fish: { fight: { surge: 0, surgeWindup: 0, surgeT: 99, jumpT: 99, jump: 0, jumpWindup: 0, tension: 1.35, overT: 0, dist: 40 } } });
+      await t.game('step', 3);
+      s = await t.state(); L = s.fish.lost || {};
+      t.equal([s.fish.phase, L.why, L.trigger, L.reeling], ['lost', 'snap', 'tension', false], `a snap with no surge reports held tension (${JSON.stringify(L)})`);
+      t.expect(tipOf(s).includes(`Snap at ${L.linePct}% of break`) && /DANGER/.test(tipOf(s)), `status names DANGER and the % of break (${tipOf(s)})`);
+      t.log(`tension snap: ${JSON.stringify(L)} | ${tipOf(s)}`);
+      await t.game('step', 100);
+
+      // 3. A tired fish on a slack line: thrown after the measured slack time (1.8 s limit on the base rig)
+      await hookFish(t, 'largemouth', 2);
+      await t.game('setState', { fish: { fight: { stamina: 0.02, surgeT: 99, jumpT: 99, dist: 40 } } });
+      await t.game('act', 'reel', false);
+      let slackLost = null;
+      for (let i = 0; i < 30 && !slackLost; i++) { await t.game('step', 10); const q = await t.state(); if (q.fish.phase !== 'fight') slackLost = q; }
+      s = slackLost || (await t.state()); L = s.fish.lost || {};
+      t.equal([s.fish.phase, L.why, L.trigger], ['lost', 'thrown', 'slack'], `slack line reports a slack throw (${JSON.stringify(L)})`);
+      t.expect(L.slackSec >= 1.75 && L.slackSec <= 2.1, `slack throw reports the measured slack time (${L.slackSec} s)`);
+      t.log(`slack throw: ${JSON.stringify(L)} | ${tipOf(s)}`);
+      t.expect(tipOf(s).includes(`Slack for ${Number(L.slackSec).toFixed(1)} s`) && /Reel when the gauge says SLACK/.test(tipOf(s)), `status names the slack time and the fix (${tipOf(s)})`);
+      await t.game('step', 100);
+
+      // 4. A slack leap: thrown at the apex check, reported as a jump-slack throw
+      await hookFish(t, 'largemouth', 2);
+      await t.game('setState', { fish: { fight: { jump: 0.7, jumpDur: 0.7, jumpT: 99, surgeT: 99, stamina: 0.03, tension: 0.05, dist: 40 } } });
+      await t.game('act', 'reel', false);
+      await t.game('step', 30);
+      s = await t.state(); L = s.fish.lost || {};
+      t.equal([s.fish.phase, L.why, L.trigger], ['lost', 'thrown', 'jumpSlack'], `a slack leap reports a jump-slack throw (${JSON.stringify(L)})`);
+      t.expect(/as it leapt/.test(tipOf(s)) && /Keep it tight before it jumps/.test(tipOf(s)), `status names the leap and the fix (${tipOf(s)})`);
+      await t.game('step', 100);
+
+      // 5. Spooled: the run took all 190 ft
+      await hookFish(t, 'muskie', 34);
+      await t.game('setState', { fish: { fight: { dist: 175, stamina: 1, heading: 1, surge: 4.5, surgeMul: 1.8, surgeT: 99, jumpT: 99 } } });
+      await t.game('act', 'reel', false);
+      await t.game('act', 'rod', 0);
+      for (let i = 0; i < 60; i++) { await t.game('step', 6); s = await t.state(); if (s.fish.phase !== 'fight') break; }
+      L = s.fish.lost || {};
+      t.equal([s.fish.phase, L.why, L.trigger, L.distFt], ['lost', 'spooled', 'run', 190], `spool-out reports the run and 190 ft (${JSON.stringify(L)})`);
+      t.expect(/ran out all 190 ft/.test(tipOf(s)) && /Steer against it/.test(tipOf(s)), `status names the spool-out and the fix (${tipOf(s)})`);
+      await t.game('resume');
+    },
+  },
 ];

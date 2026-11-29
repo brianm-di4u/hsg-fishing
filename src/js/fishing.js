@@ -24,6 +24,7 @@ export const TWITCH_CD = 0.45;
 export const SNAG_WIN = 0.90;
 export const SNAG_ASSIST_T = 0.18;
 export const SNAG_MISS_WAIT = 0.40;
+export const LOSS_MSG_SEC = 4.0; // a lost-fish tip stays readable; it never blocks input and clears once the next cast leaves aim
 export const ROD_DEADZONE = 0.08;
 export const ROD_TAU_ATTACK = 0.045;
 export const ROD_TAU_RELEASE = 0.065;
@@ -265,6 +266,7 @@ export function cast(x, y, acc = 1) {
 export function tickFish(dt) {
   const S = G.S, F = S.fish; if (!F || S.scene !== 'fish') return;
   F.t += dt;
+  if (F.lossMsg && F.phase !== 'lost' && F.phase !== 'aim') { F.msg = null; F.msgT = 0; F.lossMsg = false; } // casting again (or any new fish) retires the last loss tip
   if (F.msgT > 0) { F.msgT -= dt; if (F.msgT <= 0) F.msg = null; }
   if (F.beat) { F.beat.t -= dt; if (F.beat.t <= 0) F.beat = null; }
   if (F.twitchCd > 0) F.twitchCd = Math.max(0, F.twitchCd - dt);
@@ -348,7 +350,7 @@ export function tickFish(dt) {
   }
 }
 
-function say(text, sec = 1.4) { const F = G.S.fish; F.msg = text; F.msgT = sec; bus.emit('say', text); }
+function say(text, sec = 1.4) { const F = G.S.fish; F.msg = text; F.msgT = sec; F.lossMsg = false; bus.emit('say', text); }
 // A skill beat never replaces an urgent cue: main.js shows it only in place of the generic retrieve or fight hint.
 function beat(kind, data) { const F = G.S.fish; F.beat = { kind, t: BEAT_SEC, ...data }; bus.emit('beat', F.beat); }
 
@@ -794,11 +796,11 @@ function fight(dt) {
   const r = f.dist / FT;
   f.x = BOAT.x + Math.cos(f.ang) * r; f.y = BOAT.y + Math.sin(f.ang) * r;
   // break-offs
-  const snapAt = (assist ? 1.2 : 1.0) + (up.reel ? 0.08 : 0) + (up.carbonReel ? 0.04 : 0);
+  const { snapAt, slackMax } = lineLimits();
   if (f.tension > snapAt) f.overT += dt; else f.overT = Math.max(0, f.overT - dt);
   if (f.tension > snapAt + 0.15 || f.overT > 0.45) return lose('snap');
   if (f.tension < 0.15 && f.dist > 6) f.slackT += dt; else f.slackT = Math.max(0, f.slackT - dt * 0.5);
-  if (f.slackT > (assist ? 3 : 1.8) + (up.reel ? 0.4 : 0) + (up.carbonReel ? 0.3 : 0)) return lose('thrown');
+  if (f.slackT > slackMax) return lose('thrown');
   const apexT = (f.jumpDur || 0.7) * 0.5;
   if (jumping && f.jump < apexT && !f.jumpChecked) {
     f.jumpChecked = true;
@@ -811,12 +813,50 @@ function fight(dt) {
   if (f.dist <= 4) land();
 }
 
+// Where the line breaks (gauge tension) and how long it may stay slack (s) on this rig and setting.
+function lineLimits() {
+  const S = G.S, up = S.profile.upgrades, assist = S.settings.assist;
+  return {
+    snapAt: (assist ? 1.2 : 1.0) + (up.reel ? 0.08 : 0) + (up.carbonReel ? 0.04 : 0),
+    slackMax: (assist ? 3 : 1.8) + (up.reel ? 0.4 : 0) + (up.carbonReel ? 0.3 : 0),
+  };
+}
+
+// W6-S3-05: a lost fish says what broke it, measured at the moment it broke, and the one move that would have saved it.
+// trigger: surge (reeled through a run), jump, tension (held in DANGER), slack, jumpSlack, run (spooled).
+export function lossReport(why, f, reeling) {
+  const { snapAt } = lineLimits();
+  const linePct = Math.round((f.tension / snapAt) * 100);
+  const slackSec = Math.round((f.slackT || 0) * 10) / 10;
+  const surge = f.surge > 0 || f.surgeWindup > 0;
+  const jump = f.jump > 0;
+  let trigger, text;
+  if (why === 'snap') {
+    trigger = reeling && surge ? 'surge' : jump ? 'jump' : 'tension';
+    text = trigger === 'surge' ? `Snap at ${linePct}% of break: you reeled through its run. Ease off when it surges.`
+      : trigger === 'jump' ? `Snap at ${linePct}% of break on the jump. Ease off when it leaps.`
+      : `Snap at ${linePct}% of break: the line sat in DANGER. Let go of the reel sooner.`;
+  } else if (why === 'thrown') {
+    trigger = jump ? 'jumpSlack' : 'slack';
+    text = jump ? 'Slack line as it leapt: it threw the hook. Keep it tight before it jumps.'
+      : `Slack for ${slackSec.toFixed(1)} s: it threw the hook. Reel when the gauge says SLACK.`;
+  } else if (why === 'pulled') {
+    trigger = 'jump';
+    text = `It pulled the hook mid-jump at ${linePct}% of break. Ease off when it leaps.`;
+  } else {
+    trigger = 'run';
+    text = `Spooled! It ran out all ${SPOOL_MAX} ft of line. Steer against it when line runs low.`;
+  }
+  return { trigger, text, linePct, slackSec, distFt: Math.round(f.dist), reeling: !!reeling };
+}
+
 function lose(why) {
   const S = G.S, F = S.fish, f = F.fight;
+  const rep = lossReport(why, f, F.reel);
   F.phase = 'lost'; F.waitT = 1.4; F.lostT = 0; F.hookHoldT = 0; F.flightBuf = 0; F.reel = false; F.rod = 0;
-  const txt = { snap: 'Snap! Too much tension broke the line.', thrown: 'Slack line: it threw the hook.', pulled: 'It jumped and pulled the hook. Ease off when it jumps.', spooled: 'Spooled! It ran out all 190 ft of line.' }[why];
-  say(txt, 2);
-  F.lost = { why, sp: f.sp };
+  say(rep.text, LOSS_MSG_SEC);
+  F.lossMsg = true; // the tip stays up through recovery and aim, and clears on the next cast
+  F.lost = { why, sp: f.sp, trigger: rep.trigger, linePct: rep.linePct, slackSec: rep.slackSec, distFt: rep.distFt, reeling: rep.reeling, tip: rep.text };
   endCast(2, 'lost');
   const sp = S.day.spots[F.spot]; if (sp) sp.pressure += 0.08;
   bus.emit('lost', why);
