@@ -460,6 +460,8 @@ body:not(.scene-fish) .btn-uw { display: none; }
 .res .res-s1 { animation: catch-rise var(--t-ceremony) var(--ease-sheet) 70ms both; }
 .res .res-s2 { animation: catch-rise var(--t-ceremony) var(--ease-sheet) 130ms both; }
 .res .sm { color: #C3D3DF; }
+.res .res-shift { margin: 4px 0; font-size: 0.92em; color: #C3D3DF; }
+.res .res-shift b { color: #F6F3EC; }
 .res .banner { background: rgba(26, 55, 80, 0.92); color: #F6F3EC; }
 .res .banner.win { border-left-color: #5FD38A; }
 .res .card, .res .note { color: var(--text); }

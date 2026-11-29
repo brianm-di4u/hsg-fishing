@@ -1056,6 +1056,15 @@ export function patchWeighin(instant = false) {
   }
 }
 
+// One-line preview of what changes in each chapter this clear opens (W2-S4-04). Ch. 1 also opens the DeGray side trip
+// (game.js finishEvent). The lines come from CHAPTERS[].shift, which only restates facts the chapter blurbs already give.
+function shiftHTML(ch, o) {
+  if (!o.passed || !o.next) return '';
+  const ids = ch.id === 'ch1' ? [o.next, 'side'] : [o.next];
+  return ids.map((id) => CHAPTERS.find((c) => c.id === id)).filter((c) => c && c.shift)
+    .map((c) => `<p class="res-shift res-s2" data-ch="${c.id}"><b>${c.side ? 'Side trip' : 'What changes'}:</b> ${esc(c.shift)}</p>`).join('');
+}
+
 R.results = () => {
   const S = G.S, E = S.event, o = E.outcome || {}, T = TIERS[E.tier], P = S.profile;
   const ch = CHAPTERS.find((c) => c.id === E.chapter);
@@ -1070,7 +1079,7 @@ R.results = () => {
     head = o.champion ? 'Champion!' : `${ord(o.rank)} of ${o.of}`;
     body = `<p class="big res-s1">${E.kind === 'campaign' ? `Payout ${fmtMoney(o.payout)}${o.bigPot ? ` + big-fish pot ${fmtMoney(o.bigPot)}` : ''}` : `Payout would be ${fmtMoney(o.payout)}`}</p>`;
     if (ch && !o.champion) {
-      if (o.passed) body += `<p class="banner win res-s2">${ch.gate ? `${esc(ch.gate)} is open: on to ${esc(LAKES[CHAPTERS.find((c) => c.id === o.next).lake].name)}.` : o.next ? `Qualified: ${esc(CHAPTERS.find((c) => c.id === o.next).event)} is next.` : 'Cleared!'}</p>`;
+      if (o.passed) body += `<p class="banner win res-s2">${ch.gate ? `${esc(ch.gate)} is open: on to ${esc(LAKES[CHAPTERS.find((c) => c.id === o.next).lake].name)}.` : o.next ? `Qualified: ${esc(CHAPTERS.find((c) => c.id === o.next).event)} is next.` : 'Cleared!'}</p>${shiftHTML(ch, o)}`;
       else body += `<p class="banner res-s2">You needed top ${ch.need}. Try the event again with a new day on the water.</p>`;
     }
     if (o.champion) body += `<div class="trophy res-trophy" aria-hidden="true">${CHAMPION_CUP_SVG}</div><p class="banner win res-s2">You won the Ouachita Classic Championship. The whole river chain, from Remmel Dam to Blakely Mountain, is yours.</p>`;

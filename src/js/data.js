@@ -414,13 +414,17 @@ export const CHAPTERS = [
   { id: 'ch1', lake: 'catherine', month: 3, tier: 'club', event: 'Remmel Rally Weeknight Club', need: 5, gate: 'Carpenter Dam', gateYear: 1931,
     blurb: 'A Thursday-evening pairs event below Carpenter Dam. Five bass per team. Finish in the top 5 to run upriver through Carpenter Dam to Lake Hamilton.' },
   { id: 'ch2', lake: 'hamilton', month: 5, tier: 'regional', event: 'Spa City Regional, Event 1', need: 10, gate: null,
-    blurb: 'A one-day individual event in May, when post-spawn females slide onto brush. Top 10 qualifies for the two-day finale.' },
+    blurb: 'A one-day individual event in May, when post-spawn females slide onto brush. Top 10 qualifies for the two-day finale.',
+    shift: 'Solo in May on Hamilton: post-spawn females slide onto brush.' },
   { id: 'ch3', lake: 'hamilton', month: 9, tier: 'finale', event: 'Spa City Regional Finale', need: 5, gate: 'Blakely Mountain Dam', gateYear: 1953,
-    blurb: 'Two days, ten fish. Top 5 earns a berth above Blakely Mountain Dam on Lake Ouachita.' },
+    blurb: 'Two days, ten fish. Top 5 earns a berth above Blakely Mountain Dam on Lake Ouachita.',
+    shift: 'Two September days, ten fish: weights from both days add up.' },
   { id: 'ch4', lake: 'ouachita', month: 10, tier: 'championship', event: 'Ouachita Classic Championship', need: 1, gate: null,
-    blurb: 'Two days on deep, clear Lake Ouachita. Slow down, find the brush, and win it all.' },
+    blurb: 'Two days on deep, clear Lake Ouachita. Slow down, find the brush, and win it all.',
+    shift: 'Deep, clear Ouachita in October: slow down and find the brush.' },
   { id: 'side', lake: 'degray', month: 1, tier: 'derby', event: 'DeGray Eagle Weekend Derby', need: 3, gate: null, side: true,
-    blurb: 'A side trip down the Caddo: one fish wins. Follow circling eagles for winter hybrid striped bass, or hunt stocked northern pike and muskellunge in the timber coves. Any game fish counts (no catfish, bream or rough fish).' },
+    blurb: 'A side trip down the Caddo: one fish wins. Follow circling eagles for winter hybrid striped bass, or hunt stocked northern pike and muskellunge in the timber coves. Any game fish counts (no catfish, bream or rough fish).',
+    shift: 'January on DeGray: one fish wins; follow the eagles to hybrids.' },
 ];
 
 // Fictional anglers. Hometowns are corpus places. Never real tournament anglers (tests check a banned list).

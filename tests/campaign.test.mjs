@@ -523,4 +523,77 @@ export const tests = [
       t.equal([s.profile.money, s.profile.upgrades.whetstone, s.profile.upgrades.reel, s.profile.upgrades.proMotor, s.profile.upgrades.endow1], [1200, true, true, false, false], 'legacy v1 save upgrades losslessly with prior unlocks intact (CD-WF0-05)');
     },
   },
+  {
+    name: 'chapter-clear Results preview each opened chapter in one measured line (W2-S4-04)',
+    async run(t) {
+      // Measures the rendered callouts after the Results stagger has finished: text, order (right under the clear
+      // banner), and line boxes counted from the text's own client rects (distinct line tops), not from a flag.
+      const read = async () => {
+        await waitFor(t, (q) => q.scene === 'results', 3000, 'results open');
+        await t.page.waitForFunction(() => document.getElementById('scene-results').getAnimations({ subtree: true }).every((a) => a.playState === 'finished'), null, { timeout: 3000 });
+        return t.page.evaluate(() => [...document.querySelectorAll('#scene-results .res-shift')].map((el) => {
+          const rg = document.createRange(); rg.selectNodeContents(el);
+          const tops = new Set([...rg.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)));
+          const box = el.getBoundingClientRect(), page = el.closest('.page.res').getBoundingClientRect();
+          // fill: widest text line over the paragraph's content width, logged to show how far the copy is from wrapping.
+          const span = {};
+          for (const r of [...rg.getClientRects()].filter((q) => q.width > 0)) {
+            const k = Math.round(r.top), s = span[k] || (span[k] = [r.left, r.right]);
+            s[0] = Math.min(s[0], r.left); s[1] = Math.max(s[1], r.right);
+          }
+          const fill = Math.max(...Object.values(span).map(([l, rt]) => rt - l)) / el.clientWidth;
+          let prev = el.previousElementSibling; while (prev && prev.classList.contains('res-shift')) prev = prev.previousElementSibling;
+          return { ch: el.dataset.ch, text: el.textContent, lines: tops.size, fill: Math.round(fill * 100) / 100, inside: box.left >= page.left - 0.5 && box.right <= page.right + 0.5,
+            afterBanner: !!(prev && prev.matches('.banner.win')), visible: getComputedStyle(el).visibility === 'visible' && +getComputedStyle(el).opacity === 1 && box.height > 0 };
+        }));
+      };
+      const SHIFT = {
+        ch2: 'What changes: Solo in May on Hamilton: post-spawn females slide onto brush.',
+        side: 'Side trip: January on DeGray: one fish wins; follow the eagles to hybrids.',
+        ch3: 'What changes: Two September days, ten fish: weights from both days add up.',
+        ch4: 'What changes: Deep, clear Ouachita in October: slow down and find the brush.',
+      };
+      const maxLines = t.viewport === 'mobile' ? 2 : 1;
+      const check = (rows, ids, label) => {
+        t.equal(rows.map((r) => r.ch), ids, `${label}: one callout per opened chapter (${ids.join(', ')})`);
+        for (const r of rows) {
+          t.log(`${label}: ${r.ch} ${r.lines} line(s), widest line fills ${r.fill} of the width`);
+          t.equal(r.text, SHIFT[r.ch], `${label}: ${r.ch} callout text`);
+          t.expect(r.lines >= 1 && r.lines <= maxLines, `${label}: ${r.ch} callout measures ${r.lines} line(s) (max ${maxLines} at ${t.viewport})`);
+          t.expect(r.afterBanner && r.inside && r.visible, `${label}: ${r.ch} callout is visible, inside the card, right under the clear banner (${JSON.stringify(r)})`);
+        }
+      };
+
+      // Ch. 1 clear opens Lake Hamilton and the DeGray side trip.
+      await t.game('setState', { profile: { campaign: { unlocked: ['ch1'] } } });
+      let s = await playChapter(t, 'ch1', [4, 4, 4, 4, 4]);
+      t.expect(s.event.outcome.passed && s.event.outcome.next === 'ch2', `Ch. 1 passed (rank ${s.event.outcome.rank})`);
+      check(await read(), ['ch2', 'side'], 'Ch. 1 clear');
+      t.expect(/Carpenter Dam is open: on to Lake Hamilton\./.test(await t.page.locator('#scene-results .banner.win').innerText()), 'gate banner itself unchanged');
+      await t.shot('31d-w2-s4-04-ch1-shift');
+
+      // Ch. 2 clear opens the two-day finale.
+      s = await playChapter(t, 'ch2', [5, 5, 5, 5, 5]);
+      t.expect(s.event.outcome.passed && s.event.outcome.next === 'ch3', `Ch. 2 passed (rank ${s.event.outcome.rank})`);
+      check(await read(), ['ch3'], 'Ch. 2 clear');
+
+      // Ch. 3 clear opens Lake Ouachita (stocking already chosen, so no striper-fund modal covers Results).
+      await t.game('setState', { profile: { stocking: false } });
+      s = await playChapter(t, 'ch3', [5, 5, 5, 5, 5]);
+      t.expect(s.event.outcome.passed && s.event.outcome.next === 'ch4', `Ch. 3 passed (rank ${s.event.outcome.rank})`);
+      check(await read(), ['ch4'], 'Ch. 3 clear');
+      await t.shot('31e-w2-s4-04-ch3-shift');
+
+      // No callout on a missed cut, on the championship win or on the side trip.
+      s = await playChapter(t, 'ch1', [], { seed: 9 });
+      t.equal(s.event.outcome.passed, false, 'empty bag misses the Ch. 1 cut');
+      t.equal((await read()).length, 0, 'missed cut: no preview callout');
+      s = await playChapter(t, 'ch4', [7, 7, 7, 7, 7]);
+      t.equal(s.event.outcome.champion, true, 'championship won');
+      t.equal((await read()).length, 0, 'Champion!: no preview callout');
+      s = await playChapter(t, 'side', [], {});
+      t.equal((await read()).length, 0, 'side trip Results: no preview callout');
+      await t.checkLayout({ allowScrollY: true });
+    },
+  },
 ];
