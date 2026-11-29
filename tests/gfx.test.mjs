@@ -1189,6 +1189,13 @@ export const tests = [
       t.equal(s.gfx.plates, false, 'combined plates flag stays false until deferred fish pack loads');
       const fishScriptOnTitle = await t.page.evaluate(() => !!document.querySelector('script[src*="pack-fish.js"]'));
       t.equal(fishScriptOnTitle, false, 'zero pack-fish.js script tag injected during Title cold load');
+      // W6-S6-09 measured guard: what the browser actually fetched on Title (Resource Timing), not a flag
+      const fetched = () => t.page.evaluate(() => performance.getEntriesByType('resource').filter((e) => /assets\/pack-(scenes|fish)\.js/.test(e.name))
+        .map((e) => ({ pack: e.name.match(/pack-(\w+)\.js/)[1], bytes: e.decodedBodySize || e.encodedBodySize || 0 })));
+      const onTitle = await fetched();
+      const titleScenes = onTitle.filter((e) => e.pack === 'scenes'), titleFish = onTitle.filter((e) => e.pack === 'fish');
+      t.equal([titleScenes.length, titleFish.length], [1, 0], 'Title fetched pack-scenes.js once and never requested pack-fish.js');
+      t.expect(titleScenes[0] && titleScenes[0].bytes > 1e6, `Title's scene pack is the real ~1.13 MB file (${titleScenes[0] && titleScenes[0].bytes} B)`);
 
       // 2. Entering Campaign / Map triggers loadFishPlates() immediately
       await t.game('scene', 'campaign');
@@ -1197,6 +1204,10 @@ export const tests = [
       t.equal([s.gfx.scenesReady, s.gfx.fishReady, s.gfx.plates], [true, true, true], 'leaving Title triggers loadFishPlates() and completes fishReady');
       const fishScriptAfter = await t.page.evaluate(() => !!document.querySelector('script[src*="pack-fish.js"]'));
       t.equal(fishScriptAfter, true, 'pack-fish.js loaded once player leaves Title');
+      const fishFetched = (await fetched()).filter((e) => e.pack === 'fish');
+      t.equal(fishFetched.length, 1, 'leaving Title fetches pack-fish.js exactly once');
+      t.expect(fishFetched[0] && fishFetched[0].bytes > 1.3e6, `the deferred fish pack is the ~1.38 MB file kept off Title (${fishFetched[0] && fishFetched[0].bytes} B)`);
+      t.log(`Title fetched ${titleScenes.map((e) => e.bytes).join('+')} B of plate packs; pack-fish.js deferred ${fishFetched[0] && fishFetched[0].bytes} B`);
 
       // 3. Tier-scaled fishtex.js: 1024x512 aniso 4 on high tier, 512x256 aniso 1 on low tier (75% VRAM cut)
       await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' } });
