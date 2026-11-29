@@ -2764,4 +2764,109 @@ export const tests = [
       await t.game('act', 'finishAnim');
     },
   },
+  {
+    name: 'Champion foil measured on the results canvas: <= 64 pieces in the 4-colour Golden-Hour Pavilion palette, moving on full motion, pixel-static and corner-only under reduced motion (W5-S5-13)',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, settings: { theme: 'light', motion: 'full' }, seed: 92 });
+      await t.game('setState', { profile: { campaign: { unlocked: ['ch1', 'ch2', 'ch3', 'ch4'] } } });
+      await t.seed(5);
+      await t.game('newGame', { mode: 'campaign', chapter: 'ch4', seed: 5, start: true });
+      for (let d = 0; d < 2; d++) {
+        for (const w of [7, 7, 7, 7, 7]) await t.game('act', 'keepFish', { sp: 'largemouth', w });
+        await t.game('act', 'endDay'); await t.game('act', 'finishAnim');
+        if (d === 0) { await t.page.locator('[data-act="nextDay"]').click(); await t.game('act', 'start'); }
+      }
+      await t.page.locator('[data-act="finish"]').click();
+      await waitFor(t, (q) => q.scene === 'results', 2000, 'Champion! results open');
+      const won = (await t.state()).event.outcome;
+      t.equal([won.champion, won.rank], [true, 1], 'the Champion! results screen is up');
+
+      // The foil is the only thing that differs between the champion's frame and the same frozen frame with no win,
+      // so a pixel diff of #cv isolates it. Snapshots stay in the page; animAt freezes the loop's dt at 0.
+      const grab = async (key, ms, win = true) => {
+        await t.game('act', 'animAt', ms);
+        if (!win) await t.game('setState', { event: { outcome: { champion: false, rank: 2 } } });
+        await t.game('act', 'renderDt', 0);
+        await t.page.evaluate((k) => { const cv = document.getElementById('cv'); window['__w5s513_' + k] = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; }, key);
+        if (!win) { await t.game('setState', { event: { outcome: { champion: won.champion, rank: won.rank } } }); await t.game('act', 'renderDt', 0); }
+      };
+      const differ = (a, b) => t.page.evaluate(([a, b]) => {
+        const A = window['__w5s513_' + a], B = window['__w5s513_' + b]; let n = 0;
+        for (let i = 0; i < A.length; i += 4) if (A[i] !== B[i] || A[i + 1] !== B[i + 1] || A[i + 2] !== B[i + 2]) n++;
+        return n;
+      }, [a, b]);
+      // Connected foil pieces in the diff mask; each piece's colour is recovered from its interior pixels as
+      // (shown - (1 - alpha) * background) / alpha and matched to the nearest Pavilion foil colour.
+      const foil = (a, b, alpha) => t.page.evaluate(([a, b, alpha]) => {
+        const cv = document.getElementById('cv'); const W = cv.width, H = cv.height;
+        const k = W / cv.getBoundingClientRect().width, LW = W / k, LH = H / k;
+        const A = window['__w5s513_' + a], B = window['__w5s513_' + b];
+        const n = W * H, m = new Uint8Array(n);
+        let maskPx = 0, outside = 0;
+        const mx = Math.max(56, LW * 0.2), my = Math.max(68, LH * 0.22);
+        for (let p = 0, i = 0; p < n; p++, i += 4) {
+          if (Math.abs(A[i] - B[i]) + Math.abs(A[i + 1] - B[i + 1]) + Math.abs(A[i + 2] - B[i + 2]) <= 24) continue;
+          m[p] = 1; maskPx++;
+          const x = (p % W) / k, y = Math.floor(p / W) / k;
+          if (!((x <= 16 + mx || x >= LW - 16 - mx) && (y <= 16 + my || y >= LH - 16 - my))) outside++;
+        }
+        const PAL = [[212, 175, 55], [242, 165, 65], [246, 243, 236], [156, 122, 85]];
+        const lab = new Int32Array(n), stack = [], pieces = [];
+        let comps = 0;
+        for (let p0 = 0; p0 < n; p0++) {
+          if (!m[p0] || lab[p0]) continue;
+          comps++; lab[p0] = comps; stack.push(p0);
+          let ni = 0; const c = [0, 0, 0];
+          while (stack.length) {
+            const p = stack.pop(); const x = p % W, y = (p - x) / W;
+            let interior = true;
+            for (const q of [x > 0 ? p - 1 : -1, x < W - 1 ? p + 1 : -1, y > 0 ? p - W : -1, y < H - 1 ? p + W : -1]) {
+              if (q < 0 || !m[q]) { interior = false; continue; }
+              if (!lab[q]) { lab[q] = comps; stack.push(q); }
+            }
+            if (interior) { const i = p * 4; for (let ch = 0; ch < 3; ch++) c[ch] += (A[i + ch] - (1 - alpha) * B[i + ch]) / alpha; ni++; }
+          }
+          if (ni < 3) continue;
+          const col = c.map((v) => v / ni);
+          let best = -1, bd = 1e9;
+          PAL.forEach((pc, j) => { const d = Math.hypot(col[0] - pc[0], col[1] - pc[1], col[2] - pc[2]); if (d < bd) { bd = d; best = j; } });
+          pieces.push({ best, d: Math.round(bd), col: col.map(Math.round) });
+        }
+        const on = pieces.filter((q) => q.d <= 40);
+        const perPal = PAL.map((_, j) => on.filter((q) => q.best === j).length);
+        const off = pieces.filter((q) => q.d > 40).sort((x, y) => y.d - x.d).slice(0, 3);
+        return { maskPx, comps, measured: pieces.length, onPalette: on.length, perPal, off, outside };
+      }, [a, b, alpha]);
+
+      // full motion, 750 ms in (flutter): alpha 0.94
+      await grab('base', 750, false);
+      await grab('f750', 750);
+      await grab('f1250', 1250);
+      const fm = await foil('f750', 'base', 0.94);
+      t.expect(fm.comps >= 32 && fm.comps <= 64, `full motion: ${fm.comps} foil pieces on the canvas (<= 64, never the old 110)`);
+      t.expect(fm.measured >= 24 && fm.onPalette / fm.measured >= 0.85, `full motion: ${fm.onPalette}/${fm.measured} measured pieces match a Pavilion foil colour within 40 (off: ${JSON.stringify(fm.off)})`);
+      t.expect(fm.perPal.every((v) => v >= 2), `full motion: all four foil colours show (#D4AF37/#F2A541/#F6F3EC/#9C7A55 pieces ${fm.perPal.join('/')})`);
+      const moved = await differ('f750', 'f1250');
+      t.expect(moved > fm.maskPx * 0.5, `full motion: the foil flutters between 750 and 1250 ms (${moved} px changed, foil covers ${fm.maskPx} px)`);
+      await t.shot('46f-w5-s5-13-foil-measured', { wait: false });
+
+      // reduced motion: static corner accents, alpha 0.82
+      await t.game('setState', { settings: { motion: 'reduced' } });
+      t.equal((await t.state()).ui.reduced, true, 'reduced motion active');
+      await grab('rbase', 120, false);
+      await grab('r120', 120);
+      await grab('r900', 900);
+      const rm = await foil('r120', 'rbase', 0.82);
+      const still = await differ('r120', 'r900');
+      t.equal(still, 0, 'reduced: the foil frame at 120 ms and at 900 ms is pixel-identical');
+      t.equal(rm.outside, 0, `reduced: every foil pixel sits in the four corner frames (${rm.maskPx} px)`);
+      t.expect(rm.comps >= 32 && rm.comps <= 64, `reduced: ${rm.comps} corner pieces (<= 64)`);
+      t.expect(rm.measured >= 24 && rm.onPalette / rm.measured >= 0.85 && rm.perPal.every((v) => v >= 2), `reduced: ${rm.onPalette}/${rm.measured} pieces on the Pavilion palette, per colour ${rm.perPal.join('/')} (off: ${JSON.stringify(rm.off)})`);
+      t.log(`full: ${fm.comps} pieces, ${fm.onPalette}/${fm.measured} on palette ${fm.perPal.join('/')}, ${fm.maskPx} px, moved ${moved} px; reduced: ${rm.comps} pieces, ${rm.onPalette}/${rm.measured} on palette ${rm.perPal.join('/')}, ${rm.maskPx} px, outside corners ${rm.outside}, 120->900 ms changed ${still} px`);
+      await t.shot('46g-w5-s5-13-foil-reduced-measured', { wait: false });
+      await t.page.evaluate(() => { for (const k of Object.keys(window)) if (k.startsWith('__w5s513_')) delete window[k]; });
+      await t.game('act', 'animAt', null);
+      await t.game('setState', { settings: { motion: 'auto' } });
+    },
+  },
 ];
