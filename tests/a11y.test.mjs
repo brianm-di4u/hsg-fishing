@@ -932,7 +932,22 @@ export const tests = [
       t.equal(await B.evaluate(() => window.__game.act('buy', 'eggfly')), true, 'tab B (idle, adopted A\'s run start) buys a $60 egg fly');
       s = await waitFor(t, (q) => q.tabSync.held >= 1, 5000, 'tab A notices the other tab\'s save mid-tournament');
       t.equal([s.scene, !!s.event, s.profile.money, s.profile.lures.includes('eggfly')], ['map', true, moneyA, false], 'mid-tournament tab A keeps its run and its own profile');
-      if (vis === 'visible') t.equal(await toastText(), 'This game is also open in another tab. Finishing this tournament here saves over progress made there.', 'tab A warns that its save will replace the other tab\'s');
+      if (vis === 'visible') t.equal(await toastText(), 'This game is also open in another tab. Saves from this tab replace changes made there.', 'tab A warns that its save will replace the other tab\'s');
+      else t.equal(s.tabSync.pending, 'This game is also open in another tab. Saves from this tab replace changes made there.', 'hidden tab A queues the warning');
+      // the warning must say what reaches disk: ONE ordinary save in the held tab (M, mute) already replaces tab B's
+      // purchase, long before the tournament ends; tab B, idle, then adopts that save and loses the egg fly too
+      const diskB = JSON.parse(await raw());
+      t.equal([diskB.profile.lures.includes('eggfly'), diskB.profile.money], [true, moneyA - 60], 'disk holds tab B\'s egg fly purchase before tab A saves');
+      const soundA = s.settings.sound;
+      await t.page.keyboard.press('m');
+      s = await waitFor(t, (q) => q.settings.sound === !soundA, 3000, 'tab A mutes (an ordinary save)');
+      const diskA = JSON.parse(await raw());
+      t.equal([diskA.settings.sound, diskA.profile.money, diskA.profile.lures.includes('eggfly'), !!s.event], [!soundA, moneyA, false, true],
+        'one ordinary save from the held tournament tab replaces tab B\'s purchase on disk, as the warning says');
+      await B.waitForFunction(() => !window.__game.getState().profile.lures.includes('eggfly'), null, { timeout: 5000 });
+      t.equal(await B.evaluate(() => window.__game.getState().profile.money), moneyA, 'idle tab B adopts tab A\'s save and its egg fly purchase is undone');
+      await t.page.keyboard.press('m');
+      await waitFor(t, (q) => q.settings.sound === soundA, 3000, 'tab A restores sound');
 
       // 4. Other keys and removals are ignored; a newer version's save turns tab A read-only
       const before = (await t.state()).tabSync;

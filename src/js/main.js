@@ -179,7 +179,7 @@ watchOtherTabs((o) => {
   }
   if (S.event || S.day || S.fish) {
     tabSync.held++; tabSync.last = 'held';
-    tabNote('This game is also open in another tab. Finishing this tournament here saves over progress made there.');
+    tabNote('This game is also open in another tab. Saves from this tab replace changes made there.');
     return;
   }
   S.settings = o.settings; S.profile = o.profile;
