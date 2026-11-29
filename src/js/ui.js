@@ -201,7 +201,7 @@ R.setup = () => {
     if (T.pairs) return 'pairs, evening';
     if (T.derby) return `1 fish, ${T.field} boats`;
     if (T.days > 1) return `${T.days} days, ${T.field} boats`;
-    return `${T.field} boats`;
+    return `1 day, ${T.field} boats`;
   };
   return `<div class="page">
     <header class="page-h"><button class="btn ghost back" data-act="go" data-to="title">← Title</button><h2>${o.mode === 'free' ? 'Free Fish' : 'Quick Tournament'}</h2></header>

@@ -1383,4 +1383,82 @@ export const tests = [
       await t.shot('35e-w5-p-n05-dark-journal');
     },
   },
+  {
+    name: 'Quick Setup tier sublabels lead with the format each tier actually launches, and the 5 chips fit 320/360/390 px at 100-130% text (W5-S1-05)',
+    async run(t) {
+      // Every sublabel leads with a format word (pairs/evening, N day(s), 1 fish) that must match what the tier really
+      // launches: days, boats (field + you), derby rules, evening start. Read from the launched game, not from TIERS.
+      const openSetup = async () => {
+        await t.game('scene', 'title');
+        await t.page.locator('[data-act="setup"][data-mode="quick"]').click();
+        await waitFor(t, (s) => s.scene === 'setup', 8000, 'setup scene');
+      };
+      await openSetup();
+      const chips = await t.page.evaluate(() => [...document.querySelectorAll('#scene-setup [data-act="pick"][data-k="tier"]')].map((b) => ({ v: b.dataset.v, sub: b.querySelector('small')?.textContent || '' })));
+      t.equal(chips.map((c) => c.v), ['club', 'regional', 'finale', 'championship', 'derby'], 'all 5 locked tiers (WF-1 CONTRACT §2)');
+      for (const c of chips) {
+        await openSetup();
+        await t.page.locator(`#scene-setup [data-act="pick"][data-k="tier"][data-v="${c.v}"]`).click();
+        await t.page.locator('[data-act="startSetup"]').click();
+        await waitFor(t, (s) => s.scene === 'briefing', 8000, `${c.v} briefing`);
+        const ev = (await t.state()).event;
+        const brief = await t.page.locator('#scene-briefing').innerText();
+        await t.page.locator('[data-act="launch"]').click();
+        const s = await waitFor(t, (st) => st.scene === 'map', 8000, `${c.v} map`);
+        const boats = ev.field.length + 1;
+        const lead = c.sub.split(',')[0].trim();
+        if (c.v === 'club') {
+          t.equal(c.sub, 'pairs, evening', 'club sublabel (work order, character for character)');
+          t.expect(s.day.clock >= 16 * 60 && /partner|pairs|team/i.test(brief), `club launches an evening pairs event (start ${s.day.clock} min, briefing names partner/pairs/team)`);
+          t.equal(ev.days || 1, 1, 'club is 1 day');
+        } else if (c.v === 'derby') {
+          t.equal(lead, '1 fish', `derby sublabel leads with its 1-fish format (${c.sub})`);
+          t.equal([s.derived.limits.derby, s.derived.limits.limit], [true, 1], 'derby launches 1-fish derby rules');
+          t.expect(c.sub.endsWith(`${boats} boats`), `derby sublabel boats ${c.sub} = launched field ${boats}`);
+        } else {
+          const days = ev.days || 1;
+          t.equal(lead, days === 1 ? '1 day' : `${days} days`, `${c.v} sublabel leads with its launched length (${c.sub}; launched ${days} day(s))`);
+          t.expect(c.sub.endsWith(`${boats} boats`), `${c.v} sublabel boats ${c.sub} = launched field ${boats}`);
+          t.equal(s.derived.limits.derby, false, `${c.v} is a 5-bass limit event, not a derby`);
+        }
+      }
+
+      // Fit: each tier chip shows its whole label (no clipped text), is >= 44x44 and sits inside the viewport, with
+      // no page overflow, at the narrow sizes the WF-5 CONTRACT budgets (#btn-help itself is W5-S3-08's, a38394c).
+      const orig = t.page.viewportSize();
+      const sizes = t.viewport === 'mobile'
+        ? [[320, 568, 1], [360, 740, 1.15], [390, 844, 1.3], [390, 844, 1]]
+        : [[1280, 800, 1], [1280, 800, 1.3]];
+      try {
+        for (const [w, h, ts] of sizes) {
+          await t.page.setViewportSize({ width: w, height: h });
+          await t.game('setState', { settings: { textScale: ts } });
+          await openSetup();
+          await t.waitFrames(3);
+          const m = await t.page.evaluate(() => {
+            const vw = document.documentElement.clientWidth;
+            const out = [...document.querySelectorAll('#scene-setup [data-act="pick"][data-k="tier"]')].map((b) => {
+              const r = b.getBoundingClientRect();
+              const clip = [b, ...b.querySelectorAll('b, small')].some((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow !== 'visible');
+              const kids = [...b.querySelectorAll('b, small')].map((e) => e.getBoundingClientRect());
+              const spill = kids.some((k) => k.left < r.left - 1 || k.right > r.right + 1 || k.top < r.top - 1 || k.bottom > r.bottom + 1);
+              return { v: b.dataset.v, w: Math.round(r.width), h: Math.round(r.height), left: Math.round(r.left), right: Math.round(r.right), clip, spill };
+            });
+            return { vw, pageScrollW: document.documentElement.scrollWidth, chips: out };
+          });
+          const bad = m.chips.filter((c) => c.w < 44 || c.h < 44 || c.left < 0 || c.right > m.vw + 1 || c.clip || c.spill);
+          t.equal(bad, [], `${w}x${h} @ ${Math.round(ts * 100)}%: 5 tier chips >= 44x44, inside ${m.vw}px, whole labels (${JSON.stringify(m.chips.map((c) => [c.v, c.w, c.h]))})`);
+          t.expect(m.pageScrollW <= m.vw + 1, `${w}x${h} @ ${Math.round(ts * 100)}%: no horizontal page overflow (${m.pageScrollW}/${m.vw})`);
+          t.log(`${w}x${h} @ ${Math.round(ts * 100)}%: ${m.chips.map((c) => `${c.v} ${c.w}x${c.h}`).join(', ')}; page ${m.pageScrollW}/${m.vw}`);
+          if (w === 320) {
+            await t.page.evaluate(() => document.querySelector('#scene-setup [data-k="tier"]').closest('fieldset').scrollIntoView({ block: 'center' }));
+            await t.shot('03c-w5-s1-05-setup-tiers-320');
+          }
+        }
+      } finally {
+        await t.page.setViewportSize(orig);
+        await t.game('setState', { settings: { textScale: 1 } });
+      }
+    },
+  },
 ];
