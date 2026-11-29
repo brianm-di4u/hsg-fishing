@@ -136,7 +136,7 @@ export function renderMap3D(o) {
   const lt = lightFor(o.clock, o.month, o.weather);
   for (const mat of [m.terrain.material, m.water.material]) applyLight(mat, lt, m.time);
   // a map stays readable: weather and hour tint it, they don't hide it
-  m.terrain.material.uniforms.fogD.value = 0.00006 * lt.fogDensity; m.water.material.uniforms.fogD.value = 0.00006 * lt.fogDensity;
+  m.terrain.material.uniforms.fogD.value = LOOK.fog.map * lt.fogDensity; m.water.material.uniforms.fogD.value = LOOK.fog.map * lt.fogDensity;
   m.water.material.uniforms.wind.value = 0.25 + ((o.weather && o.weather.wind) || 6) / 30;
   m.sky.update(lt, m.time); m.sky.position.copy(m.camera.position);
   m.scene.fog = null; r.setClearColor(tmpClear.setRGB(...lt.fog, THREE.SRGBColorSpace));
@@ -203,6 +203,7 @@ export function mapDebug() {
     pos: M.camera.position.toArray().map(Math.round),
     base: M.base && { d: Math.round(M.base.d), off: [M.base.offX, M.base.offY] },
     box: M.box, p: projectMap(500, 300),
+    fogD: Math.round(M.terrain.material.uniforms.fogD.value * 1e9) / 1e9, waterFogD: Math.round(M.water.material.uniforms.fogD.value * 1e9) / 1e9,
     light: M.lastLight || null, boat3dVisible: !!M.boat.visible, wakeActive: !!M.wakeActive, wake: M.wake.measure ? M.wake.measure() : null,
     boatPlane: { k: Math.round((M.planeK || 0) * 1000) / 1000, pitch: Math.round(M.boat.rotation.z * 10000) / 10000, lift: Math.round(M.boat.position.y * 1000) / 1000 },
     perf: {

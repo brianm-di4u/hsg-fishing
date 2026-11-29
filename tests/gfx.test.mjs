@@ -2880,4 +2880,159 @@ export const tests = [
       await t.game('setState', { settings: { motion: 'auto' } });
     },
   },
+  {
+    name: 'W3-S5-04: pack-assets fails fast (missing art.json source, 380 KB models / 4.8 MB total budgets) and the shipped GLBs keep the Neutral Vertex AO + Separate Bark/Canopy contract LOOK.riprap is calibrated to',
+    node: true,
+    async run(t) {
+      const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+      const { execFileSync } = await import('node:child_process'); const { fileURLToPath } = await import('node:url');
+      const ROOT = fileURLToPath(new URL('..', import.meta.url)); const tool = path.join(ROOT, 'tools/pack-assets.mjs');
+      const { LOOK } = await import('../src/js/gfx/sky.js');
+      const run = (args) => { try { return { code: 0, out: execFileSync(process.execPath, [tool, ...args], { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' }), err: '' }; } catch (e) { return { code: e.status ?? 1, out: String(e.stdout || ''), err: String(e.stderr || '') }; } };
+      // 1. the shipped packs, measured on disk, and the tool's own --check agree with the budgets
+      const packs = fs.readdirSync(path.join(ROOT, 'assets')).filter((f) => /^pack-.*\.js$/.test(f));
+      const sizes = Object.fromEntries(packs.map((f) => [f, fs.statSync(path.join(ROOT, 'assets', f)).size]));
+      const total = Object.values(sizes).reduce((a, b) => a + b, 0);
+      t.expect(sizes['pack-models.js'] > 0 && sizes['pack-models.js'] <= 380 * 1024, `assets/pack-models.js is ${(sizes['pack-models.js'] / 1024).toFixed(1)} KB (<= 380 KB)`);
+      t.expect(total <= 4.8 * 1024 * 1024, `all asset packs total ${(total / 1048576).toFixed(2)} MB (<= 4.8 MB)`);
+      const ok = run(['--check']);
+      t.expect(ok.code === 0 && /^ok:/m.test(ok.out), `pack-assets --check passes on the shipped packs (exit ${ok.code}: ${(ok.out + ok.err).trim().slice(0, 160)})`);
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-w3s504-'));
+      try {
+        // 2. a missing art.json source exits 1 (hermetic: a temp art.json naming a GLB that does not exist)
+        const art = path.join(tmp, 'art.json');
+        fs.writeFileSync(art, JSON.stringify({ items: [], models: [{ name: 'nope', src: 'blender/export/__w3s504_missing__.glb', pack: 'models' }] }));
+        for (const args of [['--check', '--art', art], ['--art', art, '--out-dir', path.join(tmp, 'out')]]) {
+          const r = run(args);
+          t.expect(r.code === 1 && /missing art\.json source/i.test(r.err) && /__w3s504_missing__\.glb/.test(r.err), `pack-assets ${args[0]} exits 1 naming the missing source (exit ${r.code}: ${r.err.trim().slice(0, 120)})`);
+        }
+        t.expect(!fs.existsSync(path.join(tmp, 'out', 'pack-models.js')), 'nothing is written when a source is missing');
+        // 3. over-budget packs exit 1: a 381 KB pack-models.js, then a 4.89 MB total
+        const over = path.join(tmp, 'over'); fs.mkdirSync(over);
+        fs.writeFileSync(path.join(over, 'pack-models.js'), Buffer.alloc(381 * 1024, 32));
+        let r = run(['--check', '--out-dir', over]);
+        t.expect(r.code === 1 && /pack-models\.js 381\.0 KB exceeds 380 KB/.test(r.err), `a 381 KB pack-models.js fails --check (exit ${r.code}: ${r.err.trim()})`);
+        fs.writeFileSync(path.join(over, 'pack-models.js'), Buffer.alloc(300 * 1024, 32));
+        fs.writeFileSync(path.join(over, 'pack-big.js'), Buffer.alloc(Math.round(4.6 * 1048576), 32));
+        r = run(['--check', '--out-dir', over]);
+        t.expect(r.code === 1 && /total asset packs 4\.89 MB exceeds 4\.8 MB/.test(r.err), `4.89 MB of packs fails --check (exit ${r.code}: ${r.err.trim()})`);
+        fs.rmSync(path.join(over, 'pack-big.js'));
+        r = run(['--check', '--out-dir', over]);
+        t.equal(r.code, 0, 'the same folder passes once it is back under both budgets');
+      } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+
+      // 4. the shipped GLBs, decoded from assets/pack-models.js: bark and canopy are separate materials named as modelpack.js expects
+      const mp = fs.readFileSync(path.join(ROOT, 'src/js/gfx/modelpack.js'), 'utf8');
+      const reSrc = (mp.match(/const isCanopy = \/([^/]+)\/i\.test\(mName\)/) || [])[1];
+      t.expect(!!reSrc, `modelpack.js canopy-mask regex found (${reSrc})`);
+      const canopyRe = new RegExp(reSrc || '^$', 'i');
+      const W = { __FISH_ASSETS: [] }; new Function('window', fs.readFileSync(path.join(ROOT, 'assets/pack-models.js'), 'utf8'))(W);
+      const toS = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+      const glb = (name) => {
+        const a = W.__FISH_ASSETS.find((x) => x.name === name); if (!a) return null;
+        const b = Buffer.from(a.b64, 'base64'); const jl = b.readUInt32LE(12); const J = JSON.parse(b.subarray(20, 20 + jl).toString('utf8')); const bin = 20 + jl + 8;
+        const mats = (J.materials || []).map((m) => m.name); const prims = [];
+        for (const me of J.meshes) for (const p of me.primitives) {
+          const ci = p.attributes.COLOR_0; let mean = null, n = 0;
+          if (ci != null) {
+            const acc = J.accessors[ci], bv = J.bufferViews[acc.bufferView]; const cs = acc.componentType === 5126 ? 4 : acc.componentType === 5123 ? 2 : 1;
+            const comps = acc.type === 'VEC4' ? 4 : 3; const stride = bv.byteStride || comps * cs; const off = bin + (bv.byteOffset || 0) + (acc.byteOffset || 0);
+            const rd = (o) => (cs === 4 ? b.readFloatLE(o) : cs === 2 ? b.readUInt16LE(o) / 65535 : b.readUInt8(o) / 255);
+            mean = [0, 0, 0]; n = acc.count;
+            for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) mean[c] += toS(rd(off + i * stride + c * cs)) / n;
+          }
+          prims.push({ mesh: me.name, mat: mats[p.material], mean, n });
+        }
+        return { mats, prims };
+      };
+      const summary = {};
+      for (const tree of ['pine', 'oak', 'oak_bare', 'cedar']) {
+        const g = glb(tree);
+        t.expect(!!g, `${tree}.glb is in pack-models.js`); if (!g) continue;
+        const stray = g.mats.filter((m) => m !== 'bark' && !canopyRe.test(m));
+        t.equal(stray, [], `${tree}.glb materials are 'bark' or canopy (${g.mats.join(', ')})`);
+        const bark = g.prims.filter((p) => p.mat === 'bark' && p.mean), canopy = g.prims.filter((p) => canopyRe.test(p.mat || ''));
+        t.expect(bark.length >= 1, `${tree}.glb has a vertex-coloured 'bark' primitive`);
+        if (tree !== 'oak_bare') t.expect(canopy.length >= 1 && canopy.every((p) => p.mat !== 'bark'), `${tree}.glb keeps its canopy in a separate material (${canopy.map((p) => p.mat).join(', ')})`);
+        for (const p of bark) {
+          const [R, G, B] = p.mean;
+          t.expect(R > G && G > B && R - B >= 0.05 && R <= 0.50 && B >= 0.15, `${tree} bark vertex colour is a neutral brown, not green (mean sRGB ${p.mean.map((v) => v.toFixed(3)).join('/')})`);
+        }
+        summary[tree] = { mats: g.mats, bark: bark.map((p) => p.mean.map((v) => +v.toFixed(3))), canopy: canopy.filter((p) => p.mean).map((p) => p.mean.map((v) => +v.toFixed(3))) };
+      }
+      // the oak crown is baked light and nearly neutral, because the game tints it per season
+      const oakLeaf = summary.oak && summary.oak.canopy[0];
+      t.expect(!!oakLeaf && Math.max(...oakLeaf) - Math.min(...oakLeaf) <= 0.15 && oakLeaf[1] >= 0.45, `oak 'leaves' bake a light near-neutral grey-green for the seasonal tint (${oakLeaf && oakLeaf.join('/')})`);
+      // 5. rocks: the measured vertex-colour mean is the one LOOK.riprap.rockVtxMean records, so the instance tints land at sRGB 0.38-0.54
+      const rock = glb('rock');
+      const rp = rock ? rock.prims.filter((p) => p.mean) : [];
+      t.expect(!!rock && rock.mats.length === 1 && rp.length === 3, `rock.glb: one 'rock' material on rock0..2 (${rock && rock.mats.join(', ')})`);
+      const nAll = rp.reduce((a, p) => a + p.n, 0); const gMean = rp.reduce((a, p) => a + p.mean[1] * p.n, 0) / Math.max(1, nAll);
+      t.expect(Math.abs(gMean - LOOK.riprap.rockVtxMean) <= 0.02, `rock.glb green-channel mean ${gMean.toFixed(3)} sRGB matches LOOK.riprap.rockVtxMean ${LOOK.riprap.rockVtxMean} (+-0.02)`);
+      const fin = LOOK.riprap.rockInst.map((v) => v * gMean);
+      t.expect(fin[0] >= 0.37 && fin[1] <= 0.55, `LOOK.riprap.rockInst x measured rock mean lands at sRGB ${fin.map((v) => v.toFixed(3)).join('-')} (0.38-0.54 target)`);
+      const cpy = fs.readFileSync(path.join(ROOT, 'art-src/blender/scripts/common.py'), 'utf8');
+      t.expect(/Neutral Vertex AO \+ Separate Bark\/Canopy contract/.test(cpy) && /leaf\|leaves\|needle\|foliage/.test(cpy), 'art-src/blender/scripts/common.py documents the contract and the canopy material names');
+      t.log(`packs ${JSON.stringify(sizes)}; trees ${JSON.stringify(summary)}; rock G mean ${gMean.toFixed(4)}`);
+    },
+  },
+  {
+    name: 'W3-S5-04: one LOOK table in sky.js drives the map and spot FogExp2, the water caps and the riprap tints (measured after live LOOK edits)',
+    async run(t) {
+      const look = (k, v) => (v === undefined ? t.game('act', 'look', k) : t.game('act', 'look', k, v));
+      const frame = async () => { await t.game('act', 'renderDt', 0); return t.state(); };
+      // 1. map haze: LOOK.fog.map x lt.fogDensity (clear May morning: fogDensity 1)
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'stained', wind: 6 } });
+      await ready3d(t);
+      t.equal(await look('fog.spot'), 0.00045, 'LOOK.fog.spot reads back through the test hook');
+      let s = await frame();
+      const m0 = s.gfx.dbg && s.gfx.dbg.fogD;
+      t.expect(m0 > 0 && Math.abs(m0 - 0.00006) < 1e-9 && s.gfx.dbg.waterFogD === m0, `3D map terrain and water fog 0.00006 (${m0}, ${s.gfx.dbg && s.gfx.dbg.waterFogD})`);
+      const oldMap = await look('fog.map', 0.00012);
+      s = await frame();
+      t.expect(Math.abs(s.gfx.dbg.fogD / m0 - 2) < 1e-3 && s.gfx.dbg.waterFogD === s.gfx.dbg.fogD, `doubling LOOK.fog.map doubles the map's measured fog uniforms (${s.gfx.dbg.fogD})`);
+      await look('fog.map', oldMap);
+      // 2. the spot: FogExp2 and the water's reflection caps
+      await fishAt(t, 'h-docks');
+      await t.waitFrames(3);
+      s = await frame();
+      const sp0 = s.gfx.spot;
+      t.expect(sp0.fog.active && Math.abs(sp0.fog.density - 0.00045) < 1e-6, `spot FogExp2 density 0.00045 on a clear May morning (${sp0.fog.density})`);
+      t.expect(Math.abs(sp0.waterCfg.fresCap - 0.52) < 1e-9 && Math.abs(sp0.waterCfg.reflTint - 0.26) < 1e-9 && sp0.waterCfg.reflMix >= 0.26 && sp0.waterCfg.reflMix <= 0.32, `stained water: Fresnel cap 0.52, tint 0.26, reflection mix 0.26-0.32 at wind 6 (${JSON.stringify(sp0.waterCfg)})`);
+      const old = {
+        fog: await look('fog.spot', 0.0009),
+        fres: await look('water.fresCap', 0.40),
+        tint: await look('water.reflTint', 0.22),
+        mix: await look('water.reflMix.stained', [0.30, 0.03, 0.20, 0.25]),
+      };
+      s = await frame();
+      let sp = s.gfx.spot;
+      t.expect(Math.abs(sp.fog.density / sp0.fog.density - 2) < 0.01, `doubling LOOK.fog.spot doubles the live scene.fog density (${sp0.fog.density} -> ${sp.fog.density})`);
+      t.expect(Math.abs(sp.waterCfg.fresCap - 0.40) < 1e-9 && Math.abs(sp.waterCfg.reflTint - 0.22) < 1e-9, `LOOK.water caps reach the live water uniforms (fresCap ${sp.waterCfg.fresCap}, reflTint ${sp.waterCfg.reflTint})`);
+      t.expect(Math.abs(sp.waterCfg.reflMix - 0.25) < 0.001, `a 0.25 LOOK reflMix ceiling clamps the live stained mix (${sp0.waterCfg.reflMix} -> ${sp.waterCfg.reflMix})`);
+      await look('fog.spot', old.fog); await look('water.fresCap', old.fres); await look('water.reflTint', old.tint); await look('water.reflMix.stained', old.mix);
+      s = await frame();
+      sp = s.gfx.spot;
+      t.expect(Math.abs(sp.fog.density - sp0.fog.density) < 1e-9 && sp.waterCfg.fresCap === sp0.waterCfg.fresCap && sp.waterCfg.reflMix === sp0.waterCfg.reflMix, 'restoring LOOK restores the live fog and water values');
+      // 3. riprap: the rock instance tints come from LOOK.riprap at build time (measured on the GPU instance buffers)
+      const oldInst = await look('riprap.rockInst', [0.70, 0.74]); const oldFb = await look('riprap.rockInstFallback', [0.70, 0.74]);
+      await quick(t, { lake: 'ouachita', month: 1, hour: 11 * 60, weather: { sky: 'rain' } });
+      await ready3d(t);
+      await fishAt(t, 'o-dam');
+      await t.waitFrames(3);
+      s = await frame();
+      const rq = s.gfx.spot.riprap.instanceMeasuredSrgb;
+      t.expect(!!rq && rq.n >= 200 && rq.range[0] >= 0.699 && rq.range[1] <= 0.741, `a 0.70-0.74 LOOK.riprap tint narrows the measured Blakely riprap instance colours (${JSON.stringify(rq)})`);
+      await look('riprap.rockInst', oldInst); await look('riprap.rockInstFallback', oldFb);
+      await quick(t, { lake: 'degray', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await ready3d(t);
+      await fishAt(t, 'd-dam');
+      await t.waitFrames(3);
+      s = await frame();
+      const rr = s.gfx.spot.riprap; const rd = rr.instanceMeasuredSrgb; const want = rr.hasGlbRocks ? oldInst : oldFb;
+      t.expect(!!rd && rd.n >= 200 && rd.range[0] >= want[0] - 0.001 && rd.range[1] <= want[1] + 0.001 && rd.range[1] - rd.range[0] >= 0.75 * (want[1] - want[0]), `restored LOOK.riprap: DeGray riprap instance colours span ${JSON.stringify(rd && rd.range)} inside ${JSON.stringify(want)}`);
+      t.expect(rr.hasGlbRocks ? rr.finalRangeSrgb[0] >= 0.37 && rr.finalRangeSrgb[1] <= 0.55 : true, `final boulder albedo ${JSON.stringify(rr.finalRangeSrgb)} inside sRGB 0.38-0.54`);
+      t.log(`map fog ${m0}; spot fog ${sp0.fog.density}; water ${JSON.stringify(sp0.waterCfg)}; narrowed ${JSON.stringify(rq)}; restored ${JSON.stringify(rd)} glb=${rr.hasGlbRocks}`);
+    },
+  },
 ];

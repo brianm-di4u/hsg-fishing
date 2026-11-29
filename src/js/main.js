@@ -15,6 +15,7 @@ import { renderMap3D, projectMap, mapHeight, mapScalePx, mapReady, mapDebug, dro
 import { renderSpot3D, spotToScreen, screenToSpot, screenToMaxArc, splash3D, boil3D, twitch3D, bite3D, snag3D, clearSpotSpray, spotBusy, spotDebug, underwaterRect, fishDebug, dropSpot } from './gfx/spot3d.js';
 import { loadScenePlates, loadFishPlates, PLATE_STATE } from './gfx/plates.js';
 import { GPU_STATS } from './gfx/util3d.js';
+import { LOOK } from './gfx/sky.js';
 import { modelsDebug } from './gfx/modelpack.js';
 import { fishTexDebug } from './gfx/fishtex.js';
 import { lakeResDebug } from './gfx/lake3d.js';
@@ -2077,6 +2078,12 @@ window.__game = {
       case 'forceTie': { const E = S.event; const res = E.results[E.day - 1]; const a0 = E.field[0]; const d = a[0] ?? 0.25; a0.days[E.day - 1] = { total: res.player.total, big: Math.max(0, res.player.big - d), n: 5 }; ui.renderScene(); return game.standings(); }
       case 'animAt': st.frozen = a[0]; if (a[0] == null) { st.frozen = null; kick(); } return true;
       case 'renderDt': render(clamp(+a[0] || 0, 0, 0.25)); return true; // one render with a chosen frame dt (slow-frame tests; the loop caps dt at 0.25 s too)
+      case 'look': { // tests: read (a[0] only) or set one LOOK tuning leaf by dotted path, e.g. act('look', 'fog.spot', 0.0009); returns the old value
+        const keys = String(a[0] || '').split('.'); const leaf = keys.pop(); let o = LOOK;
+        for (const k of keys) { if (!o || typeof o !== 'object' || !(k in o)) return null; o = o[k]; }
+        if (!o || typeof o !== 'object' || !(leaf in o)) return null;
+        const old = clone(o[leaf]); if (a.length > 1) o[leaf] = clone(a[1]); return old;
+      }
       case 'names': return { names: ANGLERS.slice(), field: S.event ? S.event.field.map((f) => f.name) : [] };
       case 'species': return Object.keys(SPECIES);
       case 'keepInfo': return game.keepInfo(a[0]);

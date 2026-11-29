@@ -1,7 +1,8 @@
 """Shortleaf pine (Pinus echinata), ~18 m. Origin at trunk base, up +Z (glTF +Y).
 Tall straight bare trunk (~70 % of height) and an open, irregular,
 rounded-conical crown of clumped needle masses. Vertex colours on two
-materials: 'bark' and 'needles' (clumps darker underneath)."""
+materials: 'bark' and 'needles' (clumps darker underneath).
+Follows the Neutral Vertex AO + Separate Bark/Canopy contract in common.py."""
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *

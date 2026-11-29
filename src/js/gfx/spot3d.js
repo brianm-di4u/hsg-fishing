@@ -43,7 +43,7 @@ function build(o) {
     const env = ensureSkyIBL();
     if (env) { scene.environment = env; scene.environmentIntensity = 0.65; }
   }
-  const aboveFog = new THREE.FogExp2(0x8899aa, 0.00045);
+  const aboveFog = new THREE.FogExp2(0x8899aa, LOOK.fog.spot);
   scene.fog = aboveFog;
   const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 9000);
   const sky = makeSky(7000); scene.add(sky);
@@ -192,19 +192,20 @@ function build(o) {
     // understory along the bank: dogwood, sumac and young pines (3 asymmetric organic shrub variants with anisotropic scale & lean)
     for (let i = 0; i < (sc.type === 'riprap' || sc.type === 'tailrace' ? 0 : high ? 260 : 120); i++) { const X = rnd(r, -120, 120); const back = 1.2 + Math.pow(r(), 1.5) * 14; const Z = shoreZ(X) - back; bushes.push({ x: X, y: H(X, Z) - 0.1, z: Z, s: 0.5 + r() * 0.7, sx: 0.82 + r() * 0.36, sy: 0.7 + r() * 0.5, sz: 0.82 + r() * 0.36, rx: (r() - 0.5) * 0.11, ry: r() * 6.28, rz: (r() - 0.5) * 0.11, c: o.month <= 4 && o.month >= 3 && back > 6 && r() < 0.2 ? new THREE.Color().setRGB(0.80, 0.72, 0.76, THREE.SRGBColorSpace) : hardCol() }); }
     // rocks along the waterline: dense riprap on dams, scattered elsewhere
-    // CD-WF3-05 + W2-S1-04: rock.glb bakes ~0.556 sRGB vertex colors, so 0.68-0.84 sRGB instance tints land final boulders
-    // squarely in WF-2's 0.38-0.54 sRGB mid-value band (<= 18% value delta vs bankMat rock 0.40-0.54 sRGB).
+    // CD-WF3-05 + W2-S1-04: rock.glb bakes ~0.556 sRGB vertex colors, so LOOK.riprap.rockInst (0.68-0.84 sRGB) tints land
+    // final boulders squarely in WF-2's 0.38-0.54 sRGB mid-value band (<= 18% value delta vs bankMat rock 0.40-0.54 sRGB).
     const hasGlbRocks = !!(MODELS.rocks && MODELS.rocks.length);
+    const ri = hasGlbRocks ? LOOK.riprap.rockInst : LOOK.riprap.rockInstFallback;
     const nr = sc.type === 'riprap' || sc.type === 'tailrace' ? (high ? 420 : 220) : sc.type === 'point' || sc.type === 'island' ? 120 : 40;
     for (let i = 0; i < nr; i++) {
       const X = rnd(r, -80, 80); const back = rnd(r, -1.5, sc.type === 'riprap' || sc.type === 'tailrace' ? 9 : 3); const Z = shoreZ(X) - back; const y = H(X, Z);
-      const g = hasGlbRocks ? (0.68 + r() * 0.16) : (0.40 + r() * 0.12);
+      const g = ri[0] + r() * (ri[1] - ri[0]);
       const w = r() * 0.032;
       rocks.push({ x: X, y: y + 0.05, z: Z, s: 0.35 + r() * 0.6, sx: 0.82 + r() * 0.36, sy: 0.76 + r() * 0.34, sz: 0.82 + r() * 0.36, ry: r() * 6, rx: r(), rz: (r() - 0.5) * 0.4, c: new THREE.Color().setRGB(clamp(g + w, 0, 1), clamp(g, 0, 1), clamp(g - w * 0.5, 0, 1), THREE.SRGBColorSpace), _g: g });
     }
   }
   const hasGlbRocks = !!(MODELS.rocks && MODELS.rocks.length);
-  const rockVtxMean = hasGlbRocks ? 0.556 : 1.0;
+  const rockVtxMean = hasGlbRocks ? LOOK.riprap.rockVtxMean : 1.0;
   let rockInstMin = 1, rockInstMax = 0;
   for (const rk of rocks) { if (rk._g < rockInstMin) rockInstMin = rk._g; if (rk._g > rockInstMax) rockInstMax = rk._g; }
   const riprapInfo = {
@@ -212,7 +213,7 @@ function build(o) {
     rockCount: rocks.length,
     instanceRangeSrgb: rocks.length ? [Math.round(rockInstMin * 1000) / 1000, Math.round(rockInstMax * 1000) / 1000] : null,
     finalRangeSrgb: rocks.length ? [Math.round(rockInstMin * rockVtxMean * 1000) / 1000, Math.round(rockInstMax * rockVtxMean * 1000) / 1000] : null,
-    bankRockRangeSrgb: [0.40, 0.54],
+    bankRockRangeSrgb: LOOK.riprap.bankRock.slice(),
     damRiprapStrokeAlpha: null,
   };
   // trees (and, on developed land, houses) on the real terrain in front, out to ~800 m, by NLCD land cover
@@ -321,7 +322,7 @@ function build(o) {
   groundingInfo.houseVariants = 3;
   groundingInfo.houseMaxTris = houseMaxTris;
   groundingInfo.houseDetails = hGeos[0].userData.houseDetails || null;
-  if (rocks.length) { const rg = MODELS.rocks && MODELS.rocks.length ? MODELS.rocks : [rockGeo(3)]; const rm = new THREE.MeshLambertMaterial({ vertexColors: true }); rg.forEach((g, i) => nearTrees.add(scatter(g, rm, rocks.filter((_, k) => k % rg.length === i)))); }
+  if (rocks.length) { const rg = MODELS.rocks && MODELS.rocks.length ? MODELS.rocks : [rockGeo(3)]; const rm = new THREE.MeshLambertMaterial({ vertexColors: true }); rm.userData.riprapRock = true; rg.forEach((g, i) => nearTrees.add(scatter(g, rm, rocks.filter((_, k) => k % rg.length === i)))); }
   trees.add(nearTrees, farTrees);
   scene.add(trees);
   // ---- cover from the sim's scene (partitioned into live coverAbove & coverSubmerged groups per W3-P-N02) ----
@@ -797,7 +798,7 @@ function damFace(lakeId, sc, shoreZ, lightsOut) {
   if (kind === 'earth') {
     // Scenic earth embankment: toe at z - 44 m, shared soft_novaculite_riprap texture (reduced tiling + world-space macro-variation shader)
     const stex = shoreTextures();
-    const riprapStrokeAlpha = stex.riprap.userData.strokeAlpha ?? 0.16;
+    const riprapStrokeAlpha = stex.riprap.userData.strokeAlpha ?? LOOK.riprap.strokeAlpha;
     if (lightsOut) lightsOut.riprapStrokeAlpha = riprapStrokeAlpha;
     const zToe = z - 44, zCrest = z - 100, hCrest = 12.6;
     const slopeLen = Math.hypot(zToe - zCrest, hCrest + 2);
@@ -910,11 +911,11 @@ function makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchor
   const clarity = (o.weather && o.weather.clarity) || 'stained';
   const vis = { clear: 4.2, stained: 1.6, muddy: 0.55 }[clarity];
   const body = { clear: [0.122, 0.337, 0.400], stained: [0.149, 0.290, 0.243], muddy: [0.361, 0.298, 0.212] }[clarity];
-  const baseReflMix = { clear: 0.36, stained: 0.30, muddy: 0.22 }[clarity];
+  const baseReflMix = LOOK.water.reflMix[clarity][0];
   const lightPool = Array.from({ length: 4 }, (_, i) => (poolAnchors[i] ? new THREE.Vector4(...poolAnchors[i]) : new THREE.Vector4(0, 0, 0, 0)));
   const uniforms = {
     ...terrainUniforms(), bedTex: { value: bedTex }, refl: { value: rt ? rt.texture : null }, useRefl: { value: rt ? 1 : 0 }, texMat: { value: new THREE.Matrix4() },
-    reflMix: { value: baseReflMix }, reflTint: { value: 0.26 }, fresCap: { value: 0.52 },
+    reflMix: { value: baseReflMix }, reflTint: { value: LOOK.water.reflTint }, fresCap: { value: LOOK.water.fresCap },
     vis: { value: vis }, body: { value: new THREE.Color().setRGB(...body, THREE.SRGBColorSpace) }, wind: { value: 0.5 }, rain: { value: 0 },
     rip: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -10, 0)) },
     ripMeta: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) },
@@ -1271,7 +1272,7 @@ export function renderSpot3D(o) {
     if (Math.abs(cam.fov - f) > 0.01) { cam.fov = f; cam.updateProjectionMatrix(); }
     cam.updateMatrixWorld(); }
   const lt = lightFor(o.clock, o.month, o.weather, { mist: (o.month <= 3 || o.month >= 10) && o.clock < 9 * 60 });
-  const fogD = 0.00045 * lt.fogDensity;
+  const fogD = LOOK.fog.spot * lt.fogDensity;
   s.lastFogD = fogD;
   s.aboveFog.color.setRGB(...lt.fog, THREE.SRGBColorSpace);
   s.aboveFog.density = fogD;
@@ -1345,11 +1346,9 @@ export function renderSpot3D(o) {
   const clarity = (o.weather && o.weather.clarity) || 'stained';
   const windVal = 0.25 + ((o.weather && o.weather.wind) || 6) / 22;
   wu.wind.value = windVal; wu.rain.value = /rain|storm/.test(lt.sky) ? 1 : 0; wu.gen.value = o.gen ? 1 : 0;
-  wu.reflMix.value = clarity === 'clear'
-    ? clamp(0.36 - windVal * 0.04, 0.24, 0.38)
-    : clarity === 'stained'
-      ? clamp(0.30 - windVal * 0.03, 0.20, 0.32)
-      : clamp(0.22 - windVal * 0.02, 0.14, 0.24);
+  const rm = LOOK.water.reflMix[clarity] || LOOK.water.reflMix.stained; // [base, wind slope, min, max]
+  wu.reflMix.value = clamp(rm[0] - windVal * rm[1], rm[2], rm[3]);
+  wu.fresCap.value = LOOK.water.fresCap; wu.reflTint.value = LOOK.water.reflTint;
   r.setClearColor(V.clear.setRGB(...lt.fog, THREE.SRGBColorSpace));
   r.toneMappingExposure = 1.1 + (1 - lt.day) * 0.25 + lt.cloud * 0.12;
   // ---- 2-layer deterministic procedural rod state machine + continuous baitcaster crank (W4-S2-01 / W3-S5-02) ----
@@ -2418,7 +2417,15 @@ export function spotDebug() {
       refl: S3.water && S3.water.reflStats ? { ...S3.water.reflStats } : null,
     },
     dam,
-    riprap: S3.riprapInfo || null,
+    riprap: S3.riprapInfo ? { ...S3.riprapInfo, instanceMeasuredSrgb: (() => {
+      // measured: the green channel of every rock instanceColor on the GPU buffers (linear -> sRGB), not the build-time list
+      let lo = 1, hi = 0, n = 0; const c = V.c2;
+      S3.trees.traverse((m) => {
+        if (!m.isInstancedMesh || !m.instanceColor || !m.material || !m.material.userData.riprapRock) return;
+        for (let i = 0; i < m.count; i++) { m.getColorAt(i, c); const g = Math.pow(c.g, 1 / 2.4) * 1.055 - 0.055; if (g < lo) lo = g; if (g > hi) hi = g; n++; }
+      });
+      return n ? { n, range: [Math.round(lo * 1000) / 1000, Math.round(hi * 1000) / 1000] } : null;
+    })() } : null,
     landmarks: {
       islandMarker: S3.landmarksInfo ? S3.landmarksInfo.islandMarker : null,
       islandMarkerScreen: S3.islandMarkerObj && S3.lastW > 0 && S3.lastH > 0 ? (() => {

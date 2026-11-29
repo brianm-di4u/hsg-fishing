@@ -2,6 +2,7 @@
 // the rod, a screen-space fishing line, lures, a painted-plate fish and splash particles.
 /* global THREE */
 import { mergeGeo, markShared } from './util3d.js';
+import { LOOK } from './sky.js';
 
 let _shoreTex = null;
 // Module-cached 256x256 RepeatWrapping procedural CanvasTextures for 3D boathouses & seawalls (0 KB bundle,
@@ -80,8 +81,8 @@ export function shoreTextures() {
     wg.addColorStop(1, 'rgba(42,50,38,0.34)');
     x.fillStyle = wg; x.fillRect(0, 186, 256, 70);
   });
-  // 4. Soft warm-grey Ouachita shale/novaculite riprap talus (sRGB 0.38-0.54, stroke alpha <= 0.18 per W3-S4-02 / CD-WF3-02)
-  const riprapStrokeAlpha = 0.16;
+  // 4. Soft warm-grey Ouachita shale/novaculite riprap talus (sRGB 0.38-0.54, stroke alpha LOOK.riprap.strokeAlpha <= 0.20 per W3-S4-02 / CD-WF3-02)
+  const riprapStrokeAlpha = LOOK.riprap.strokeAlpha;
   const riprap = make((x) => {
     const r = prng(409);
     x.fillStyle = '#7c776e'; x.fillRect(0, 0, 256, 256);

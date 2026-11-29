@@ -33,6 +33,26 @@ export const LOOK = {
     lampCol: hexv(0xf2b866),
     lampDayMax: 0.35,
   },
+  // FogExp2 base densities, scaled per moment by lightFor().fogDensity (WF-3 contract §2.C): the spot's above-water
+  // THREE.FogExp2 and its terrain/bank/water shaders, and the much lighter 3D map haze (a map stays readable).
+  fog: { spot: 0.00045, map: 0.00006 },
+  // Checkerboard water caps (CD-WF2-01, WF-3 contract §2.D): near-zone Fresnel cap, reflection tint toward the
+  // clarity body colour, and per-clarity planar reflection mix [base, wind slope, min, max] (0.35 cap, 0.38 calm clear).
+  water: {
+    fresCap: 0.52,
+    reflTint: 0.26,
+    reflMix: { clear: [0.36, 0.04, 0.24, 0.38], stained: [0.30, 0.03, 0.20, 0.32], muddy: [0.22, 0.02, 0.14, 0.24] },
+  },
+  // Riprap and boulder albedo ranges in sRGB (CD-WF3-05, W2-S1-04; Blender side in art-src/blender/scripts/common.py):
+  // rock.glb bakes neutral vertex colours averaging 0.556, so 0.68-0.84 instance tints land final boulders inside
+  // WF-2's 0.38-0.54 band, near the bank shader's rock 0.40-0.54. Procedural fallback rocks carry no vertex colour.
+  riprap: {
+    rockVtxMean: 0.556,
+    rockInst: [0.68, 0.84],
+    rockInstFallback: [0.40, 0.52],
+    bankRock: [0.40, 0.54],
+    strokeAlpha: 0.16,         // soft_novaculite_riprap canvas stroke alpha (<= 0.20)
+  },
 };
 
 // Sun direction from the solar position at 34.5° N (hour angle from the game's sunrise/sunset).

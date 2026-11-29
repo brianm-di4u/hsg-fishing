@@ -1,6 +1,6 @@
 // Packs art-src/ into assets/pack-<name>.js: classic scripts that register base64 assets (see src/js/gfx/assets.js),
 // so images and models load under file:// and WebGL accepts the images (data: URIs are not tainted).
-//   node tools/pack-assets.mjs [--only pack1,pack2] [--check] [--out-dir <dir>]
+//   node tools/pack-assets.mjs [--only pack1,pack2] [--check] [--out-dir <dir>] [--art <art.json>]
 // art-src/art.json: { "items": [ { "name": "fish-largemouth", "src": "fish/largemouth.png", "pack": "fish",
 //   "w": 768, "keyWhite": 22, "trim": true, "quality": 0.86 } ], "models": [ { "name": "boat", "src": "blender/export/boat.glb", "pack": "models" } ] }
 // Images are re-encoded to WebP with the harness's Chromium (launched ONLY when image items match --only).
@@ -19,8 +19,9 @@ const args = process.argv.slice(2);
 const oi = args.indexOf('--only'); const only = oi >= 0 ? args[oi + 1].split(',').filter(Boolean) : null;
 const odi = args.indexOf('--out-dir'); const OUT = odi >= 0 ? path.resolve(args[odi + 1]) : path.join(GAME, 'assets');
 const checkOnly = args.includes('--check');
+const ai = args.indexOf('--art'); const ART = ai >= 0 ? path.resolve(args[ai + 1]) : path.join(SRC, 'art.json'); // sources still resolve under art-src/
 
-const spec = JSON.parse(fs.readFileSync(path.join(SRC, 'art.json'), 'utf8'));
+const spec = JSON.parse(fs.readFileSync(ART, 'utf8'));
 const imageItems = (spec.items || []).filter((it) => !only || only.includes(it.pack));
 const modelItems = (spec.models || []).filter((m) => !only || only.includes(m.pack));
 
