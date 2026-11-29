@@ -1,5 +1,5 @@
 // Title, setup, journal, help, settings, juice frames (AC1, AC3, AC35–AC37, AC46).
-import { quick, fishAt, castTo, hookFish, catchFish, waitFor } from './helpers.mjs';
+import { quick, fishAt, castTo, hookFish, catchFish, waitFor, assetsReady, fishPlatesReady } from './helpers.mjs';
 
 export const tests = [
   {
@@ -1317,6 +1317,70 @@ export const tests = [
       await t.page.locator('[data-act="launch"]').click();
       s = await t.state();
       t.equal([s.scene, s.derived.limits.derby, s.derived.limits.limit], ['map', true, 1], 'derby rules active on launched map');
+    },
+  },
+  {
+    name: 'Dark Journal: uncaught species silhouettes measured on screen read >= 2.4:1 against their row, where the light-mode filter gives ~1.2:1 (W5-P-N05)',
+    viewports: ['desktop'],
+    async run(t) {
+      await assetsReady(t);
+      await fishPlatesReady(t);
+      await t.game('setState', { settings: { theme: 'dark' } });
+      await t.game('scene', 'journal');
+      // Screenshot one uncaught silhouette as composited (CSS filter applied), and take its shape from the canvas's
+      // own unfiltered alpha. Silhouette = opaque canvas pixels, row = transparent ones, both eroded 2 px off the edge.
+      const measure = async (inlineFilter) => {
+        const rect = await t.page.evaluate((f) => {
+          const cvs = [...document.querySelectorAll('#scene-journal .species li:not(.got) canvas')];
+          const opaque = (c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] >= 250) n++; return n; };
+          const cv = cvs.find((c) => opaque(c) > 300);
+          if (!cv) return null;
+          cvs.forEach((c) => { c.style.filter = ''; });
+          cv.style.filter = f || '';
+          cv.id = 'w5pn05-sil';
+          cv.scrollIntoView({ block: 'center' });
+          const r = cv.getBoundingClientRect();
+          return { x: r.x, y: r.y, w: r.width, h: r.height, fish: cv.dataset.fish, filter: getComputedStyle(cv).filter };
+        }, inlineFilter);
+        if (!rect) return null;
+        await t.waitFrames(2);
+        const png = await t.page.screenshot({ clip: { x: rect.x, y: rect.y, width: rect.w, height: rect.h } });
+        const m = await t.page.evaluate(async (b64) => {
+          const bin = atob(b64); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+          const bmp = await createImageBitmap(new Blob([u8], { type: 'image/png' }));
+          const W = bmp.width, H = bmp.height;
+          const a = document.createElement('canvas'); a.width = W; a.height = H; const ax = a.getContext('2d'); ax.drawImage(bmp, 0, 0);
+          const shot = ax.getImageData(0, 0, W, H).data;
+          const b = document.createElement('canvas'); b.width = W; b.height = H; const bx = b.getContext('2d'); bx.drawImage(document.getElementById('w5pn05-sil'), 0, 0, W, H);
+          const al = bx.getImageData(0, 0, W, H).data;
+          const A = (x, y) => (x < 0 || y < 0 || x >= W || y >= H ? -1 : al[(y * W + x) * 4 + 3]);
+          const all = (x, y, ok) => { for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (!ok(A(x + dx, y + dy))) return false; return true; };
+          const fg = [0, 0, 0], bg = [0, 0, 0]; let nf = 0, nb = 0;
+          for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+            const o = (y * W + x) * 4;
+            if (all(x, y, (v) => v >= 250)) { fg[0] += shot[o]; fg[1] += shot[o + 1]; fg[2] += shot[o + 2]; nf++; }
+            else if (all(x, y, (v) => v === 0)) { bg[0] += shot[o]; bg[1] += shot[o + 1]; bg[2] += shot[o + 2]; nb++; }
+          }
+          const mean = (c, n) => c.map((v) => Math.round(v / Math.max(1, n)));
+          const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+          const F = mean(fg, nf), B = mean(bg, nb);
+          const l1 = lum(F), l2 = lum(B);
+          return { nf, nb, sil: F, row: B, ratio: Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100 };
+        }, png.toString('base64'));
+        return { ...rect, ...m };
+      };
+      let dark = null;
+      for (let i = 0; i < 40 && !(dark && dark.nf > 150 && dark.nb > 150); i++) { dark = await measure(''); if (!(dark && dark.nf > 150)) await t.waitFrames(3); }
+      t.expect(!!dark && dark.nf > 150 && dark.nb > 150, `an uncaught silhouette and its row were both measured (${JSON.stringify(dark)})`);
+      t.expect(/invert\(0\.75\)/.test(dark.filter), `the dark stylesheet filter applies (${dark.filter})`);
+      t.expect(dark.ratio >= 2.4, `Dark: uncaught silhouette reads ${dark.ratio}:1 against its row (sil ${dark.sil}, row ${dark.row})`);
+      // control: the light-mode filter on the same dark row collapses (so the measurement can see the failure)
+      const legacy = await measure('brightness(0) opacity(0.35)');
+      t.expect(!!legacy && legacy.ratio < 1.5, `control: the light-mode filter on the dark row reads only ${legacy && legacy.ratio}:1`);
+      t.expect(dark.ratio >= legacy.ratio * 1.8, `Dark filter at least 1.8x the light-mode filter's contrast (${dark.ratio} vs ${legacy.ratio})`);
+      t.log(`dark ${dark.fish}: ${dark.ratio}:1 (sil ${dark.sil}, row ${dark.row}, ${dark.nf}/${dark.nb} px); light-mode filter on dark row ${legacy.ratio}:1`);
+      await t.page.evaluate(() => { const c = document.getElementById('w5pn05-sil'); if (c) { c.style.filter = ''; c.removeAttribute('id'); } });
+      await t.shot('35e-w5-p-n05-dark-journal');
     },
   },
 ];

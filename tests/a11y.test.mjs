@@ -2328,4 +2328,117 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: '2D fallback measured: bite lure holds still with no Strike Coral ring pixels under reduced motion, clamped PULL pill previews surgeWindup in Alert Gold, damped 2D gauge (W5-P-N05)',
+    viewports: ['desktop'],
+    async run(t) {
+      // Frames are stepped by hand: animAt freezes the loop's dt at 0, so only renderDt advances canvas time.
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 86, settings: { motion: 'full', graphics: '2d' } });
+      await fishAt(t, 'h-docks');
+      await t.game('pause');
+      await castTo(t, 0.5, 0.36);
+      await t.game('act', 'forceBite', 'largemouth', 3.4);
+      await t.game('act', 'animAt', 0);
+      // Red-dominant pixels in the lower half of a 9..46 px annulus round the drawn lure: the bite ring (the
+      // starburst sits above the lure, the lure dot is inside 9 px, and the water, boat and line are never red).
+      const coralRing = (b) => t.page.evaluate((p) => {
+        const cv = document.getElementById('cv');
+        const k = cv.width / cv.getBoundingClientRect().width;
+        const r0 = 9 * k, r1 = 46 * k, cx = p.x * k, cy = p.y * k;
+        const x0 = Math.max(0, Math.floor(cx - r1)), y0 = Math.max(0, Math.floor(cy + 4 * k));
+        const w = Math.min(cv.width - x0, Math.ceil(2 * r1)), h = Math.min(cv.height - y0, Math.ceil(r1));
+        const d = cv.getContext('2d').getImageData(x0, y0, w, h).data;
+        let n = 0;
+        for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+          const dx = x0 + i - cx, dy = y0 + j - cy, rr = Math.hypot(dx, dy);
+          if (rr < r0 || rr > r1) continue;
+          const o = (j * w + i) * 4;
+          if (d[o] > 120 && d[o] > d[o + 1] + 60 && d[o] > d[o + 2] + 60) n++;
+        }
+        return n;
+      }, { x: b.lureX, y: b.lureY });
+      const biteFrames = async (n, dt) => {
+        const out = [];
+        for (let i = 0; i < n; i++) {
+          await t.game('act', 'renderDt', dt);
+          const b = (await t.game('act', 'layout')).fishHud.bite;
+          out.push({ x: b.lureX, y: b.lureY, ring: await coralRing(b), star: b.starburstOuter, is3D: b.is3D });
+        }
+        return out;
+      };
+      const spread = (a) => Math.round((Math.max(...a) - Math.min(...a)) * 10) / 10;
+
+      // control, motion on: the lure jitters and the ring shows (so the measurement can see both)
+      await biteFrames(6, 0.25); // 1.5 s: the bite's own coral ripple has expired
+      const full = await biteFrames(10, 1 / 60);
+      t.equal(full[0].is3D, false, 'the 2D fallback draws the spot');
+      t.expect(spread(full.map((f) => f.x)) >= 2 && spread(full.map((f) => f.y)) >= 1, `motion on: the 2D bite lure jitters (x spread ${spread(full.map((f) => f.x))} px, y spread ${spread(full.map((f) => f.y))} px)`);
+      t.expect(full.filter((f) => f.ring > 0).length >= 5, `motion on: Strike Coral ring pixels in >= 5 of 10 frames (${full.map((f) => f.ring).join(',')})`);
+
+      // reduced motion: zero jitter, zero ring pixels, one starburst size, lure at its true position
+      await t.game('setState', { settings: { motion: 'reduced' } });
+      t.equal((await t.state()).ui.reduced, true, 'reduced motion active');
+      await biteFrames(6, 0.25);
+      const red = await biteFrames(10, 1 / 60);
+      const s = await t.state();
+      const lay = await t.game('act', 'layout');
+      const trueX = Math.round((lay.water.x + s.fish.lureP.x * lay.water.w) * 10) / 10;
+      const trueY = Math.round((lay.water.y + s.fish.lureP.y * lay.water.h) * 10) / 10;
+      t.equal([spread(red.map((f) => f.x)), spread(red.map((f) => f.y))], [0, 0], 'reduced: the 2D bite lure moves 0 px over 10 frames of 1/60 s');
+      t.expect(Math.abs(red[0].x - trueX) <= 0.11 && Math.abs(red[0].y - trueY) <= 0.11, `reduced: the lure is drawn at its true spot (${red[0].x}, ${red[0].y}) vs (${trueX}, ${trueY})`);
+      t.equal(red.map((f) => f.ring), red.map(() => 0), 'reduced: no Strike Coral ring pixels round the lure in any frame');
+      t.equal([spread(red.map((f) => f.star)), red[0].star], [0, 27], 'reduced: one static 6-point starburst (outer radius r + 10 = 27 px)');
+
+      // 2D fight, motion on: the opposing PULL pill eases 140 ms, previews nextHeading in Alert Gold, and stays inside the water
+      await t.game('setState', { settings: { motion: 'full' } });
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { dist: 45, stamina: 0.8, tension: 0.35, heading: 1, nextHeading: null, surge: 0, surgeWindup: 0, surgeT: 99, jumpT: 99, jump: 0, jumpWindup: 0, x: 0.5, y: 0.45 } } });
+      for (let i = 0; i < 20; i++) await t.game('act', 'renderDt', 1 / 60);
+      const goldIn = (c) => t.page.evaluate((q) => {
+        const cv = document.getElementById('cv');
+        const k = cv.width / cv.getBoundingClientRect().width;
+        const x0 = Math.max(0, Math.floor((q.x0 - 8) * k)), y0 = Math.max(0, Math.floor((q.y0 - 8) * k));
+        const w = Math.ceil((q.x1 - q.x0 + 16) * k), h = Math.ceil((q.y1 - q.y0 + 16) * k);
+        const d = cv.getContext('2d').getImageData(x0, y0, w, h).data;
+        let n = 0;
+        for (let o = 0; o < d.length; o += 4) if (Math.abs(d[o] - 242) < 30 && Math.abs(d[o + 1] - 165) < 34 && d[o + 2] < 115) n++;
+        return n;
+      }, c);
+      let L2 = await t.game('act', 'layout');
+      let ch = L2.fishHud.chevron;
+      const inside = (c, w) => c.x0 >= w.x + 8 && c.x1 <= w.x + w.w - 8 && c.y0 >= w.y + 30 && c.y1 <= w.y + w.h - 20;
+      t.expect(!!ch && ch.label === '< PULL' && ch.flipT === 1 && inside(ch, L2.water), `2D fight: '< PULL' opposes a fish running right, inside the water (${JSON.stringify(ch)})`);
+      const goldCalm = await goldIn(ch);
+      await t.game('setState', { fish: { fight: { surgeWindup: 0.3, nextHeading: -1 } } });
+      await t.game('act', 'renderDt', 1 / 60);
+      L2 = await t.game('act', 'layout');
+      ch = L2.fishHud.chevron;
+      t.expect(ch.pullDir === 1 && ch.windup === true && ch.flipT > 0.1 && ch.flipT < 0.14 && ch.dispDir > -1 && ch.dispDir < 1, `2D windup: pill previews 'PULL >' and starts the 140 ms flip (flipT ${ch.flipT} after 1/60 s, dispDir ${ch.dispDir})`);
+      for (let i = 0; i < 8; i++) await t.game('act', 'renderDt', 1 / 60);
+      L2 = await t.game('act', 'layout');
+      ch = L2.fishHud.chevron;
+      const goldWind = await goldIn(ch);
+      t.expect(ch.label === 'PULL >' && ch.flipT === 1 && ch.dispDir === 1 && inside(ch, L2.water), `2D windup: the flip settles at 'PULL >' inside the water after 9 frames (${JSON.stringify(ch)})`);
+      t.expect(goldWind >= 40 && goldCalm <= 4, `2D windup: Alert Gold pixels round the pill ${goldCalm} -> ${goldWind}`);
+      await t.shot('12g-w5-p-n05-2d-pull-windup', { wait: false });
+
+      // 2D gauge: a tension step eases in (critically damped) instead of snapping, and never overshoots
+      await t.game('setState', { fish: { fight: { surgeWindup: 0, tension: 0.94 } } });
+      await t.game('act', 'renderDt', 1 / 60);
+      const g1 = (await t.game('act', 'layout')).fishHud.gauge;
+      let gMax = g1.needleTension, gEnd = g1;
+      for (let i = 0; i < 30; i++) {
+        await t.game('act', 'renderDt', 1 / 60);
+        gEnd = (await t.game('act', 'layout')).fishHud.gauge;
+        gMax = Math.max(gMax, gEnd.needleTension);
+      }
+      t.expect(g1.needleTension > 0.36 && g1.needleTension < 0.5, `2D gauge: one 1/60 s frame after 0.35 -> 0.94 the needle reads ${g1.needleTension}, not 0.94`);
+      t.expect(Math.abs(gEnd.needleTension - 0.94) <= 0.01 && gMax <= 0.941, `2D gauge: settles at 0.94 with no overshoot (end ${gEnd.needleTension}, max ${gMax})`);
+      t.log(`motion on: lure spread ${spread(full.map((f) => f.x))}/${spread(full.map((f) => f.y))} px, ring px ${full.map((f) => f.ring).join(',')}; reduced: spread ${spread(red.map((f) => f.x))}/${spread(red.map((f) => f.y))} px, ring px ${red.map((f) => f.ring).join(',')}, star ${red[0].star}; gold ${goldCalm} -> ${goldWind}; needle ${g1.needleTension} -> ${gEnd.needleTension} (max ${gMax})`);
+
+      await t.game('act', 'animAt', null);
+      await t.game('resume');
+      await t.game('setState', { settings: { motion: 'auto', graphics: 'auto' } });
+    },
+  },
 ];
