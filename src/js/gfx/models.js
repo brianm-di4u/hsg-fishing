@@ -13,12 +13,13 @@ export function makeBoat(colors = {}) {
     b.userData.length = 6.2;
     b.userData.motor = b.getObjectByName('motor');
     b.userData.liveryHullHex = BOAT_LIVERY.hullHex;
-    // Clone ONLY the bow/dash sonar 'screen' material instance to add diegetic blue-amber backlight without mutating shared MODELS.boat (CD-WF6-04)
+    // Clone ONLY the bow/dash sonar 'screen' material instance to add a diegetic backlight in the HUD sonar-column blue without mutating shared MODELS.boat (CD-WF6-04).
+    // Exact name match: the glass 'windscreen' material must stay unlit (W3-S3-04).
     let screenLit = false;
     b.traverse((o) => {
       if (!o.isMesh || !o.material) return;
       const patch = (m) => {
-        if (!m || !/screen/i.test(m.name || '')) return m;
+        if (!m || m.name !== 'screen') return m;
         const c = m.clone();
         c.userData = {};
         c.emissive = new THREE.Color(0x1d5878);

@@ -2529,6 +2529,26 @@ export function spotDebug() {
       defaultHullHex: BOAT_LIVERY.hullHex,
       defaultTrimHex: BOAT_LIVERY.trimHex,
       screenBacklit: !!(S3.boat && S3.boat.userData.screenBacklit),
+      glbBoat: !!(S3.boat && MODELS.boat && (() => { let n = 0; S3.boat.traverse((o) => { if (o.isMesh && o.geometry && o.geometry.userData && o.geometry.userData.shared === true) n++; }); return n > 0; })()),
+      // live scene-graph read: every boat material with a non-black emissive (W3-S3-04)
+      screenGlow: S3.boat ? (() => {
+        const out = [];
+        S3.boat.traverse((o) => {
+          if (!o.isMesh || !o.material) return;
+          for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+            if (m && m.emissive && m.emissiveIntensity > 0 && m.emissive.getHex() !== 0) out.push({ name: m.name || '', emissiveHex: m.emissive.getHex(), intensity: Math.round(m.emissiveIntensity * 1000) / 1000, shared: !!(m.userData && m.userData.shared) });
+          }
+        });
+        return out;
+      })() : null,
+      sourceScreenEmissiveHex: MODELS.boat ? (() => {
+        let hex = null;
+        MODELS.boat.traverse((o) => {
+          if (!o.isMesh || !o.material) return;
+          for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m && m.name === 'screen' && m.emissive) hex = m.emissive.getHex();
+        });
+        return hex;
+      })() : null,
       pos: S3.boat ? S3.boat.position.toArray().map((v) => Math.round(v * 1000) / 1000) : null,
       rot: S3.boat ? S3.boat.rotation.toArray().slice(0, 3).map((v) => Math.round(v * 10000) / 10000) : null,
       motion: S3.boatMotion ? { ...S3.boatMotion } : null,

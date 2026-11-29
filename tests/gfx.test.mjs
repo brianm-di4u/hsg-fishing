@@ -2257,4 +2257,24 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'W3-S3-04: only the bow/dash sonar screen glows (cloned material), the windscreen and the shared MODELS.boat source stay unlit',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await ready3d(t);
+      await fishAt(t, 'h-docks');
+      const s = await waitFor(t, (q) => q.gfx.spot && q.gfx.spot.boat && Array.isArray(q.gfx.spot.boat.screenGlow), 10000, '3D spot boat built');
+      const b = s.gfx.spot.boat;
+      t.expect(b.glbBoat === true, `the spot uses the Blender boat model (glbBoat ${b.glbBoat})`);
+      // read from the live scene graph: every boat material whose emissive is not black
+      const names = b.screenGlow.map((g) => g.name).sort();
+      t.equal(names, ['screen'], `exactly one glowing boat material, the sonar 'screen' (got ${JSON.stringify(b.screenGlow)})`);
+      const g = b.screenGlow[0] || {};
+      t.equal(g.emissiveHex, 0x1d5878, 'screen backlight is the HUD sonar-column blue 0x1d5878');
+      t.expect(g.intensity >= 0.3 && g.intensity <= 0.8, `screen backlight stays subtle (emissiveIntensity ${g.intensity})`);
+      t.equal(g.shared, false, 'the glowing screen material is a per-boat clone, not the shared cache entry');
+      t.equal(b.sourceScreenEmissiveHex, 0, 'shared MODELS.boat screen material keeps a black emissive (CD-WF6-04)');
+      t.equal(s.gfx.gpuStats.sharedDisposed, 0, 'no shared boat resource disposed');
+    },
+  },
 ];
