@@ -497,6 +497,9 @@ export const tests = [
       const check = async (lake, id, forced) => {
         await t.game('act', 'select', id);
         await t.waitFrames(2);
+        // the dock is measured on the resting card: wait until its 180 ms card-in-x slide (translateX from ±14 px) has
+        // finished, or a box read mid-slide sits up to 14 px off its dock (the after-W4-B18 suite read 7.5 and 2 px)
+        await t.page.evaluate(() => { const el = document.getElementById('card'); return el && !el.hidden ? Promise.all(el.getAnimations().map((a) => a.finished)).then(() => true) : false; });
         const lay = await t.game('act', 'layout');
         const ex = lay.mapOverlay.exclusions, c = lay.card, mb = lay.mapbar;
         if (!c || !ex.selPin) { t.fail(`${lake} ${id}: #card open with a projected pin (card ${!!c}, pin ${!!ex.selPin})`); return null; }

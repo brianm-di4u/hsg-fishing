@@ -1306,13 +1306,27 @@ export const tests = [
       s = await t.state();
       t.expect(s.fish.lastAcc >= 0.95, `Assist 1.8 s ring peaks at 0.90 s (${s.fish.lastAcc})`);
 
-      // Assist mode at t=0.62 s: ringAt(0.62, 1.8) = 0.219 <= 0.22 sweet-spot -> acc >= 0.85
+      // Assist mode at t=0.64 s: ringAt(0.64, 1.8) = 0.192 <= 0.22 sweet-spot -> acc >= 0.85 (real keydown/keyup, wall clock).
+      // The sweet spot's edge is 0.6203 s: the old 0.62 s probe (ringAt 0.2204) sat 0.28 ms outside it and passed only on
+      // the input latency between chargeAt and keyup, so it failed on a quiet machine (after-W4-B18 suite, acc 0.78).
       await t.game('setState', { fish: { phase: 'aim', flight: null, lureP: null, charge: null } });
       await t.page.keyboard.down(' ');
-      await t.game('act', 'chargeAt', 0.62);
+      await t.game('act', 'chargeAt', 0.64);
       await t.page.keyboard.up(' ');
       s = await t.state();
-      t.expect(s.fish.lastAcc >= 0.85, `Assist 0.22 sweet-spot rewards release at 0.62 s (${s.fish.lastAcc})`);
+      t.expect(s.fish.lastAcc >= 0.85, `Assist 0.22 sweet-spot rewards release at 0.64 s (${s.fish.lastAcc})`);
+      // ...and the 0.22 edge itself, deterministically (a held charge of exact length, no wall clock; released by Space):
+      // 0.63 s (ringAt 0.206) is inside -> >= 0.85; 0.61 s (ringAt 0.235) is outside -> plain 1 - r = 0.765 (< 0.85)
+      for (const [hold, inside] of [[0.63, true], [0.61, false]]) {
+        await t.game('setState', { fish: { phase: 'aim', flight: null, lureP: null, charge: null } });
+        const aim = (await t.state()).fish.aim;
+        await t.game('act', 'charge', aim.x, aim.y, hold);
+        await t.page.keyboard.up(' ');
+        s = await t.state();
+        const plain = 1 - (1 + Math.cos((2 * Math.PI * hold) / 1.8)) / 2;
+        if (inside) t.expect(s.fish.lastAcc >= 0.85, `Assist sweet spot holds at ${hold} s, inside the 0.22 edge (${s.fish.lastAcc})`);
+        else t.expect(s.fish.lastAcc < 0.85 && Math.abs(s.fish.lastAcc - plain) <= 0.006, `Assist sweet spot ends at the 0.22 edge: ${hold} s scores the plain 1 - r = ${plain.toFixed(3)} (${s.fish.lastAcc})`);
+      }
 
       // Assist mode auto-pops 0.9 s snags cleanly
       await t.game('setState', { fish: { phase: 'aim', flight: null, lureP: null, charge: null } });
