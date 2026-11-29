@@ -456,4 +456,35 @@ export const tests = [
       await t.page.locator('#modal [data-act="closeModal"]').click();
     },
   },
+  {
+    name: 'W4-S2-04: 3D map boat climbs onto plane with the run speed (d/dt easeIO) and settles at the end, with no first- or last-frame pitch or lift snap',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await waitFor(t, (q) => q.gfx && q.gfx.map3d && !q.gfx.loading && q.gfx.dbg && q.gfx.dbg.boatPlane, 15000, 'Hamilton 3D map ready');
+      await t.waitFrames(2);
+      let b = (await t.state()).gfx.dbg.boatPlane;
+      t.equal([b.pitch, b.lift], [0, 0.25], 'a parked hull rests level at 0.25');
+      await t.game('pause'); // run.t only moves when the test sets it
+      t.expect(await t.game('act', 'runTo', 'h-garvan'), 'run to Garvan Point starts');
+      const dur = (await t.state()).day.run.dur, frameT = 1 / (60 * dur);
+      const read = async (rt) => { await t.game('setState', { day: { run: { t: rt } } }); await t.waitFrames(1); return (await t.state()).gfx.dbg.boatPlane; };
+      const first = await read(0);
+      t.equal([first.pitch, first.lift], [0, 0.25], 'the first run frame has not snapped onto plane (was 0.08 rad / 0.6)');
+      let prev = first, maxDP = 0, maxDL = 0, peak = first;
+      for (let rt = frameT; rt < 1 + frameT / 2; rt += frameT) {
+        const cur = await read(Math.min(1, rt));
+        maxDP = Math.max(maxDP, Math.abs(cur.pitch - prev.pitch)); maxDL = Math.max(maxDL, Math.abs(cur.lift - prev.lift));
+        if (cur.pitch > peak.pitch) peak = cur;
+        prev = cur;
+      }
+      t.expect(Math.abs(peak.pitch - 0.08) < 1e-3 && Math.abs(peak.lift - 0.6) < 1e-3, `mid-run the hull is fully on plane (pitch ${peak.pitch} rad, lift ${peak.lift})`);
+      t.expect(maxDP <= 0.02 && maxDL <= 0.09, `no 60 Hz run frame (${dur.toFixed(2)} s run) moves the hull more than 0.02 rad / 0.09 (max ${maxDP.toFixed(4)} rad, ${maxDL.toFixed(3)})`);
+      t.equal([prev.pitch, prev.lift], [0, 0.25], 'the last run frame has already settled off plane');
+      await t.game('resume');
+      await waitFor(t, (q) => !q.day.run && q.day.boat.at === 'h-garvan', 8000, 'run finished at Garvan Point');
+      await t.waitFrames(2);
+      b = (await t.state()).gfx.dbg.boatPlane;
+      t.equal([b.pitch, b.lift], [0, 0.25], 'the parked hull at the spot rests level');
+    },
+  },
 ];

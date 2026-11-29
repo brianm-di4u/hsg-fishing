@@ -551,7 +551,7 @@ function build(o) {
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, canopyShadow, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, landmarksInfo, islandMarkerObj, garvanLights, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, boatBase: [0.15, 0, 2.2], boatMotion: { heave: 0, roll: 0, braceY: 0, braceRoll: 0, windScale: 0.6 }, rod, line, spray, crowns, bubbles, precip, lureFor, lures, lureBladeAng: 0, jerkDir: 1, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, eagleAnim: { bank: 0, flap: 0.1, cycleS: 4.0 }, jelly: null, jellyInUw: false, jellyAnim: { pulse: 0, periodS: 1.8, curve: 'easeOutQuad' }, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, rodRoll: 0, basePitch: 0, reelAngle: 0, reelVel: 0, reelPeakVel: 14, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, hookLockT: 0, hookKickT: 0, hookZipT: 0, dartGlintT: 0, snagPopT: 0, snapRecoilT: 0, snapKickT: 0, snapWhipT: 0, snapTipDropPending: false, lastSnapWhipActive: false, lastTargetV: new THREE.Vector3(0, 0.1, -10), snapStart: new THREE.Vector3(0, 0.1, -10), lastCamKickRad: 0, lastSnapHoldActive: false, landedT: 0, lastPhase: '', fightRipAcc: 0, jumpBubbleAcc: 0, lastSplash: null, lastVfxBeat: null, flightAnim: null, jumpStretch: [1, 1], lastSurgeAmp: 0, buttOffX: 0, buttOff: [0, 0, 0], rodSockets: { rodYaw: 0, rodRoll: 0, basePitch: 0, flexExp: 2.0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, snagPop: 0, snapRecoil: 0, surgeShake: 0 }, rodPhase: 'aim', fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, canopyShadow, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, landmarksInfo, islandMarkerObj, garvanLights, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, boatBase: [0.15, 0, 2.2], boatMotion: { heave: 0, roll: 0, braceY: 0, braceRoll: 0, windScale: 0.6 }, rod, line, spray, crowns, bubbles, precip, lureFor, lures, lureBladeAng: 0, jerkDir: 1, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, eagleAnim: { bank: 0, flap: 0.1, cycleS: 4.0 }, jelly: null, jellyInUw: false, jellyAnim: { pulse: 0, periodS: 1.8, curve: 'easeOutQuad' }, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, rodRoll: 0, basePitch: 0, reelAngle: 0, reelVel: 0, reelPeakVel: 14, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, hookLockT: 0, hookKickT: 0, hookZipT: 0, dartGlintT: 0, snagPopT: 0, snapRecoilT: 0, snapKickT: 0, snapWhipT: 0, snapTipDropPending: false, lastSnapWhipActive: false, lastTargetV: new THREE.Vector3(0, 0.1, -10), snapStart: new THREE.Vector3(0, 0.1, -10), lastCamKickRad: 0, lastSnapHoldActive: false, landedT: 0, lastPhase: '', fightRipAcc: 0, jumpBubbleAcc: 0, lastSplash: null, lastVfxBeat: null, flightAnim: null, jumpStretch: [1, 1], jumpMag: 1, lastSurgeAmp: 0, buttOffX: 0, buttOff: [0, 0, 0], rodSockets: { rodYaw: 0, rodRoll: 0, basePitch: 0, flexExp: 2.0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, snagPop: 0, snapRecoil: 0, surgeShake: 0 }, rodPhase: 'aim', fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 // Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
@@ -1128,6 +1128,9 @@ const HOOK_KICK_MAX = 0.022;    // <= 0.025 rad upward pitch kick, zero roll
 const SNAP_HOLD_DUR = 0.05;     // 50 ms post-fight line-snap recoil beat
 const SNAP_KICK_DUR = 0.18;     // 180 ms line-snap camera kick duration (s)
 const SNAP_KICK_MAX = 0.028;    // <= 0.030 rad camera pitch kick, zero roll
+const JUMP_MAG = 1.35;          // airborne fish plate read (x body length) at the top of a leap
+const JUMP_MAG_EDGE = 0.18;     // share of the leap (each end) that eases the read in and out (126 ms on a 0.7 s jump)
+const smooth01 = (x) => { const t = clamp(x, 0, 1); return t * t * (3 - 2 * t); };
 
 // o: { lakeId, spotId, month, clock, weather, R (view rect), W, H, portrait, dt, reduced, fish (S.fish), gen }
 export function renderSpot3D(o) {
@@ -1655,7 +1658,8 @@ export function renderSpot3D(o) {
       const fm = fishFor(s, fi.sp, fi.w); fm.visible = true;
       const arch = fm.userData.arch || fishArchetype(fi.sp, SPECIES[fi.sp]);
       const jumping = fi.jump > 0;
-      const u = jumping ? clamp(1 - fi.jump / 0.7, 0, 1) : 0;
+      // jump progress over this fish's own leap length (tailrace darters 0.58 s, gar 0.72 s), so u starts at 0 at the breach (W4-S2-04)
+      const u = jumping ? clamp(1 - fi.jump / (fi.jumpDur || 0.7), 0, 1) : 0;
       const uG = jumping ? clamp(u + 0.16 * Math.sin(2 * Math.PI * u), 0, 1) : 0;
       let yy;
       if (jumping) {
@@ -1685,7 +1689,12 @@ export function renderSpot3D(o) {
       const jumpPitch = jumping ? (0.5 - uG) * 1.15 : 0;
       fm.position.set(X, yy, Z);
       if (jumping) {
-        const k = fishLen(fi.sp, fi.w) * 1.35;
+        // 1.35x airborne read eased in over the first and out over the last 18% of the leap (fish sits at the waterline there),
+        // so breach and re-entry no longer pop the plate 1.0x -> 1.35x in one frame (W4-S2-04)
+        const magK = smooth01(u / JUMP_MAG_EDGE) * smooth01((1 - u) / JUMP_MAG_EDGE);
+        const jumpMag = 1 + (JUMP_MAG - 1) * magK;
+        s.jumpMag = Math.round(jumpMag * 1000) / 1000;
+        const k = fishLen(fi.sp, fi.w) * jumpMag;
         // Velocity-coupled launch/plunge stretch (+-12%: +12% X / -12% Y at full launch & plunge speed, neutral 1.0 at apex hang; W4-S1-03 / WF-4 §1.C)
         const velK = o.reduced ? 0 : clamp(Math.abs(1 - 2 * uG), 0, 1);
         const stretchX = 1 + 0.12 * velK;
@@ -1694,7 +1703,7 @@ export function renderSpot3D(o) {
         s.jumpStretch[0] = Math.round(stretchX * 1000) / 1000;
         s.jumpStretch[1] = Math.round(stretchY * 1000) / 1000;
       } else {
-        s.jumpStretch[0] = 1; s.jumpStretch[1] = 1;
+        s.jumpStretch[0] = 1; s.jumpStretch[1] = 1; s.jumpMag = 1;
       }
       fm.rotation.set(jumping ? 0 : s.fishRoll, s.fishYaw + thrashYaw, jumpPitch);
       fm.updateMatrixWorld(true);
@@ -2619,7 +2628,7 @@ export function fishDebug() {
       uFreq: u.uFreq.value, uAmp: u.uAmp.value, uHeadLock: u.uHeadLock.value, uBendCap: u.uBendCap.value,
       sunDir: u.sunDir.value.toArray().map((v) => Math.round(v * 1000) / 1000),
     } : null,
-    pos: m.position.toArray().map((v) => Math.round(v * 100) / 100), scale: m.scale.x, scaleVec: m.scale.toArray().map((v) => Math.round(v * 1000) / 1000), jumpStretch: S3.jumpStretch ? S3.jumpStretch.slice() : [1, 1], rot: m.rotation.toArray().slice(0, 3),
+    pos: m.position.toArray().map((v) => Math.round(v * 100) / 100), scale: m.scale.x, scaleVec: m.scale.toArray().map((v) => Math.round(v * 1000) / 1000), jumpStretch: S3.jumpStretch ? S3.jumpStretch.slice() : [1, 1], jumpMag: S3.jumpMag ?? 1, rot: m.rotation.toArray().slice(0, 3),
     min: pr(bb.min.x, bb.min.y, 0), max: pr(bb.max.x, bb.max.y, 0), bb: [bb.min.toArray(), bb.max.toArray()],
   };
 }

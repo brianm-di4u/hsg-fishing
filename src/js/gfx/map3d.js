@@ -90,7 +90,7 @@ function build(lakeId, month) {
   for (let j = 0; j < h; j += 2) for (let i = 0; i < w; i += 2) if (L.mask[j * w + i]) { const x = i * cell, z = j * cell; x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
   for (const p of [...L.allPoints(), ...LAKES[lakeId].landmarks]) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.y); z1 = Math.max(z1, p.y); }
   const pad = 22; const box = [clamp(x0 - pad, 0, LW), clamp(z0 - pad, 0, LH), clamp(x1 + pad, 0, LW), clamp(z1 + pad, 0, LH)];
-  return { lakeId, month, tier: GFX.tier, segW, segH, res, L, scene, camera, terrain, water, sky, dams, bridges, boat, wake, lights, vScale, box, fitKey: '', time: 0, follow: 0, lastRun: null, lastPerf: null };
+  return { lakeId, month, tier: GFX.tier, segW, segH, res, L, scene, camera, terrain, water, sky, dams, bridges, boat, wake, lights, vScale, box, fitKey: '', time: 0, follow: 0, planeK: 0, lastRun: null, lastPerf: null };
 }
 
 // Fit the camera so the framing box fills the map rectangle (tilted perspective, north up; portrait: north right).
@@ -114,6 +114,16 @@ function fit(m, rect, portrait, W, H) {
   const offX = (a + c) / 2 - (rect.x + rect.w / 2), offY = (b + e) / 2 - (rect.y + rect.h / 2);
   cam.setViewOffset(W, H, offX, offY, W, H); cam.updateProjectionMatrix();
   m.base = { pos: cam.position.clone(), target: new THREE.Vector3(cx, 0, cz), d: hi, offX, offY, pitch, yaw };
+}
+
+const BOAT_REST_Y = 0.25, BOAT_PLANE_Y = 0.6, BOAT_PLANE_PITCH = 0.08; // hull at rest vs on plane (lake units, rad)
+const BOAT_PLANE_SPEED = 0.6; // share of peak run speed at which the hull is fully on plane
+// run progress t (0..1) -> on-plane share: ground speed of easeIO(t) is 4t / 4(1 - t), 2 at the midpoint
+export function boatPlaneK(t) {
+  const u = clamp(+t || 0, 0, 1);
+  const speed = (u < 0.5 ? 4 * u : 4 * (1 - u)) / 2;
+  const x = clamp(speed / BOAT_PLANE_SPEED, 0, 1);
+  return x * x * (3 - 2 * x);
 }
 
 // opts: { lakeId, month, clock, weather, rect, portrait, W, H, dt, reduced, boat:{x,y,ang}, run }
@@ -146,12 +156,15 @@ export function renderMap3D(o) {
   m.lastLight = { day: lt.day, moon: lt.moon, ambI: mapAmbI, dirI: dir.intensity, hemiI: hemi.intensity };
   // boat and wake: hide 3D boat mesh when the crisp 2D HUD boat icon renders (W2-P-N03), keeping 3D wake active for runs
   const b = o.boat; m.boat.visible = o.showBoat3D === true;
-  m.boat.position.set(b.x, 0.25, b.y); m.boat.rotation.set(0, -b.ang, 0);
+  // on-plane attitude follows the run's ground speed d/dt easeIO(t) (main.js), so the hull climbs onto plane as it
+  // accelerates and settles as it slows, instead of snapping to 0.08 rad / 0.6 m on the first and last frame (W4-S2-04)
+  const planeK = o.run ? boatPlaneK(o.run.t) : 0;
+  m.planeK = planeK;
+  m.boat.position.set(b.x, BOAT_REST_Y + (BOAT_PLANE_Y - BOAT_REST_Y) * planeK, b.y); m.boat.rotation.set(0, -b.ang, BOAT_PLANE_PITCH * planeK);
   if (o.run) {
     if (m.lastRun !== o.run) { m.wake.reset(); m.lastRun = o.run; }
-    m.boat.rotation.z = 0.08; m.boat.position.y = 0.6;
     m.wake.push(b.x - Math.cos(b.ang) * 12, b.y - Math.sin(b.ang) * 12, m.time);
-  } else m.boat.rotation.z = 0;
+  }
   m.wake.update(m.time, 2.2, 2.5, 11, 0.3);
   m.wake.material.uniforms.light.value = 0.4 + lt.day * 0.6;
   m.wakeActive = !!o.run;
@@ -191,6 +204,7 @@ export function mapDebug() {
     base: M.base && { d: Math.round(M.base.d), off: [M.base.offX, M.base.offY] },
     box: M.box, p: projectMap(500, 300),
     light: M.lastLight || null, boat3dVisible: !!M.boat.visible, wakeActive: !!M.wakeActive,
+    boatPlane: { k: Math.round((M.planeK || 0) * 1000) / 1000, pitch: Math.round(M.boat.rotation.z * 10000) / 10000, lift: Math.round(M.boat.position.y * 1000) / 1000 },
     perf: {
       segW: M.segW, segH: M.segH, terrainTris: M.segW * M.segH * 2,
       damDrawCalls: M.dams ? 1 : 0, bridgeDrawCalls: M.bridges ? 1 : 0,

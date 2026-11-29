@@ -2131,6 +2131,46 @@ export const tests = [
     },
   },
   {
+    name: 'W4-S2-04: the 3D jump read eases 1.0x -> 1.35x -> 1.0x across breach and re-entry (no 1-frame scale pop), and leap progress runs over the fish jumpDur',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' }, seed: 98 });
+      await ready3d(t);
+      await fishAt(t, 'h-channel');
+      await castTo(t, 0.5, 0.42);
+      await t.game('pause');
+      await t.game('act', 'forceBite', 'largemouth', 5.2);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight: { tension: 0.55, dist: 38, x: 0.48, y: 0.44, heading: 1, stamina: 0.85, jump: 0, jumpDur: 0.7, jumpWindup: 0, surge: 0, surgeT: 99, jumpT: 99 } } });
+      await t.waitFrames(2);
+      const f0 = (await t.state()).gfx.fish3d;
+      const len = f0.scaleVec[2]; // body-length scale while swimming (the z axis carries no squash/stretch)
+      t.expect(len > 0.3 && f0.jumpMag === 1, `swimming fish shows its plain body length (z scale ${len}, jumpMag ${f0.jumpMag})`);
+      // sweep the 0.7 s leap one 60 Hz frame at a time; the paused sim keeps fight.jump where the test puts it
+      const ratios = [], mags = [];
+      for (let i = 0; i <= 42; i++) {
+        await t.game('setState', { fish: { fight: { jump: Math.max(0.0005, 0.7 - i / 60) } } });
+        await t.waitFrames(1);
+        const f = (await t.state()).gfx.fish3d;
+        ratios.push(f.scaleVec[2] / len); mags.push(f.jumpMag);
+      }
+      let maxStep = 0; for (let i = 1; i < ratios.length; i++) maxStep = Math.max(maxStep, Math.abs(ratios[i] - ratios[i - 1]));
+      t.expect(ratios[0] <= 1.03, `the breach frame keeps the swimming size (x${ratios[0].toFixed(3)}, was a 1-frame x1.35 pop)`);
+      t.expect(ratios[ratios.length - 1] <= 1.03, `the re-entry frame is back at the swimming size (x${ratios[ratios.length - 1].toFixed(3)})`);
+      t.expect(Math.max(...mags) >= 1.345 && Math.abs(ratios[21] - 1.35) <= 0.01, `mid-leap the fish reads at x1.35 (peak jumpMag ${Math.max(...mags)}, apex z ratio ${ratios[21].toFixed(3)})`);
+      t.expect(maxStep <= 0.08, `no 60 Hz frame changes the airborne read by more than 8% of body length (max ${maxStep.toFixed(3)})`);
+      await t.game('setState', { fish: { fight: { jump: 0 } } });
+      await t.waitFrames(2);
+      t.expect(Math.abs((await t.state()).gfx.fish3d.scaleVec[2] / len - 1) < 0.005, 'after the leap the fish is back at its swimming size');
+      // a 0.58 s leap (tailrace darters) starts at the waterline: progress is 1 - jump / jumpDur, not 1 - jump / 0.7
+      await t.game('setState', { fish: { fight: { jumpDur: 0.58, jump: 0.58 } } });
+      await t.waitFrames(2);
+      const fD = (await t.state()).gfx.fish3d;
+      t.expect(fD.pos[1] < 0.1 && fD.jumpMag <= 1.03, `a 0.58 s leap breaches at the waterline (y ${fD.pos[1]} m, jumpMag ${fD.jumpMag}); 1 - jump/0.7 put it 1.4 m up on frame 1`);
+      await t.game('setState', { fish: { fight: { jump: 0, jumpDur: 0.7 } } });
+      await t.game('resume');
+    },
+  },
+  {
     name: 'W4-S1-04: boat buoyancy & brace (roll-free camera), 7-class lure kinematics, fight-damped reel crank, and wildlife motion curves',
     async run(t) {
       await quick(t, { lake: 'degray', month: 1, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear', wind: 14 }, seed: 96 });
