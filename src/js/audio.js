@@ -1045,6 +1045,7 @@ export function audioDebug() {
     state: ac ? ac.state : 'none',
     suspended,
     masterGain: master ? master.gain.value : null,
+    ambGain: graph && graph.ambGain ? graph.ambGain.gain.value : null, // live ambience bus level (W4-S4-06 guard)
     targetGain: lastGainTarget,
     gainWrites,
     dragActive: !!drag,

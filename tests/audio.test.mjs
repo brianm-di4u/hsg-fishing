@@ -1110,8 +1110,12 @@ export const tests = [
       t.expect(slider && slider.val === '0.55' && slider.min === 0 && slider.max === 1,
         `#amb-vol renders the 0.55 default unsnapped on a 0..1 range (got ${JSON.stringify(slider)})`);
       const writesBefore = s.audio.gainWrites;
+      t.expect(s.audio.ambGain != null && Math.abs(s.audio.ambGain - 0.55) < 0.005, `live ambience bus starts at the 0.55 default (graph ambGain ${s.audio.ambGain})`);
       await t.page.locator('#amb-vol').evaluate((el) => { el.value = '0.2'; el.dispatchEvent(new Event('input', { bubbles: true })); });
       s = await waitFor(t, (q) => q.audio.ambVol === 0.2, 2000, 'ambience slider reaches audio');
+      // the live bus itself must move, not only the stored setting: read the running graph's ambGain AudioParam
+      s = await waitFor(t, (q) => q.audio.ambGain != null && Math.abs(q.audio.ambGain - 0.2) < 0.005, 2000, 'live ambience bus gain settles at 0.2');
+      t.expect(Math.abs(s.audio.ambGain - 0.2) < 0.005, `the Ambience slider moves the live ambience bus to 0.2 (graph ambGain ${s.audio.ambGain})`);
       t.equal([s.settings.ambienceVol, s.settings.volume, s.audio.vol, s.audio.gainWrites], [0.2, 0.5, 0.5, writesBefore],
         'Ambience slider changes ambienceVol only: Master Volume and master.gain writes untouched');
       t.expect(Math.abs(s.audio.targetGain - 0.39) < 0.001, `master target gain stays 0.39 after the Ambience slider moves (got ${s.audio.targetGain})`);
@@ -1122,6 +1126,8 @@ export const tests = [
       await t.page.keyboard.press('m');
       s = await waitFor(t, (q) => q.audio.on === true && q.audio.masterGain != null && q.audio.masterGain >= 0.33, 2000, 'M unmutes master');
       t.equal(s.audio.ambVol, 0.2, 'unmute keeps the chosen Ambience level');
+      s = await waitFor(t, (q) => q.audio.ambGain != null && Math.abs(q.audio.ambGain - 0.2) < 0.005, 2000, 'live ambience bus still at 0.2 after unmute');
+      t.expect(Math.abs(s.audio.ambGain - 0.2) < 0.005, `after M unmute the live ambience bus is back at the chosen 0.2 (graph ambGain ${s.audio.ambGain})`);
     },
   },
 ];
