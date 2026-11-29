@@ -34,7 +34,7 @@ function facing(L, x, y) {
 }
 
 function build(o) {
-  V = V || { clear: new THREE.Color(), fog: new THREE.FogExp2(0, 1), c2: new THREE.Color(), a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), d: new THREE.Vector3(), e: new THREE.Vector3(), f: new THREE.Vector3(), ray: new THREE.Raycaster(), plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), v2: new THREE.Vector2(), jelly: [new THREE.Vector3(), new THREE.Vector3()] };
+  V = V || { clear: new THREE.Color(), fog: new THREE.FogExp2(0, 1), c2: new THREE.Color(), a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), d: new THREE.Vector3(), e: new THREE.Vector3(), f: new THREE.Vector3(), ray: new THREE.Raycaster(), plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), v2: new THREE.Vector2(), jelly: [new THREE.Vector3(), new THREE.Vector3()], uwP: new THREE.Vector3(), uwQ: new THREE.Vector3() };
   const L = getLake(o.lakeId), spot = L.spot(o.spotId), sc = sceneFor(spot), def = LAKES[o.lakeId];
   const rng = makeRng(hash32(spot.id + '3d')); const r = () => rng.next();
   const high = GFX.tier === 'high';
@@ -1997,6 +1997,55 @@ export function renderSpot3D(o) {
 // Underwater camera inset: looks at the lure (or the hooked fish) from 0.45-0.55 m beside it, below the surface,
 // with subtle lure rim light, visible s.line attachment, and s.spray/s.cross hidden (W2-S1-03 / CD-WF4-05).
 const UW_FOG = { clear: [0.10, 0.32, 0.38], stained: [0.16, 0.26, 0.18], muddy: [0.30, 0.25, 0.16] };
+// Where the tethered s.line actually lands inside the inset (W6-S1-03): walks the drawn line buffer back from its end in
+// 5 mm steps through the inset camera and reports, in inset-local CSS px, the line end, the lure nose / fish mouth it ties
+// to, the length of the unbroken projected run that leaves the end inside the inset, and probe points on that run at
+// 8-26% of the inset's short side from the end, clear of the lure or fish head (with the run's local direction, kept
+// 4 px inside the inset's edges). Pooled vectors only (W3-S4-04).
+const UW_PROBE_K = [0.08, 0.115, 0.15, 0.185, 0.22, 0.255];
+function measureUwLine(s, c, rect, fighting) {
+  if (!s.line.visible) return null;
+  c.updateMatrixWorld();
+  const pos = s.line.geometry.attributes.position.array; const n = pos.length / 6;
+  const P = V.uwP, Q = V.uwQ; const w = rect.w, h = rect.h;
+  const toPx = (v) => { v.project(c); return (v.z > -1 && v.z < 1) ? [(v.x + 1) * 0.5 * w, (1 - v.y) * 0.5 * h] : null; };
+  const inside = (p, m = 0) => !!p && p[0] >= m && p[0] <= w - m && p[1] >= m && p[1] <= h - m;
+  const end = toPx(P.set(pos[(n - 1) * 6], pos[(n - 1) * 6 + 1], pos[(n - 1) * 6 + 2]));
+  const a = fighting ? s.fishMouth : (s.activeLure && s.activeLure.nose);
+  const anchor = a ? toPx(P.set(a[0], a[1], a[2])) : null;
+  const r1 = (v) => Math.round(v * 10) / 10; const S = Math.min(w, h);
+  let runPx = 0, prev = inside(end) ? end : null, walked = 0, next = 0; const samples = [];
+  for (let i = n - 1; prev && i > 0 && walked < 3; i--) {
+    const o = i * 6, q = (i - 1) * 6;
+    // stop at the first vertex behind the inset camera's near plane: the ribbon shader's screen-space width is only
+    // defined between vertices in front of the camera
+    if (P.set(pos[q], pos[q + 1], pos[q + 2]).applyMatrix4(c.matrixWorldInverse).z > -c.near) break;
+    const segL = Math.hypot(pos[q] - pos[o], pos[q + 1] - pos[o + 1], pos[q + 2] - pos[o + 2]);
+    const steps = Math.max(1, Math.ceil(segL / 0.005));
+    for (let k = 1; k <= steps; k++) {
+      const u = k / steps;
+      const p = toPx(Q.set(lerp(pos[o], pos[q], u), lerp(pos[o + 1], pos[q + 1], u), lerp(pos[o + 2], pos[q + 2], u)));
+      if (!inside(p)) { prev = null; break; }
+      const dl = Math.hypot(p[0] - prev[0], p[1] - prev[1]); runPx += dl;
+      while (next < UW_PROBE_K.length && runPx >= UW_PROBE_K[next] * S) {
+        if (inside(p, 4) && dl > 1e-6) samples.push([r1(p[0]), r1(p[1]), Math.round((p[0] - prev[0]) / dl * 1000) / 1000, Math.round((p[1] - prev[1]) / dl * 1000) / 1000]);
+        next++;
+      }
+      prev = p;
+    }
+    walked += segL;
+  }
+  return {
+    endPx: end ? [r1(end[0]), r1(end[1])] : null,
+    endInInset: inside(end),
+    anchorPx: anchor ? [r1(anchor[0]), r1(anchor[1])] : null,
+    gapPx: end && anchor ? r1(Math.hypot(end[0] - anchor[0], end[1] - anchor[1])) : null,
+    runPx: r1(runPx),
+    samples,
+    widthPx: s.line.material.uniforms.width.value,
+    hex: s.line.material.uniforms.col.value.getHex(),
+  };
+}
 function renderUnderwater(s, r, o, F, lt) {
   const rect = o.underwater; const clarity = (o.weather && o.weather.clarity) || 'stained';
   const vis = { clear: 5.5, stained: 2.6, muddy: 1.1 }[clarity];
@@ -2072,6 +2121,7 @@ function renderUnderwater(s, r, o, F, lt) {
     camY: Math.round(camY * 1000) / 1000,
     bedY: Math.round(bed * 1000) / 1000,
     lineVis,
+    line: measureUwLine(s, c, rect, fighting),
     sprayHidden: !s.spray.visible,
     crownsHidden: !s.crowns.visible,
     crossHidden: !s.cross.visible,

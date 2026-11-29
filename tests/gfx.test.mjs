@@ -3035,4 +3035,89 @@ export const tests = [
       t.log(`map fog ${m0}; spot fog ${sp0.fog.density}; water ${JSON.stringify(sp0.waterCfg)}; narrowed ${JSON.stringify(rq)}; restored ${JSON.stringify(rd)} glb=${rr.hasGlbRocks}`);
     },
   },
+  {
+    name: 'Underwater inset keeps s.line tethered on screen to the lure nose and the fish mouth, measured in inset pixels (W6-S1-03)',
+    url: 'index.html?q=high',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await ready3d(t);
+      await fishAt(t, 'h-docks');
+      // One synchronous read: the inset's measured line (spot3d measureUwLine) and the WebGL pixels of that same frame.
+      // Each probe point on the projected run (8-26% of the inset's short side from the line's end) is scored by the
+      // brightest neutral pixel within +-2 px; its control is the dimmer of two points 10 px to either side of the run
+      // (inside the inset), so a pale fog, bubble or fish field cannot pass for the line.
+      const probe = () => t.page.evaluate(() => {
+        const s = window.__game.getState();
+        const uw = s.gfx.spot && s.gfx.spot.uw; const rect = window.__game.act('layout').underwater;
+        if (!uw || !uw.line || !rect) return { uw, rect, line: uw && uw.line };
+        const gl = document.getElementById('gl'); const k = gl.width / window.innerWidth;
+        const c = document.createElement('canvas'); c.width = gl.width; c.height = gl.height;
+        const cx = c.getContext('2d'); cx.drawImage(gl, 0, 0);
+        const L = uw.line;
+        const score = (x, y) => {
+          const r = Math.max(2, Math.round(2 * k));
+          const X = Math.round((rect.x + x) * k), Y = Math.round((rect.y + y) * k);
+          const d = cx.getImageData(X - r, Y - r, r * 2 + 1, r * 2 + 1).data; let best = 0;
+          for (let i = 0; i < d.length; i += 4) {
+            const R = d[i], G = d[i + 1], B = d[i + 2];
+            const luma = 0.2126 * R + 0.7152 * G + 0.0722 * B, chroma = Math.max(R, G, B) - Math.min(R, G, B);
+            if (chroma <= 60 && luma > best) best = luma;
+          }
+          return Math.round(best);
+        };
+        const inInset = (x, y) => x >= 3 && x <= rect.w - 3 && y >= 3 && y <= rect.h - 3;
+        const on = L.samples.map(([x, y]) => score(x, y));
+        const off = L.samples.map(([x, y, dx, dy]) => {
+          const sides = [[x - dy * 10, y + dx * 10], [x + dy * 10, y - dx * 10]].filter(([a, b]) => inInset(a, b));
+          return sides.length ? Math.min(...sides.map(([a, b]) => score(a, b))) : 255;
+        });
+        return { rect, line: L, on, off };
+      });
+      const check = (r, label, anchorName) => {
+        const L = r.line;
+        t.expect(!!L, `${label}: renderUnderwater() measured a drawn s.line inside the inset (${JSON.stringify(r.line)})`);
+        if (!L) return;
+        t.log(`${label}: inset ${r.rect.w}x${r.rect.h} end=${JSON.stringify(L.endPx)} anchor=${JSON.stringify(L.anchorPx)} gap=${L.gapPx}px run=${L.runPx}px samples=${JSON.stringify(L.samples)} on=${JSON.stringify(r.on)} off=${JSON.stringify(r.off)}`);
+        t.expect(L.endInInset, `${label}: the line's end projects inside the ${r.rect.w}x${r.rect.h} inset (${JSON.stringify(L.endPx)})`);
+        t.expect(L.gapPx != null && L.gapPx <= 2, `${label}: the line ends on the ${anchorName} in the inset view (gap ${L.gapPx} px)`);
+        t.expect(L.runPx >= Math.min(r.rect.w, r.rect.h) * 0.12, `${label}: an unbroken run of line leaves the ${anchorName} inside the inset (${L.runPx} px, need >= 12% of the short side)`);
+        const lit = r.on.filter((v) => v >= 150).length;
+        const stands = r.on.filter((v, i) => v - r.off[i] >= 40).length;
+        t.expect(r.on.length >= 4 && lit >= Math.ceil(r.on.length * 2 / 3), `${label}: the drawn pixels on the run next to the ${anchorName} are the pale line (${lit}/${r.on.length} probes >= luma 150: ${JSON.stringify(r.on)})`);
+        t.expect(stands >= Math.ceil(r.on.length * 2 / 3), `${label}: the line stands out from the water 10 px beside it (${stands}/${r.on.length} probes >= 40 luma brighter: on ${JSON.stringify(r.on)} vs off ${JSON.stringify(r.off)})`);
+      };
+
+      // 1. Retrieve: the inset frames the lure and the line runs down into its nose eyelet.
+      await castTo(t, 0.48, 0.35);
+      await t.game('act', 'reel', true);
+      await waitFor(t, (q) => q.gfx.spot && q.gfx.spot.uw && q.gfx.spot.uw.line, 5000, 'retrieve inset with a measured line');
+      await t.game('pause');
+      await t.waitFrames(3);
+      check(await probe(), 'retrieve', 'lure nose');
+      await t.shot('w6-s1-03-uw-line-retrieve', { wait: false });
+      await t.game('resume');
+
+      // 2. Fight: a hooked fish below the surface; the line ties to its mouth socket, not to empty water.
+      await t.game('act', 'forceBite', 'largemouth', 3.2);
+      await t.game('act', 'setHook');
+      await t.game('pause');
+      await t.game('setState', { fish: { fight: { tension: 0.5, dist: 34, x: 0.47, y: 0.38, heading: 1, surge: 0, jump: 0, jumpWindup: 0, surgeT: 99, jumpT: 99 } } });
+      await t.game('step', 1);
+      await waitFor(t, (q) => q.fish.phase === 'fight' && q.gfx.spot && q.gfx.spot.uw && q.gfx.spot.uw.line, 5000, 'fight inset with a measured line');
+      // The 3D fish turns onto its heading at its archetype's yaw rate (35 ms-capped steps), so wait for the pose, not
+      // for time: draw single paused frames until the measured mouth stops moving in the inset (3 reads within 0.5 px).
+      let lastEnd = null, still = 0;
+      for (let i = 0; i < 120 && still < 3; i++) {
+        await t.game('step', 0);
+        await t.waitFrames(2);
+        const q = await t.state(); const e = q.gfx.spot && q.gfx.spot.uw && q.gfx.spot.uw.line && q.gfx.spot.uw.line.endPx;
+        still = e && lastEnd && Math.hypot(e[0] - lastEnd[0], e[1] - lastEnd[1]) <= 0.5 ? still + 1 : 0;
+        lastEnd = e;
+      }
+      t.expect(still >= 3, `fight: the hooked fish settles on its heading in the inset (mouth at ${JSON.stringify(lastEnd)})`);
+      check(await probe(), 'fight', 'fish mouth');
+      await t.shot('w6-s1-03-uw-line-fight', { wait: false });
+      await t.game('resume');
+    },
+  },
 ];
