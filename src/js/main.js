@@ -528,15 +528,13 @@ function drawMapScene(dt) {
   const lakePillRaw = domBox('#mapbar .lakename');
   const lakePillBox = lakePillRaw && (!mapbarBox || lakePillRaw.y1 < mapbarBox.y0) ? lakePillRaw : null;
   if (lakePillBox) exclusions.push(lakePillBox);
-  // W5-S3-20: dock the desktop #card away from a selected top-right pin before its rect is read, then register that rect
-  // as a hard exclusion (no label, not even the forced pri >= 9 fallback, may sit behind the card)
+  // W5-S3-20 / W6-S4-12: the selected pin's screen point; the desktop #card is docked once the spot and landmark pins
+  // are placed (below), then its rect is a hard exclusion (no label, not even the forced pri >= 9 fallback, behind it)
   let selPin = null;
   if (st.sel && st.sel.startsWith('lm:')) {
     const lm = Lk.def.landmarks.find((x) => 'lm:' + x.id === st.sel);
     if (lm) selPin = three ? projectMap(lm.x, lm.y, mapHeight(lm.x, lm.y)) : v.toS(lm.x, lm.y);
   } else if (st.sel) { const p = Lk.allPoints().find((q) => q.id === st.sel); if (p) selPin = v.toS(p.x, p.y); }
-  dockCard(selPin, mapbarBox);
-  const cardBox = domBox('#card'); if (cardBox) exclusions.push({ ...cardBox, hard: true });
   const statusBox = domBox('#status'); if (statusBox) exclusions.push(statusBox);
   const sp = (p) => v.toS(p.x, p.y);
   // boat screen position (when parked, offset 20 px toward open water so the active spot pin pictogram stays 100% readable)
@@ -864,6 +862,8 @@ function drawMapScene(dt) {
     labels.push({ text: txt, x, y, dy: L.portrait ? -24 : 24, fg: '#F6F3EC', bg: 'rgba(14,34,51,0.86)', pri: spotPri, kind: isRamp ? 'ramp' : 'spot' });
   }
   st.mapPins = pinStates;
+  dockCard(selPin, mapbarBox, pts);
+  const cardBox = domBox('#card'); if (cardBox) exclusions.push({ ...cardBox, hard: true });
   st.mapLabels = placeLabels(labels, pts, exclusions, mapbarBox);
   st.mapExclusions = { boat: boatBox, compass: compassBox, scale: scaleBox, mapbar: mapbarBox, lakePill: lakePillBox, card: cardBox, cardDock: cardBox ? st.cardDock || 'right' : null, selPin: selPin ? [Math.round(selPin[0] * 10) / 10, Math.round(selPin[1] * 10) / 10] : null, status: statusBox, markers: markerBoxes, routePill: routePill ? routePill.box : null };
   // mid-path route preview pill (drawn on top of pins/lines)
@@ -1079,15 +1079,32 @@ function drawStar(c, x, y, rOut, rIn, col) {
 function roundPill(c, x, y, w, h, r) {
   c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
 }
-// W5-S3-20: the desktop side-panel #card (L.wide) docks right, except when the selected pin sits in the top-right
-// quadrant, where the right-docked card would hide it: then it docks left and stops 12 px above #mapbar. The side is
-// decided once per selection and viewport size, so the card never flips while it stays open.
-function dockCard(pin, mapbarBox) {
+// W5-S3-20 / W6-S4-12: the desktop side-panel #card (L.wide) docks on the side that hides fewer spot and landmark pins
+// (a pin counts when its centre is within CARD_PIN_R px of the card), never over the selected pin; a tie docks right.
+// Docked left it stops 12 px above #mapbar. The side is decided once per selection and viewport size, so the card never
+// flips while it stays open.
+const CARD_PIN_R = 12;
+function dockCard(pin, mapbarBox, pts) {
   const el = document.getElementById('card'); if (!el) return;
   const key = el.hidden || !L.wide || !pin ? '' : `${st.sel}|${L.W}x${L.H}|${st.cardDockForce || ''}`;
   if (st.cardDockKey !== key) {
     st.cardDockKey = key;
-    st.cardDock = key && (st.cardDockForce || (pin[0] >= L.W / 2 && pin[1] < L.H / 2 ? 'left' : 'right')) === 'left' ? 'left' : 'right';
+    let side = 'right';
+    if (key && st.cardDockForce) side = st.cardDockForce;
+    else if (key) {
+      el.classList.remove('dock-left'); el.style.maxHeight = '';
+      const b = el.getBoundingClientRect(); // right-docked size; the card-in slide only moves x, which is not read
+      const xr = L.W - 12 - L.safe.r, xl = 12 + L.safe.l;
+      const hL = mapbarBox ? Math.min(b.height, Math.max(160, mapbarBox.y0 + 4 - 12 - b.top)) : b.height;
+      const R = { x0: xr - b.width, x1: xr, y0: b.top, y1: b.top + b.height };
+      const Lb = { x0: xl, x1: xl + b.width, y0: b.top, y1: b.top + hL };
+      const hides = (q, p) => p.x > q.x0 - CARD_PIN_R && p.x < q.x1 + CARD_PIN_R && p.y > q.y0 - CARD_PIN_R && p.y < q.y1 + CARD_PIN_R;
+      const count = (q) => pts.reduce((n, p) => n + (hides(q, p) ? 1 : 0), 0);
+      const at = { x: pin[0], y: pin[1] }, sp = pts.find((p) => p.id === st.sel) || at; // a moved landmark badge and its anchor
+      const selR = hides(R, sp) || hides(R, at), selL = hides(Lb, sp) || hides(Lb, at);
+      side = selR !== selL ? (selR ? 'left' : 'right') : count(Lb) < count(R) ? 'left' : 'right';
+    }
+    st.cardDock = side;
     el.classList.toggle('dock-left', st.cardDock === 'left');
   }
   let maxH = '';

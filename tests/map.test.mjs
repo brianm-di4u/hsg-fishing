@@ -494,6 +494,8 @@ export const tests = [
       const overlap = (a, b) => a && b && a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
       const W = t.vp.width, H = t.vp.height;
       const seen = { left: 0, right: 0 }, log = [];
+      const PIN_R = 12; // the game's CARD_PIN_R: a pin is hidden when its centre lies within 12 px of the card box
+      const hides = (c, p) => p.x > c.x - PIN_R && p.x < c.x + c.w + PIN_R && p.y > c.y - PIN_R && p.y < c.y + c.h + PIN_R;
       const check = async (lake, id, forced) => {
         await t.game('act', 'select', id);
         await t.waitFrames(2);
@@ -505,24 +507,45 @@ export const tests = [
         if (!c || !ex.selPin) { t.fail(`${lake} ${id}: #card open with a projected pin (card ${!!c}, pin ${!!ex.selPin})`); return null; }
         const [px, py] = ex.selPin;
         const topRight = px >= W / 2 && py < H / 2;
-        const want = forced || (topRight ? 'left' : 'right');
         const tag = `${lake} ${id} pin (${px},${py})${forced ? ` forced ${forced}` : ''}`;
         // measured dock: the live #card box, not the flag
         const side = c.x + c.w / 2 < W / 2 ? 'left' : 'right';
-        t.equal([ex.cardDock, side], [want, want], `${tag}: #card docks ${want} (card x ${Math.round(c.x)}..${Math.round(c.x + c.w)})`);
+        t.equal(ex.cardDock, side, `${tag}: the dock flag matches the measured #card side ${side} (card x ${Math.round(c.x)}..${Math.round(c.x + c.w)})`);
+        if (forced) t.equal(side, forced, `${tag}: the test hook pins #card ${forced}`);
         if (side === 'left') {
           t.expect(Math.abs(c.x - 12) <= 1 && c.x + c.w < W / 2, `${tag}: left dock sits 12 px from the left edge (x ${c.x})`);
           if (mb) t.expect(c.y + c.h <= mb.y - 11, `${tag}: left-docked #card stops above #mapbar (card bottom ${Math.round(c.y + c.h)}, mapbar top ${Math.round(mb.y)})`);
         } else t.expect(Math.abs(W - (c.x + c.w) - 12) <= 1, `${tag}: right dock sits 12 px from the right edge (right ${c.x + c.w})`);
         t.expect(c.y + c.h <= H && c.x >= 0 && c.x + c.w <= W, `${tag}: #card stays on screen`);
         const pinUnder = px > c.x && px < c.x + c.w && py > c.y && py < c.y + c.h;
-        if (!forced && topRight) t.expect(!pinUnder, `${tag}: the selected top-right pin is not hidden behind #card`);
+        // W6-S4-12: every spot and landmark pin the measured card box hides (centre within PIN_R px of it)
+        const hidden = lay.points.filter((p) => hides(c, p)).map((p) => p.id);
+        const selPt = lay.points.find((p) => p.id === id);
+        const selHidden = pinUnder || hides(c, { x: px, y: py }) || (!!selPt && hides(c, selPt));
         // hard exclusion: no label of any priority (including the selected pin's forced fallback) sits behind #card
         for (const lbl of lay.mapOverlay.labels) t.expect(!overlap(lbl, ex.card), `${tag}: label "${lbl.text}" (pri ${lbl.pri}) clears #card`);
-        log.push(`${id}:${side}${pinUnder ? '*' : ''}`);
-        return { topRight, pinUnder, side };
+        if (!forced) log.push(`${id}:${side}${hidden.length ? `[${hidden.join(',')}]` : ''}`);
+        return { topRight, pinUnder, side, hidden, selHidden };
       };
-      let forcedUnder = 0;
+      // the side chosen for a selection against the other side, forced with the test hook and measured the same way
+      const both = async (lake, id) => {
+        const r = await check(lake, id, null);
+        if (!r) return null;
+        const other = r.side === 'left' ? 'right' : 'left';
+        t.equal(await t.game('act', 'cardDock', other), other, `${lake} ${id}: test hook pins #card ${other}`);
+        const f = await check(lake, id, other);
+        await t.game('act', 'cardDock', null);
+        if (!f) return r;
+        const tag = `${lake} ${id}: docked ${r.side} hides ${r.hidden.length} pin(s) [${r.hidden.join(',')}], ${other} would hide ${f.hidden.length} [${f.hidden.join(',')}]`;
+        t.expect(!r.selHidden || f.selHidden, `${tag}; the selected pin is never hidden behind #card`);
+        if (r.selHidden === f.selHidden) {
+          t.expect(r.hidden.length < f.hidden.length || (r.hidden.length === f.hidden.length && r.side === 'right'),
+            `${tag}; the chosen side hides no more pins than the other, and a tie docks right`);
+        }
+        if (f.selHidden) forcedUnder++;
+        return r;
+      };
+      let forcedUnder = 0, garvan = null;
       for (const [lake, month] of [['hamilton', 5], ['ouachita', 10], ['catherine', 3], ['degray', 1]]) {
         await quick(t, { lake, month, hour: 10 * 60, weather: { sky: 'clear' } });
         await waitFor(t, (q) => q.gfx && q.gfx.map3d && !q.gfx.loading, 15000, `${lake} 3D map ready`);
@@ -531,17 +554,12 @@ export const tests = [
         const ids = (await t.game('act', 'layout')).points.map((p) => p.id);
         let leftId = null;
         for (const id of ids) {
-          const r = await check(lake, id, null);
+          // each selection is also checked with the card forced to the other side: when that hides the selected pin,
+          // the forced pri >= 9 fallback label must still never be placed behind the card (hard exclusion)
+          const r = await both(lake, id);
           if (r) seen[r.side]++;
           if (r && r.side === 'left') leftId = id;
-          if (r && r.topRight) {
-            // guard break for the hard exclusion: pin the card right, over its own top-right pin; the forced pri >= 9
-            // fallback label must still never be placed behind the card
-            t.equal(await t.game('act', 'cardDock', 'right'), 'right', `${lake} ${id}: test hook pins #card right`);
-            const f = await check(lake, id, 'right');
-            if (f && f.pinUnder) forcedUnder++;
-            await t.game('act', 'cardDock', null);
-          }
+          if (lake === 'hamilton' && id === 'h-garvan' && r) garvan = r;
         }
         if (leftId) {
           // the left dock releases (class and height cap) once the card closes
@@ -553,9 +571,12 @@ export const tests = [
           t.equal([on, off], [[true, true], [true, false, '']], `${lake}: left dock applies to ${leftId} and releases when #card closes`);
         }
       }
-      t.log(`docks: ${JSON.stringify(seen)}; forced-right pins under #card: ${forcedUnder}; ${log.join(' ')}`);
+      t.log(`docks: ${JSON.stringify(seen)}; forced other-side selected pins under #card: ${forcedUnder}; ${log.join(' ')}`);
       t.expect(seen.left >= 1 && seen.right >= 1, `both dock sides exercised across the four lakes (${JSON.stringify(seen)})`);
-      t.expect(forcedUnder >= 1, `at least one forced-right check puts the selected pin under #card, so the hard rule is exercised (${forcedUnder})`);
+      t.expect(forcedUnder >= 1, `at least one forced other-side check puts the selected pin under #card, so the hard rule is exercised (${forcedUnder})`);
+      // the finding's own case (06-spot-card.png): Garvan Point on Hamilton must not leave the Hot Springs landmark pin under #card
+      t.expect(!!garvan && !garvan.hidden.includes('lm:hotsprings'),
+        `Hamilton h-garvan: #card (docked ${garvan && garvan.side}) leaves the Hot Springs landmark pin visible (hidden: ${garvan && garvan.hidden.join(',')})`);
     },
   },
   {
