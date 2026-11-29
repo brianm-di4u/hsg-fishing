@@ -7,7 +7,7 @@ import { GFX, ensureSkyIBL } from './gl.js';
 import { lakeRes, terrainMaterial, seasonColors, applyLight } from './lake3d.js';
 import { lightFor, makeSky, setC, LOOK } from './sky.js';
 import { makeBoat, BOAT_LIVERY } from './models.js';
-import { foliageMaterial, setCanopyMask, pineGeo, hardwoodGeo, cedarGeo, rockGeo, bushGeo, houseGeo, houseMaterial, makePrecip, scatter, boathouse, laydown, makeRod, makeLine, makeLure, makeSpray, makeCrownFans, makeSubmergedBubbles, fishGeo, fishMaterial, fishArchetype, shoreTextures, boxUV } from './props.js';
+import { foliageMaterial, setCanopyMask, paintCanopyShadow, pineGeo, hardwoodGeo, cedarGeo, rockGeo, bushGeo, houseGeo, houseMaterial, makePrecip, scatter, boathouse, laydown, makeRod, makeLine, makeLure, makeSpray, makeCrownFans, makeSubmergedBubbles, fishGeo, fishMaterial, fishArchetype, shoreTextures, boxUV } from './props.js';
 import { fishTexture } from './fishtex.js';
 import { disposeTree, geoFromScene, GPU_STATS } from './util3d.js';
 import { MODELS } from './modelpack.js';
@@ -34,7 +34,7 @@ function facing(L, x, y) {
 }
 
 function build(o) {
-  V = V || { clear: new THREE.Color(), fog: new THREE.FogExp2(0, 1), c2: new THREE.Color(), a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), d: new THREE.Vector3(), e: new THREE.Vector3(), f: new THREE.Vector3(), ray: new THREE.Raycaster(), plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), v2: new THREE.Vector2() };
+  V = V || { clear: new THREE.Color(), fog: new THREE.FogExp2(0, 1), c2: new THREE.Color(), a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), d: new THREE.Vector3(), e: new THREE.Vector3(), f: new THREE.Vector3(), ray: new THREE.Raycaster(), plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), v2: new THREE.Vector2(), jelly: [new THREE.Vector3(), new THREE.Vector3()] };
   const L = getLake(o.lakeId), spot = L.spot(o.spotId), sc = sceneFor(spot), def = LAKES[o.lakeId];
   const rng = makeRng(hash32(spot.id + '3d')); const r = () => rng.next();
   const high = GFX.tier === 'high';
@@ -251,12 +251,12 @@ function build(o) {
     }
   }
   // canopy shadow map: tree crowns painted top-down (X −150…150, Z −170…20); the bank shader offsets it by the sun
+  // (one O(N) pass per list, W3-S4-04: pines 2.4 m crowns, hardwoods and cedars 3.4 m, then bushes)
   const shCv = document.createElement('canvas'); shCv.width = 512; shCv.height = 320; const shx = shCv.getContext('2d');
-  shx.fillStyle = '#000'; shx.fillRect(0, 0, 512, 320);
-  const sxy = (x, z) => [(x + 150) / 300 * 512, (z + 170) / 190 * 320];
-  for (const t of [...pines, ...hards, ...cedars]) { if (t.x < -160 || t.x > 160 || t.z < -180 || t.z > 25) continue; const [px, py] = sxy(t.x, t.z); const rr = (pines.includes(t) ? 2.4 : 3.4) * t.s / 300 * 512;
-    const g = shx.createRadialGradient(px, py, 0, px, py, rr); g.addColorStop(0, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)'); shx.fillStyle = g; shx.beginPath(); shx.arc(px, py, rr, 0, 7); shx.fill(); }
-  for (const b of bushes) { const [px, py] = sxy(b.x, b.z); shx.fillStyle = 'rgba(255,255,255,0.25)'; shx.beginPath(); shx.arc(px, py, b.s * 1.2 / 300 * 512, 0, 7); shx.fill(); }
+  const shT0 = performance.now();
+  const canopyShadow = paintCanopyShadow(shx, pines, hards, cedars, bushes);
+  canopyShadow.bakeMs = Math.round((performance.now() - shT0) * 100) / 100;
+  canopyShadow.trees = pines.length + hards.length + cedars.length;
   const shTex = new THREE.CanvasTexture(shCv); shTex.userData.own = true;
   bankMat.uniforms.shadowTex = { value: shTex };
   // Partition vegetation into nearTrees (<= 180 m, reflected) vs farTrees (> 180 m, excluded from planar reflections per W3-S4-01)
@@ -551,7 +551,7 @@ function build(o) {
   // ---- water ----
   const water = makeSpotWater(o, sc, L, res, toLake, bedDepth, shoreZ, high, poolAnchors, coverInfo.brushes);
   scene.add(water.mesh);
-  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, landmarksInfo, islandMarkerObj, garvanLights, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, boatBase: [0.15, 0, 2.2], boatMotion: { heave: 0, roll: 0, braceY: 0, braceRoll: 0, windScale: 0.6 }, rod, line, spray, crowns, bubbles, precip, lureFor, lures, lureBladeAng: 0, jerkDir: 1, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, eagleAnim: { bank: 0, flap: 0.1, cycleS: 4.0 }, jelly: null, jellyInUw: false, jellyAnim: { pulse: 0, periodS: 1.8, curve: 'easeOutQuad' }, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, rodRoll: 0, basePitch: 0, reelAngle: 0, reelVel: 0, reelPeakVel: 14, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, hookLockT: 0, hookKickT: 0, hookZipT: 0, dartGlintT: 0, snagPopT: 0, snapRecoilT: 0, snapKickT: 0, snapWhipT: 0, snapTipDropPending: false, lastSnapWhipActive: false, lastTargetV: new THREE.Vector3(0, 0.1, -10), snapStart: new THREE.Vector3(0, 0.1, -10), lastCamKickRad: 0, lastSnapHoldActive: false, landedT: 0, lastPhase: '', fightRipAcc: 0, jumpBubbleAcc: 0, lastSplash: null, lastVfxBeat: null, flightAnim: null, jumpStretch: [1, 1], lastSurgeAmp: 0, buttOffX: 0, buttOff: [0, 0, 0], rodSockets: { rodYaw: 0, rodRoll: 0, basePitch: 0, flexExp: 2.0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, snagPop: 0, snapRecoil: 0, surgeShake: 0 }, rodPhase: 'aim', fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
+  return { key: o.key, lakeId: o.lakeId, spotId: o.spotId, month: o.month, scene, aboveFog, camera, sky, hemi, sun, terrain, terrainPatch, bank, canopyShadow, trees, nearTrees, farTrees, nearTreeCount, farTreeCount, fol, houseMat, bushInfo, cover, coverAbove, coverSubmerged, coverInfo, coverBatches, groundingInfo, damInfo, riprapInfo, landmarksInfo, islandMarkerObj, garvanLights, lamps, lampCount: lampAnchors.length, pointLights, poolCount, duskMats, boat, boatBase: [0.15, 0, 2.2], boatMotion: { heave: 0, roll: 0, braceY: 0, braceRoll: 0, windScale: 0.6 }, rod, line, spray, crowns, bubbles, precip, lureFor, lures, lureBladeAng: 0, jerkDir: 1, ring, cross, rangeArc, school, schoolCycle: -1, eagle: null, eagleAnim: { bank: 0, flap: 0.1, cycleS: 4.0 }, jelly: null, jellyInUw: false, jellyAnim: { pulse: 0, periodS: 1.8, curve: 'easeOutQuad' }, water, sc, shoreZ, bedDepth, envTime: 0, animTime: 0, reduced: !!o.reduced, fightYaw: 0, rodYaw: 0, rodRoll: 0, basePitch: 0, reelAngle: 0, reelVel: 0, reelPeakVel: 14, twitchT: 0, lastTwitchCd: 0, hookSetT: 0, hookLockT: 0, hookKickT: 0, hookZipT: 0, dartGlintT: 0, snagPopT: 0, snapRecoilT: 0, snapKickT: 0, snapWhipT: 0, snapTipDropPending: false, lastSnapWhipActive: false, lastTargetV: new THREE.Vector3(0, 0.1, -10), snapStart: new THREE.Vector3(0, 0.1, -10), lastCamKickRad: 0, lastSnapHoldActive: false, landedT: 0, lastPhase: '', fightRipAcc: 0, jumpBubbleAcc: 0, lastSplash: null, lastVfxBeat: null, flightAnim: null, jumpStretch: [1, 1], lastSurgeAmp: 0, buttOffX: 0, buttOff: [0, 0, 0], rodSockets: { rodYaw: 0, rodRoll: 0, basePitch: 0, flexExp: 2.0, castPull: 0, castWhip: 0, twitch: 0, hookSet: 0, snagPop: 0, snapRecoil: 0, surgeShake: 0 }, rodPhase: 'aim', fishMesh: null, fishSp: null, fishPainted: false, fishYaw: null, fishRoll: 0, fishMouth: [0, 0, 0], fitKey: '', toLake, lastLight: null, lastFogD: 0, lastRect: null, lastW: 0, lastH: 0, lastMainCalls: 0, lastMainTris: 0 };
 }
 const rnd = (r, a, b) => a + r() * (b - a);
 // Soaring 3D bald eagle silhouette (dark wings/body + bright white head and fan tail) for Tier-3 sky.
@@ -2031,10 +2031,12 @@ function renderUnderwater(s, r, o, F, lt) {
       lm.userData.rimMat.emissiveIntensity = 0.28 + glintBoost;
     }
   }
-  let savedJellies = null;
+  // the two bells moved into the inset are saved into pooled vectors and restored after the pass (no per-frame clones, W3-S4-04)
+  let savedJellies = 0;
   if (s.jelly && s.jelly.visible) {
     const bs = s.jelly.userData.bells;
-    savedJellies = bs.slice(0, 2).map((jb) => ({ node: jb.node, p: jb.node.position.clone() }));
+    savedJellies = Math.min(2, bs.length);
+    for (let i = 0; i < savedJellies; i++) V.jelly[i].copy(bs[i].node.position);
     bs[0].node.position.set(X - 0.26, Math.min(-0.18, Y + 0.08), Z - 0.14);
     bs[1].node.position.set(X + 0.22, Math.min(-0.22, Y - 0.06), Z - 0.22);
     s.jellyInUw = true;
@@ -2074,7 +2076,7 @@ function renderUnderwater(s, r, o, F, lt) {
   r.setScissorTest(false); r.setViewport(0, 0, o.W, o.H);
   s.scene.fog = oldFog; fogMats.forEach((m, i) => { m.uniforms.fogD.value = saved[i][0]; m.uniforms.fogCol.value.copy(saved[i][1]); });
   if (s.fishMesh && s.fishMurk != null) s.fishMesh.material.uniforms.murk.value = s.fishMurk;
-  if (savedJellies) savedJellies.forEach((sj) => sj.node.position.copy(sj.p));
+  for (let i = 0; i < savedJellies; i++) s.jelly.userData.bells[i].node.position.copy(V.jelly[i]);
   for (const al of activeLures) al.mat.emissiveIntensity = al.prev;
   if (lineVis) s.line.material.uniforms.res.value.set(o.W, o.H);
   s.bubbles.material.uniforms.scale.value = o.H * 0.7;
@@ -2359,6 +2361,7 @@ export function spotDebug() {
       snapWhipT: Math.round((S3.snapWhipT || 0) * 1000) / 1000,
     },
     rodNormals: S3.rod.userData.normalsCount || 0,
+    canopyShadow: S3.canopyShadow ? { ...S3.canopyShadow } : null,
     light: S3.lastLight || null,
     coverInfo: S3.coverInfo || null,
     coverBatches: S3.coverBatches || null,

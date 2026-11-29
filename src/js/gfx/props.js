@@ -205,6 +205,31 @@ export function hardwoodGeo() {
 export function cedarGeo() {
   return mergeGeo([setCanopyMask(tint(new THREE.CylinderGeometry(0.1, 0.16, 2, 5).translate(0, 1, 0), C(0x5a4030)), 0), setCanopyMask(tint(new THREE.ConeGeometry(1.4, 5.5, 8).translate(0, 4.2, 0), C(0x2c4a30)), 1)]);
 }
+// Canopy shadow map (W3-S4-04): tree crowns painted top-down into a 512x320 canvas covering X -150..150, Z -170..20.
+// One direct pass per list, in the old order (pines, then hardwoods, then cedars, then bushes) with the old radii
+// (pine crowns 2.4 m x s, broadleaf and cedar crowns 3.4 m x s), so the image is unchanged and the bake is O(N), not
+// O(N^2) from a pines.includes(t) lookup per tree. Returns measured counts of what it painted.
+export function paintCanopyShadow(shx, pines, hards, cedars, bushes) {
+  const W = shx.canvas ? shx.canvas.width : 512, Hh = shx.canvas ? shx.canvas.height : 320;
+  shx.fillStyle = '#000'; shx.fillRect(0, 0, W, Hh);
+  const out = { pines: 0, broad: 0, bushes: 0, visits: 0 };
+  const crown = (t, radM) => {
+    out.visits++;
+    if (t.x < -160 || t.x > 160 || t.z < -180 || t.z > 25) return false;
+    const px = (t.x + 150) / 300 * W, py = (t.z + 170) / 190 * Hh, rr = radM * t.s / 300 * W;
+    const g = shx.createRadialGradient(px, py, 0, px, py, rr); g.addColorStop(0, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    shx.fillStyle = g; shx.beginPath(); shx.arc(px, py, rr, 0, 7); shx.fill();
+    return true;
+  };
+  for (let i = 0; i < pines.length; i++) if (crown(pines[i], 2.4)) out.pines++;
+  for (const list of [hards, cedars]) for (let i = 0; i < list.length; i++) if (crown(list[i], 3.4)) out.broad++;
+  for (let i = 0; i < bushes.length; i++) {
+    const b = bushes[i]; out.visits++;
+    shx.fillStyle = 'rgba(255,255,255,0.25)'; shx.beginPath(); shx.arc((b.x + 150) / 300 * W, (b.z + 170) / 190 * Hh, b.s * 1.2 / 300 * W, 0, 7); shx.fill();
+    out.bushes++;
+  }
+  return out;
+}
 // Understory bush: asymmetric low-poly organic shrub cluster (<= 140 tris, breaking up spherical blob silhouettes per W2-S1-02).
 function shrubLobe(rx, ry, rz, ox, oy, oz, seed) {
   let s = seed * 9301 + 17;
@@ -512,6 +537,8 @@ export function laydown(len, rng) {
 export function makeRod() {
   const seg = 18, rad = 6; const geo = new THREE.BufferGeometry();
   const pos = new Float32Array((seg + 1) * rad * 3); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+  // analytic outward ring normals written in place (W3-S4-04): computeVertexNormals() built 8 Vector3s per call
+  const nrm = new Float32Array((seg + 1) * rad * 3); geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3).setUsage(THREE.DynamicDrawUsage));
   const idx = []; for (let i = 0; i < seg; i++) for (let j = 0; j < rad; j++) { const a = i * rad + j, b = i * rad + (j + 1) % rad; idx.push(a, a + rad, b, b, a + rad, b + rad); } geo.setIndex(idx);
   const mat = new THREE.MeshStandardMaterial({ color: 0x3a4654, metalness: 0.25, roughness: 0.38 });
   mat.userData.hasSkyRim = true;
@@ -609,6 +636,9 @@ export function makeRod() {
       const flex = i === 0 ? 0 : Math.pow(t, flexExp);
       P[i].copy(wButt).addScaledVector(wDir, len * t).addScaledVector(wBend, flex);
     }
+    // normals refresh on a deterministic 0.033 s animTime cadence (W4-P-N01), now with no allocations
+    const tNow = animTime != null ? animTime : (g.userData.normalsT ?? 0) + 0.033;
+    const doNormals = g.userData.normalsT == null || tNow - g.userData.normalsT >= 0.033 || tNow < g.userData.normalsT;
     // Pinch-free parallel-transport frame along the curved rod blank with rodRoll (zero per-frame allocations)
     for (let i = 0; i <= seg; i++) {
       const t = i / seg; const r = 0.012 * (1 - t) + 0.0022 * t;
@@ -634,6 +664,9 @@ export function makeRod() {
         pos[o] = P[i].x + (n1.x * c + n2.x * sn) * r;
         pos[o + 1] = P[i].y + (n1.y * c + n2.y * sn) * r;
         pos[o + 2] = P[i].z + (n1.z * c + n2.z * sn) * r;
+        // n1 and n2 are orthonormal and perpendicular to the blank, so the ring direction is the outward unit normal
+        // (the 0.012 -> 0.0022 m taper over 2.1 m tilts the true surface normal by under 0.3 deg)
+        if (doNormals) { nrm[o] = n1.x * c + n2.x * sn; nrm[o + 1] = n1.y * c + n2.y * sn; nrm[o + 2] = n1.z * c + n2.z * sn; }
       }
       for (let gi = 0; gi < guides.length; gi++) {
         if (guides[gi].idx === i) {
@@ -646,9 +679,8 @@ export function makeRod() {
       }
     }
     geo.attributes.position.needsUpdate = true;
-    const tNow = animTime != null ? animTime : (g.userData.normalsT ?? 0) + 0.033;
-    if (g.userData.normalsT == null || tNow - g.userData.normalsT >= 0.033 || tNow < g.userData.normalsT) {
-      geo.computeVertexNormals();
+    if (doNormals) {
+      geo.attributes.normal.needsUpdate = true;
       g.userData.normalsT = tNow;
       g.userData.normalsCount = (g.userData.normalsCount || 0) + 1;
     }

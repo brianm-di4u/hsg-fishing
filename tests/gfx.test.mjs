@@ -1,12 +1,45 @@
 // The 3D layer: lake, boat run, spot, cast, fight, jump, weather and dusk render with WebGL (headless runs use
 // SwiftShader), the 2D fallback still works, and the painted plates load.
-import { quick, fishAt, castTo, waitFor, assetsReady, fishPlatesReady } from './helpers.mjs';
+import { quick, fishAt, castTo, waitFor, assetsReady, fishPlatesReady, hookFish } from './helpers.mjs';
 
 async function ready3d(t) {
   const s = await waitFor(t, (q) => q.gfx && (q.gfx.ready || q.gfx.mode === '2d') && !q.gfx.loading, 20000, '3D ready');
   return s.gfx;
 }
 const varied = (t, shot, label) => t.expect(shot && shot.stats && shot.stats.stddev > 12, `${label}: the frame has detail (stddev ${shot && shot.stats && Math.round(shot.stats.stddev)})`);
+
+// Count three.js math-object constructions over `frames` rendered frames (W3-S4-04). three r180's constructors write
+// isVector3 / isVector4 on the prototype and isColor / isPlane / isQuaternion on the instance, so a counting setter on
+// each prototype sees every `new` and every clone(). Nothing else runs inside the window (getState() builds debug
+// vectors), and every descriptor is restored afterwards. `where` lists the top call sites, for the log.
+async function countMathAllocs(t, frames) {
+  return t.page.evaluate((n) => new Promise((resolve) => {
+    const kinds = [['isVector3', THREE.Vector3], ['isVector4', THREE.Vector4], ['isColor', THREE.Color], ['isPlane', THREE.Plane], ['isQuaternion', THREE.Quaternion]];
+    const counts = {}, where = {}, saved = [];
+    for (const [k, C] of kinds) {
+      const P = C.prototype; counts[k] = 0;
+      saved.push([P, k, Object.getOwnPropertyDescriptor(P, k)]);
+      Object.defineProperty(P, k, {
+        configurable: true,
+        get() { return true; },
+        set(v) {
+          counts[k]++;
+          const st = String(new Error().stack || '').split('\n').slice(2, 5).map((x) => x.trim().replace(/\(.*[\\/]/, '(')).join(' < ');
+          where[st] = (where[st] || 0) + 1;
+          if (this !== P) Object.defineProperty(this, k, { value: v, writable: true, configurable: true, enumerable: true });
+        },
+      });
+    }
+    const t0 = performance.now(); let left = n, rendered = 0;
+    const tick = () => {
+      rendered++;
+      if (--left > 0) { requestAnimationFrame(tick); return; }
+      for (const [P, k, d] of saved) { if (d) Object.defineProperty(P, k, d); else delete P[k]; }
+      resolve({ counts, total: Object.values(counts).reduce((a, b) => a + b, 0), frames: rendered, ms: Math.round(performance.now() - t0), where: Object.entries(where).sort((a, b) => b[1] - a[1]).slice(0, 6) });
+    };
+    requestAnimationFrame(tick);
+  }), frames);
+}
 
 export const tests = [
   {
@@ -2361,6 +2394,120 @@ export const tests = [
       t.expect(fv.mouthLineDist < 0.02, `vector channelCat line anchored to the mouth (err ${fv.mouthLineDist} m)`);
       varied(t, await t.shot('w3s104-vector-cat-3d', { wait: false }), 'vector channelCat 3D card');
       await t.game('act', 'holdPlate', 'channelCat', false);
+      await t.game('resume');
+    },
+  },
+  {
+    name: 'W3-S4-04: canopy shadow bake is one O(N) pass per tree list and paints exactly what the old pines.includes() bake painted',
+    node: true,
+    async run(t) {
+      const { paintCanopyShadow } = await import('../src/js/gfx/props.js');
+      // a recording 2D context: every draw call and its arguments, in order
+      const rec = () => {
+        const ops = [];
+        const ctx = {
+          canvas: { width: 512, height: 320 },
+          set fillStyle(v) { ops.push(['fillStyle', typeof v === 'string' ? v : v.id]); },
+          fillRect: (...a) => ops.push(['fillRect', ...a]),
+          beginPath: () => ops.push(['beginPath']),
+          arc: (...a) => ops.push(['arc', ...a]),
+          fill: () => ops.push(['fill']),
+          createRadialGradient: (...a) => { const g = { id: 'grad' + JSON.stringify(a), stops: [] }; g.addColorStop = (o, c) => { g.stops.push([o, c]); ops.push(['stop', o, c]); }; return g; },
+        };
+        return { ctx, ops };
+      };
+      // the bake as it was before W3-S4-04 (spot3d.js build()), kept here as the reference image
+      const oldBake = (shx, pines, hards, cedars, bushes) => {
+        shx.fillStyle = '#000'; shx.fillRect(0, 0, 512, 320);
+        const sxy = (x, z) => [(x + 150) / 300 * 512, (z + 170) / 190 * 320];
+        for (const tr of [...pines, ...hards, ...cedars]) { if (tr.x < -160 || tr.x > 160 || tr.z < -180 || tr.z > 25) continue; const [px, py] = sxy(tr.x, tr.z); const rr = (pines.includes(tr) ? 2.4 : 3.4) * tr.s / 300 * 512;
+          const g = shx.createRadialGradient(px, py, 0, px, py, rr); g.addColorStop(0, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)'); shx.fillStyle = g; shx.beginPath(); shx.arc(px, py, rr, 0, 7); shx.fill(); }
+        for (const b of bushes) { const [px, py] = sxy(b.x, b.z); shx.fillStyle = 'rgba(255,255,255,0.25)'; shx.beginPath(); shx.arc(px, py, b.s * 1.2 / 300 * 512, 0, 7); shx.fill(); }
+      };
+      // seeded trees (a high-tier spot has ~1,420), some outside the shadow window so the clip is exercised
+      let seed = 20261128; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+      const make = (n) => Array.from({ length: n }, () => ({ x: -190 + rnd() * 380, z: -200 + rnd() * 240, s: 0.7 + rnd() * 0.8 }));
+      const lists = (np, nh, nc, nb) => [make(np), make(nh), make(nc), make(nb)];
+      // count element reads and lookups on each list: a pass reads each tree once; includes() or indexOf() reads ~N per tree
+      const counted = (arr, c) => new Proxy(arr, { get(o, k, r) {
+        if (typeof k === 'string' && /^\d+$/.test(k)) c.reads++;
+        if (k === 'includes' || k === 'indexOf' || k === 'lastIndexOf' || k === 'find' || k === 'findIndex') c.lookups++;
+        return Reflect.get(o, k, r);
+      } });
+      const measure = (fn, L) => {
+        const c = L.map(() => ({ reads: 0, lookups: 0 }));
+        const { ctx } = rec();
+        fn(ctx, ...L.map((a, i) => counted(a, c[i])));
+        return c;
+      };
+
+      const L = lists(600, 560, 140, 260);
+      const a = rec(), b = rec();
+      oldBake(a.ctx, ...L);
+      const info = paintCanopyShadow(b.ctx, ...L);
+      t.equal(b.ops.length, a.ops.length, 'same number of draw calls as the old bake');
+      t.equal(JSON.stringify(b.ops) === JSON.stringify(a.ops), true, 'the same draw calls, arguments and order as the old bake (identical shadow map)');
+      const inWin = (tr) => !(tr.x < -160 || tr.x > 160 || tr.z < -180 || tr.z > 25);
+      t.equal([info.pines, info.broad, info.bushes], [L[0].filter(inWin).length, L[1].filter(inWin).length + L[2].filter(inWin).length, L[3].length], 'painted counts are the in-window pines, broadleaf+cedar crowns and bushes');
+      t.equal(info.visits, L[0].length + L[1].length + L[2].length + L[3].length, 'every tree and bush is visited exactly once');
+      const pineArcs = b.ops.filter((o) => o[0] === 'arc').slice(0, info.pines);
+      const pinesIn = L[0].filter(inWin);
+      t.expect(pineArcs.every((o, i) => Math.abs(o[3] - 2.4 * pinesIn[i].s / 300 * 512) < 1e-9), 'pine crowns use the 2.4 m radius');
+      const broadArcs = b.ops.filter((o) => o[0] === 'arc').slice(info.pines, info.pines + info.broad);
+      const broadIn = [...L[1], ...L[2]].filter(inWin);
+      t.expect(broadArcs.every((o, i) => Math.abs(o[3] - 3.4 * broadIn[i].s / 300 * 512) < 1e-9), 'hardwood and cedar crowns use the 3.4 m radius');
+
+      // O(N): element reads equal the list lengths, with no membership lookups
+      const now = measure(paintCanopyShadow, L);
+      t.equal(now.map((c) => c.lookups), [0, 0, 0, 0], 'no includes/indexOf lookups on any tree list');
+      t.equal(now.map((c) => c.reads), L.map((x) => x.length), `each list is read once per element (${now.map((c) => c.reads).join('/')})`);
+      const L2 = lists(1200, 1120, 280, 520);
+      const now2 = measure(paintCanopyShadow, L2);
+      t.equal(now2.map((c) => c.reads), L2.map((x) => x.length), 'doubling the trees doubles the reads (linear)');
+      // the counter does catch the old quadratic bake, so the two checks above can fail
+      const old = measure(oldBake, L);
+      t.expect(old[0].lookups === L[0].filter(inWin).length + L[1].filter(inWin).length + L[2].filter(inWin).length && old[0].reads > 100 * L[0].length, `the old bake makes ${old[0].lookups} pines.includes() lookups and ${old[0].reads} pine reads (quadratic)`);
+      t.log(`bake reads ${now.map((c) => c.reads).join('/')} vs old ${old.map((c) => c.reads).join('/')}, old lookups ${old[0].lookups}`);
+    },
+  },
+  {
+    name: 'W3-S4-04: zero per-frame Vector3/Vector4/Color/Plane/Quaternion allocations on the 3D map, a boat run and a fight with jellyfish in the underwater inset',
+    async run(t) {
+      await quick(t, { lake: 'ouachita', month: 7, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' } });
+      const g = await ready3d(t);
+      if (g.mode !== '3d') { t.log(`no WebGL here (${g.mode}): nothing to count`); return; }
+      await t.waitFrames(10);
+      const map = await countMathAllocs(t, 40);
+      t.log(`map: ${JSON.stringify(map.counts)} over ${map.frames} frames (${map.ms} ms) ${JSON.stringify(map.where)}`);
+      t.equal(map.total, 0, `3D map allocates no three.js math objects per frame (${map.total} in ${map.frames} frames)`);
+
+      // a boat run: the follow camera, the wake and the boat pose update every frame
+      await t.game('act', 'runTo', 'o-geo');
+      await t.waitFrames(4);
+      const run = await countMathAllocs(t, 20);
+      t.log(`run: ${JSON.stringify(run.counts)} over ${run.frames} frames (${run.ms} ms) ${JSON.stringify(run.where)}`);
+      t.equal(run.total, 0, `boat run on the 3D map allocates no three.js math objects per frame (${run.total} in ${run.frames} frames)`);
+      await t.game('act', 'finishAnim');
+      await t.game('act', 'fishHere');
+      await waitFor(t, (q) => q.scene === 'fish', 3000, 'fish scene');
+
+      // a fight with the July jellyfish beside the boat: rod pose, line, fish card, underwater inset (jelly bells moved and restored)
+      await t.game('setState', { day: { jellyRem: 18 } });
+      await hookFish(t, 'largemouth', 4.5);
+      // hold the fight still (the sim pauses, the 3D scene keeps rendering on animTime); no jump, so the inset stays up
+      await t.game('pause');
+      await t.game('setState', { fish: { fight: { tension: 0.55, dist: 30, x: 0.5, y: 0.45, heading: 1, rodNow: 1, surge: 0.4, surgeWindup: 0, jump: 0, surgeT: 99, jumpT: 99 } } });
+      await t.waitFrames(12);
+      let s = await t.state();
+      t.expect(s.gfx.spot.canopyShadow && s.gfx.spot.canopyShadow.visits >= s.gfx.spot.canopyShadow.trees && s.gfx.spot.canopyShadow.pines + s.gfx.spot.canopyShadow.broad > 0,
+        `spot build baked the canopy shadow in one pass (${JSON.stringify(s.gfx.spot.canopyShadow)})`);
+      t.equal([s.fish.phase, s.gfx.spot.cues.jellyVis, s.gfx.spot.cues.jellyInUw], ['fight', true, true], 'fight is live with the jellyfish drawn in the underwater inset');
+      const fight = await countMathAllocs(t, 40);
+      t.log(`fight: ${JSON.stringify(fight.counts)} over ${fight.frames} frames (${fight.ms} ms) ${JSON.stringify(fight.where)}`);
+      s = await t.state();
+      t.equal(s.fish.phase, 'fight', 'still fighting after the counting window');
+      t.equal(fight.total, 0, `3D fight with the underwater inset allocates no three.js math objects per frame (${fight.total} in ${fight.frames} frames)`);
+      t.expect(s.gfx.spot.rodNormals > 0, `rod normals still refresh on the animTime cadence (${s.gfx.spot.rodNormals})`);
       await t.game('resume');
     },
   },
