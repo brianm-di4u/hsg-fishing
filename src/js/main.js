@@ -6,7 +6,7 @@ import { clamp, deepMerge, clone, lerp, fmtW, fmtClock, makeRng } from './util.j
 import * as game from './game.js';
 import * as fishing from './fishing.js';
 import { drawSpot, FX, addRipple, fxBusy } from './fishview.js';
-import { drawBoat, drawTitle, drawWeighIn, PLATES } from './art.js';
+import { drawBoat, drawTitle, drawWeighIn, PLATES, vectorFinProfile } from './art.js';
 import { sfx, setAudio, setAudioTier, setAudioSpace, setAudioState, stepAmbience, unlockAudio, setDrag, stopDrag, startMotor, stopMotor, stopAllContinuous, suspendAudio, resumeAudio, audioDebug, audioList, audioRender } from './audio.js';
 import { phaseOf, biteTable, fieldBag, weatherFactor, isNight, waterTempBase, genAt, sunTimes, sampleWeight, makeWeather } from './sim.js';
 import * as ui from './ui.js';
@@ -2102,6 +2102,7 @@ window.__game = {
         out.avgTension = Math.round((totTicks ? totTen / totTicks : 0) * 1000) / 1000;
         return out;
       }
+      case 'vectorFins': return vectorFinProfile(a[0], a[1] || 240);
       case 'holdPlate': {
         const spId = a[0], hold = !!a[1];
         st._heldPlates = st._heldPlates || {};

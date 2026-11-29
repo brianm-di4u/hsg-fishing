@@ -918,11 +918,18 @@ export function fishMaterial(tex) {
   m.userData.wetSheen = true;
   return m;
 }
-// card geometry over the plate's rectangle (aspect w/h), bulged in the middle by species archetype thickness and v-window
-export function fishGeo(aspect, thick = 0.18, vMin = 0.22, vMax = 0.78) {
+// card geometry over the plate's rectangle (aspect w/h), bulged in the middle by species archetype thickness and v-window.
+// With a fit window ({ uv: [u0, u1, v0, v1], cardAspect } from fishtex.js, W3-S1-04) the card covers only the species'
+// drawn content: 1 unit long (so fishLen() is the drawn fish's length) and 1/aspect tall, with its UVs cropped to the
+// window. vMin/vMax and the u bulge stay in texture UV, and thickness keeps its old ratio to the fish, so every
+// species bulges where it did before; only the empty, alpha-discarded margin of the card is gone.
+export function fishGeo(aspect, thick = 0.18, vMin = 0.22, vMax = 0.78, fit = null) {
   const g = new THREE.PlaneGeometry(1, 1 / aspect, 24, 8); const p = g.attributes.position, uv = g.attributes.uv;
+  const [u0, u1, v0, v1] = fit && fit.uv ? fit.uv : [0, 1, 0, 1];
+  const zScale = fit && fit.uv ? thick / ((fit.cardAspect || aspect) * Math.max(0.05, u1 - u0)) : thick / aspect;
+  if (fit && fit.uv) for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + uv.getY(i) * (v1 - v0));
   const vSpan = Math.max(0.1, vMax - vMin);
-  for (let i = 0; i < p.count; i++) { const u = uv.getX(i), v = uv.getY(i); const body = Math.sin(Math.PI * Math.min(1, Math.max(0, (v - vMin) / vSpan))) * Math.sin(Math.PI * Math.min(1, Math.max(0, (u - 0.08) / 0.84))); p.setZ(i, body * thick / aspect); }
+  for (let i = 0; i < p.count; i++) { const u = uv.getX(i), v = uv.getY(i); const body = Math.sin(Math.PI * Math.min(1, Math.max(0, (v - vMin) / vSpan))) * Math.sin(Math.PI * Math.min(1, Math.max(0, (u - 0.08) / 0.84))); p.setZ(i, body * zScale); }
   g.computeVertexNormals();
   const back = g.clone(); const bp = back.attributes.position; for (let i = 0; i < bp.count; i++) bp.setZ(i, -bp.getZ(i)); back.computeVertexNormals();
   // flip winding of the back so both faces point outward
@@ -931,6 +938,7 @@ export function fishGeo(aspect, thick = 0.18, vMin = 0.22, vMax = 0.78) {
   g.dispose(); back.dispose();
   merged.userData.thick = thick;
   merged.userData.vWin = [vMin, vMax];
+  merged.userData.fitUv = [u0, u1, v0, v1];
   return merged;
 }
 

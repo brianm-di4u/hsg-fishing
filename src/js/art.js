@@ -45,6 +45,7 @@ function renderFish(spId, len, dpr) {
   body.lineTo(X(-0.36), Y(0.13));
   body.bezierCurveTo(X(0.05), Y(0.52), X(0.42), Y(0.42), X(nose), Y(a.flat ? 0.08 : 0.03));
   body.closePath();
+  cv.fishBody = { path: body, L, H };
   // tail
   const tail = new Path2D();
   if (a.tail === 'fork') { tail.moveTo(X(-0.34), Y(-0.1)); tail.lineTo(X(-0.58), Y(-0.62)); tail.quadraticCurveTo(X(-0.5), Y(0), X(-0.58), Y(0.62)); tail.lineTo(X(-0.34), Y(0.1)); }
@@ -54,17 +55,41 @@ function renderFish(spId, len, dpr) {
   c.fillStyle = a.fin; c.fill(tail);
   if (a.whiteTip) { c.save(); c.clip(tail); c.fillStyle = '#F6F3EC'; c.fillRect(X(-0.62), Y(0.32), X(0.12), Y(0.4)); c.restore(); }
   if (a.mark === 'rainbow') { c.save(); c.clip(tail); c.fillStyle = '#1F2A24'; for (let i = 0; i < 10; i++) { c.beginPath(); c.arc(X(rng.range(-0.58, -0.38)), Y(rng.range(-0.45, 0.45)), L * 0.01, 0, 7); c.fill(); } c.restore(); }
-  // fins (dorsal, anal, pelvic)
+  // fins (dorsal, anal, pelvic). Group lives on the species, not on its art block (W3-S1-04).
+  const group = SPECIES[spId].group;
   c.fillStyle = a.fin;
   const dorsal = new Path2D();
-  if (a.group === 'cat' || a.mouth === 'whisker') { dorsal.moveTo(X(0.12), Y(-0.44)); dorsal.lineTo(X(0.04), Y(-0.82)); dorsal.lineTo(X(-0.04), Y(-0.44)); }
+  if (group === 'cat' || a.mouth === 'whisker') { dorsal.moveTo(X(0.12), Y(-0.44)); dorsal.lineTo(X(0.04), Y(-0.82)); dorsal.lineTo(X(-0.04), Y(-0.44)); }
   else if (a.len > 1.3) { dorsal.moveTo(X(-0.12), Y(-0.36)); dorsal.lineTo(X(-0.22), Y(-0.75)); dorsal.lineTo(X(-0.3), Y(-0.22)); }
+  else if (group === 'temperate' || group === 'walleye') {
+    // split dorsal: a spiny first fin, a clear notch down to the back, then a rounded soft second fin
+    dorsal.moveTo(X(0.16), Y(-0.34));
+    for (let i = 0; i <= 4; i++) { const u = lerp(0.15, -0.01, i / 4); dorsal.lineTo(X(u + 0.015), Y(-0.72 + i * 0.03)); dorsal.lineTo(X(u - 0.02), Y(-0.52)); }
+    dorsal.lineTo(X(-0.035), Y(-0.3)); dorsal.closePath();
+    dorsal.moveTo(X(-0.09), Y(-0.28));
+    dorsal.quadraticCurveTo(X(-0.1), Y(-0.66), X(-0.15), Y(-0.6));
+    dorsal.quadraticCurveTo(X(-0.22), Y(-0.5), X(-0.27), Y(-0.2));
+    dorsal.lineTo(X(-0.2), Y(-0.16));
+  }
+  else if (group === 'trout') {
+    // one soft mid-back dorsal; the adipose fin is drawn below
+    dorsal.moveTo(X(0.1), Y(-0.34));
+    dorsal.quadraticCurveTo(X(0.08), Y(-0.7), X(0.02), Y(-0.66));
+    dorsal.quadraticCurveTo(X(-0.04), Y(-0.6), X(-0.08), Y(-0.3));
+  }
   else {
     dorsal.moveTo(X(0.18), Y(-0.44));
     for (let i = 0; i <= 6; i++) { const u = lerp(0.18, -0.28, i / 6); dorsal.lineTo(X(u + 0.03), Y(-0.66 + (i % 2) * 0.08 + (i > 3 ? 0.04 : 0))); dorsal.lineTo(X(u - 0.02), Y(-0.48)); }
     dorsal.lineTo(X(-0.3), Y(-0.2));
   }
   dorsal.closePath(); c.globalAlpha = 0.9; c.fill(dorsal);
+  if (group === 'trout' || group === 'cat') {
+    // small fleshy adipose fin on the back between the dorsal and the tail
+    const tall = group === 'cat' ? 0.44 : 0.36;
+    c.beginPath(); c.moveTo(X(-0.2), Y(-0.16));
+    c.quadraticCurveTo(X(-0.22), Y(-tall), X(-0.27), Y(-tall + 0.03));
+    c.quadraticCurveTo(X(-0.3), Y(-tall + 0.06), X(-0.31), Y(-0.1)); c.closePath(); c.fill();
+  }
   c.beginPath(); c.moveTo(X(-0.1), Y(0.42)); c.lineTo(X(-0.2), Y(0.72)); c.lineTo(X(-0.3), Y(0.2)); c.closePath(); c.fill();
   c.beginPath(); c.moveTo(X(0.14), Y(0.46)); c.lineTo(X(0.06), Y(0.72)); c.lineTo(X(0.0), Y(0.46)); c.closePath(); c.fill();
   c.globalAlpha = 1;
@@ -113,6 +138,29 @@ function renderFish(spId, len, dpr) {
   c.fillStyle = a.eye || '#E6C24A'; c.beginPath(); c.arc(X(nose - 0.12), Y(-0.08), Math.max(1.5, L * 0.03), 0, 7); c.fill();
   c.fillStyle = '#111'; c.beginPath(); c.arc(X(nose - 0.115), Y(-0.08), Math.max(1, L * 0.017), 0, 7); c.fill();
   return cv;
+}
+
+// Debug/test: measure the vector fish's back-fin silhouette (W3-S1-04). Renders the fallback sprite, then per
+// pixel column between the gill end and the tail root compares the top of the drawn silhouette (alpha >= 0.5)
+// with the top of the body path. Columns where fins rise >= 0.05 body heights above the back form runs, reported
+// in body lengths (u, + = head) and body heights (peak), so split dorsals and adipose fins show as separate runs.
+export function vectorFinProfile(spId, len = 240) {
+  if (!SPECIES[spId]) return null;
+  const cv = renderFish(spId, Math.round(len), 1), c = cv.getContext('2d');
+  const { path, L, H } = cv.fishBody; const W = cv.width, Hc = cv.height, ox = W / 2;
+  const px = c.getImageData(0, 0, W, Hc).data;
+  const runs = []; let cur = null;
+  for (let x = 0; x < W; x++) {
+    const u = (x + 0.5 - ox) / L; if (u < -0.33 || u > 0.4) continue;
+    let sil = -1, bod = -1;
+    for (let y = 0; y < Hc; y++) { if (px[(y * W + x) * 4 + 3] >= 128) { sil = y; break; } }
+    for (let y = Math.max(0, sil); y < Hc; y++) { if (c.isPointInPath(path, x + 0.5, y + 0.5)) { bod = y; break; } }
+    const fin = sil >= 0 && bod >= 0 ? (bod - sil) / H : 0;
+    if (fin >= 0.05) { if (!cur) { cur = { u0: u, u1: u, peak: fin }; runs.push(cur); } cur.u0 = Math.min(cur.u0, u); cur.u1 = Math.max(cur.u1, u); cur.peak = Math.max(cur.peak, fin); }
+    else cur = null;
+  }
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  return { sp: spId, group: SPECIES[spId].group, L, H, runs: runs.map((r) => ({ u0: r3(r.u0), u1: r3(r.u1), peak: r3(r.peak) })) };
 }
 
 // Top-down bass boat for the map (unified Navy #1F3F8A + Cream/Silver #F6F3EC/#E8E6DF livery per W3-S1-03 / W2-S2-08).

@@ -2223,7 +2223,7 @@ function fishFor(s, sp, w) {
   if (s.fishMesh && s.fishSp === sp && s.fishPainted === painted) { const k = fishLen(sp, w); s.fishMesh.scale.setScalar(k); return s.fishMesh; }
   if (s.fishMesh) { s.scene.remove(s.fishMesh); s.fishMesh.geometry.dispose(); s.fishMesh.material.dispose(); }
   const t = fishTexture(sp); const arch = fishArchetype(sp, SPECIES[sp]);
-  const m = new THREE.Mesh(fishGeo(t.aspect, arch.thick, arch.vMin, arch.vMax), fishMaterial(t.tex));
+  const m = new THREE.Mesh(fishGeo(t.aspect, arch.thick, arch.vMin, arch.vMax, { uv: t.fit, cardAspect: t.cardAspect }), fishMaterial(t.tex));
   m.userData.arch = arch; m.renderOrder = 1; s.scene.add(m); s.fishMesh = m; s.fishSp = sp; s.fishPainted = t.painted;
   s.scene.userData.noRefl = s.scene.userData.noRefl.filter((o) => o.parent).concat([m]);
   m.scale.setScalar(fishLen(sp, w)); return m;
@@ -2600,6 +2600,9 @@ export function fishDebug() {
     arch: arch ? arch.id : null,
     thick: m.geometry.userData.thick ?? null,
     vWin: m.geometry.userData.vWin ? m.geometry.userData.vWin.slice() : null,
+    cardAspect: Math.round((bb.max.x - bb.min.x) / Math.max(1e-6, bb.max.y - bb.min.y) * 1000) / 1000,
+    cardM: [Math.round((bb.max.x - bb.min.x) * m.scale.x * 1000) / 1000, Math.round((bb.max.y - bb.min.y) * m.scale.y * 1000) / 1000],
+    fitUv: m.geometry.userData.fitUv ? m.geometry.userData.fitUv.map((v) => Math.round(v * 10000) / 10000) : null,
     mouthX: arch ? arch.mouthX : null,
     mouthWorld: fm.map((v) => Math.round(v * 1000) / 1000),
     lineEnd: le.map((v) => Math.round(v * 1000) / 1000),

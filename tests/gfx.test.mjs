@@ -2277,4 +2277,91 @@ export const tests = [
       t.equal(s.gfx.gpuStats.sharedDisposed, 0, 'no shared boat resource disposed');
     },
   },
+  {
+    name: 'W3-S1-04: vector fish fallback (?art=0) draws split dorsals on temperate bass and walleye and adipose fins on trout and catfish',
+    url: 'index.html?art=0&gl=0',
+    async run(t) {
+      // vectorFins renders the fallback sprite and measures, per pixel column, how far the silhouette rises above the body path
+      const prof = {};
+      for (const sp of ['striper', 'hybrid', 'whiteBass', 'yellowBass', 'walleye', 'largemouth', 'spotted', 'smallmouth', 'trout', 'channelCat', 'blueCat', 'flathead']) prof[sp] = await t.game('act', 'vectorFins', sp, 240);
+      const dorsals = (p) => p.runs.filter((r) => r.peak >= 0.15);
+      t.log(`fin runs (u body lengths, peak body heights): ${Object.entries(prof).map(([k, p]) => `${k} ${JSON.stringify(p.runs)}`).join(' | ')}`);
+      for (const sp of ['striper', 'hybrid', 'whiteBass', 'yellowBass', 'walleye']) {
+        const d = dorsals(prof[sp]);
+        t.equal(d.length, 2, `${sp}: two separate dorsal fins (runs ${JSON.stringify(prof[sp].runs)})`);
+        if (d.length === 2) {
+          const [soft, spiny] = d; // columns run tail -> head
+          t.expect(spiny.u0 - soft.u1 >= 0.03, `${sp}: clear notch between spiny and soft dorsal (${(spiny.u0 - soft.u1).toFixed(3)} body lengths >= 0.03)`);
+          t.expect(spiny.peak >= 0.25 && soft.peak >= 0.2, `${sp}: both dorsals stand up (spiny ${spiny.peak}, soft ${soft.peak} body heights)`);
+        }
+      }
+      for (const sp of ['largemouth', 'spotted', 'smallmouth']) t.equal(dorsals(prof[sp]).length, 1, `${sp}: black bass keep one continuous dorsal (runs ${JSON.stringify(prof[sp].runs)})`);
+      const adipose = (p) => p.runs.filter((r) => r.u1 <= -0.15 && r.peak >= 0.05 && r.peak < 0.3);
+      for (const sp of ['trout', 'channelCat', 'blueCat', 'flathead']) {
+        const ad = adipose(prof[sp]); const main = prof[sp].runs.filter((r) => r.peak >= 0.25 && r.u1 > -0.1);
+        t.equal(ad.length, 1, `${sp}: one small adipose fin behind the dorsal (runs ${JSON.stringify(prof[sp].runs)})`);
+        t.equal(main.length, 1, `${sp}: one main dorsal`);
+        if (ad.length === 1 && main.length === 1) t.expect(main[0].u0 - ad[0].u1 >= 0.05, `${sp}: adipose sits apart from the dorsal (${(main[0].u0 - ad[0].u1).toFixed(3)} body lengths)`);
+      }
+      t.equal(adipose(prof.largemouth).length, 0, 'largemouth has no adipose fin');
+      t.equal(adipose(prof.striper).length, 0, 'striper has no adipose fin');
+      // the fallback catch card shows the vector fish
+      await quick(t, { lake: 'hamilton', month: 5 });
+      await fishAt(t, 'h-garvan');
+      for (const [sp, w] of [['striper', 8], ['trout', 2], ['channelCat', 6]]) {
+        await castTo(t); await t.game('act', 'forceBite', sp, w); await t.game('act', 'setHook'); await t.game('act', 'land');
+        await waitFor(t, (q) => q.ui.modal === 'catch', 4000, 'catch card');
+        varied(t, await t.shot(`w3s104-vector-${sp}`), `vector ${sp} catch card`);
+        await t.game('act', 'release');
+      }
+    },
+  },
+  {
+    name: 'W3-S1-04: 3D fish cards fit each species\' drawn content aspect (deep bluegill, slender gar, vector fallback), not one 2:1 card',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear', clarity: 'clear' } });
+      await ready3d(t);
+      await fishPlatesReady(t);
+      await fishAt(t, 'h-channel');
+      await castTo(t, 0.5, 0.42);
+      await t.game('pause');
+      const fight = { tension: 0.55, dist: 40, x: 0.5, y: 0.44, stamina: 0.9, jump: 0, jumpWindup: 0, surge: 0, surgeT: 99, jumpT: 99 };
+      await t.game('act', 'forceBite', 'bluegill', 0.6);
+      await t.game('act', 'setHook');
+      await t.game('setState', { fish: { fight } });
+      await t.waitFrames(2);
+      const card = {};
+      for (const [sp, w] of [['bluegill', 0.6], ['gar', 8], ['largemouth', 3]]) {
+        await t.game('setState', { fish: { fight: { sp, w } } });
+        await t.waitFrames(2);
+        const s = await t.state(); const f = s.gfx.fish3d, e = s.gfx.shared.fishTex.entries[sp];
+        t.equal([f.sp, f.painted, e && e.painted, e && e.fitBy], [sp, true, true, 'alpha'], `${sp}: painted card fitted from the texture's alpha`);
+        const plateAspect = e.plate[0] / e.plate[1];
+        t.expect(Math.abs(e.aspect - plateAspect) / plateAspect < 0.03, `${sp}: fitted aspect ${e.aspect} matches the plate's ${plateAspect.toFixed(3)} (+-3%)`);
+        t.expect(Math.abs(f.cardAspect - e.aspect) / e.aspect < 0.015, `${sp}: 3D card geometry aspect ${f.cardAspect} is the fitted aspect ${e.aspect}`);
+        t.expect(f.mouthLineDist < 0.02, `${sp}: line still anchored to the mouth (err ${f.mouthLineDist} m)`);
+        t.log(`${sp}: plate ${e.plate.join('x')} (${plateAspect.toFixed(3)}), fitted ${e.aspect} uv ${JSON.stringify(e.fit)}, card ${f.cardAspect} ${JSON.stringify(f.cardM)} m`);
+        card[sp] = f;
+      }
+      t.expect(card.bluegill.cardAspect < 1.9, `deep-bodied bluegill card is taller than 2:1 (${card.bluegill.cardAspect})`);
+      t.expect(card.gar.cardAspect > 2.7, `slender gar card is longer than 2:1 (${card.gar.cardAspect})`);
+      t.expect(card.gar.cardAspect - card.bluegill.cardAspect > 0.9, 'gar and bluegill cards no longer share one aspect');
+      // the bulge window stays the archetype's (texture UV), so the body still bulges where it did
+      t.equal(card.bluegill.vWin, [0.16, 0.84], 'bluegill keeps its [0.16, 0.84] bulge window');
+
+      // vector fallback (plate held back): the card fits the procedural fish too
+      await t.game('act', 'holdPlate', 'channelCat', true);
+      await t.game('setState', { fish: { fight: { sp: 'channelCat', w: 6 } } });
+      await t.waitFrames(3);
+      const sv = await t.state(); const fv = sv.gfx.fish3d, ev = sv.gfx.shared.fishTex.entries.channelCat;
+      t.equal([fv.sp, fv.painted, ev && ev.painted, ev && ev.fitBy], ['channelCat', false, false, 'alpha'], 'channelCat vector card fitted from the texture alpha');
+      t.log(`vector channelCat: fitted ${ev.aspect} uv ${JSON.stringify(ev.fit)}, card ${fv.cardAspect} ${JSON.stringify(fv.cardM)} m`);
+      t.expect(Math.abs(ev.aspect - 2) > 0.2, `vector channelCat aspect is measured (${ev.aspect}), not a fixed 2`);
+      t.expect(Math.abs(fv.cardAspect - ev.aspect) / ev.aspect < 0.015, `vector card geometry aspect ${fv.cardAspect} is the fitted ${ev.aspect}`);
+      t.expect(fv.mouthLineDist < 0.02, `vector channelCat line anchored to the mouth (err ${fv.mouthLineDist} m)`);
+      varied(t, await t.shot('w3s104-vector-cat-3d', { wait: false }), 'vector channelCat 3D card');
+      await t.game('act', 'holdPlate', 'channelCat', false);
+      await t.game('resume');
+    },
+  },
 ];
