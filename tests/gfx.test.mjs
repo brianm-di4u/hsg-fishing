@@ -2511,4 +2511,96 @@ export const tests = [
       await t.game('resume');
     },
   },
+  {
+    name: 'W4-P-N05: the 2D fallback Verlet line steps at a fixed 60 Hz, so its sag and whip match at 30, 60, 120 and 144 Hz',
+    node: true,
+    async run(t) {
+      const { makeLine, updateLine } = await import('../src/js/line.js');
+      // the solver as it was before W4-P-N05 (one Verlet step per call, whatever the frame time), kept as the reference
+      const oldUpdate = (line, a, b, tension, sag) => {
+        const P = line.pts, n = P.length;
+        if (!line.init) { P.forEach((p, i) => { const u = i / (n - 1); p.x = p.ox = a.x + (b.x - a.x) * u; p.y = p.oy = a.y + (b.y - a.y) * u; }); line.init = true; }
+        const span = Math.hypot(b.x - a.x, b.y - a.y), seg = (span * (1.08 - 0.08 * tension)) / (n - 1);
+        for (let i = 1; i < n - 1; i++) { const p = P[i]; const vx = (p.x - p.ox) * 0.94, vy = (p.y - p.oy) * 0.94; p.ox = p.x; p.oy = p.y; p.x += vx; p.y += vy + sag * (1 - tension); }
+        P[0].x = a.x; P[0].y = a.y; P[n - 1].x = b.x; P[n - 1].y = b.y;
+        const stiff = 0.6 + 0.4 * tension;
+        for (let k = 0; k < 4; k++) for (let i = 0; i < n - 1; i++) {
+          const p0 = P[i], p1 = P[i + 1]; const dx = p1.x - p0.x, dy = p1.y - p0.y, d = Math.hypot(dx, dy) || 1e-6;
+          const diff = (d - seg) / d, ax = dx * 0.5 * diff * stiff, ay = dy * 0.5 * diff * stiff;
+          if (i > 0) { p0.x += ax; p0.y += ay; } if (i + 1 < n - 1) { p1.x -= ax; p1.y -= ay; }
+        }
+      };
+      // one second of a fight (screen px): the rod tip sways at 1.5 Hz, the fish drifts in, tension ramps 0.25 -> 0.75
+      const scene = (T) => ({ a: { x: 100 + 30 * Math.sin(3 * Math.PI * T), y: 80 + 8 * Math.cos(3 * Math.PI * T) }, b: { x: 420 - 60 * T, y: 300 + 20 * Math.sin(1.4 * Math.PI * T) }, tension: 0.25 + 0.5 * T });
+      // the mid-line offset from the chord midpoint every 0.1 s of wall time, at a given refresh rate (hz frames = 1 s)
+      const run = (hz, upd) => {
+        const line = makeLine(), dt = 1 / hz, out = []; let next = 0.1;
+        for (let i = 1; i <= hz; i++) {
+          const T = i * dt, s = scene(T);
+          upd(line, s.a, s.b, s.tension, 0.3, dt);
+          if (T >= next - 1e-9) { const m = line.pts[7]; out.push([m.x - (s.a.x + s.b.x) / 2, m.y - (s.a.y + s.b.y) / 2]); next += 0.1; }
+        }
+        return { out, line };
+      };
+      const dev = (A, B) => Math.max(...A.map((p, i) => Math.hypot(p[0] - B[i][0], p[1] - B[i][1])));
+      const ref = run(60, updateLine), old60 = run(60, oldUpdate);
+      t.equal(ref.out.length, 10, 'ten wall-clock samples over one second');
+      // at 60 Hz with a 1/60 s frame the fixed step is exactly the old one-step-per-frame line
+      t.expect(dev(ref.out, old60.out) < 1e-9, `60 Hz frames reproduce the old line exactly (max ${dev(ref.out, old60.out).toExponential(2)} px)`);
+      const noDt = makeLine(), withDt = makeLine();
+      for (let i = 1; i <= 60; i++) { const s = scene(i / 60); updateLine(noDt, s.a, s.b, s.tension, 0.3); updateLine(withDt, s.a, s.b, s.tension, 0.3, 1 / 60); }
+      t.expect(noDt.pts.every((p, i) => p.x === withDt.pts[i].x && p.y === withDt.pts[i].y), 'a call without dt is one 1/60 s step (older callers keep their line)');
+      for (const hz of [30, 120, 144]) {
+        const nu = run(hz, updateLine), ol = run(hz, oldUpdate);
+        const dn = dev(nu.out, ref.out), dOld = dev(ol.out, old60.out);
+        t.log(`${hz} Hz: fixed-step line strays ${dn.toFixed(2)} px from 60 Hz; the old per-frame line strayed ${dOld.toFixed(1)} px`);
+        t.expect(dn <= 3, `${hz} Hz: the line's sag and whip track the 60 Hz line within 3 px over one second (max ${dn.toFixed(2)} px)`);
+        t.expect(Math.abs(nu.line.simT - 1) <= 1 / 60 + 1e-9, `${hz} Hz: one wall second integrates one second of line time (${nu.line.simT.toFixed(4)} s, ${Math.round(nu.line.simT * 60)} steps)`);
+        t.expect(dOld > 20, `${hz} Hz: the old per-frame solver really did stray (${dOld.toFixed(1)} px), so this check can fail`);
+      }
+      // a 0.25 s hitch runs at most 4 steps (1/15 s of line time), then the line carries on at 60 Hz
+      const hitch = makeLine(); const s0 = scene(0);
+      updateLine(hitch, s0.a, s0.b, s0.tension, 0.3, 0);
+      t.equal([hitch.steps, hitch.simT], [0, 0], 'a 0 s frame pins the ends and steps nothing');
+      updateLine(hitch, s0.a, s0.b, s0.tension, 0.3, 0.25);
+      t.equal(hitch.steps, 4, `a 0.25 s slow frame is capped at 4 fixed steps (${hitch.steps})`);
+      updateLine(hitch, s0.a, s0.b, s0.tension, 0.3, 1 / 60);
+      t.equal(hitch.steps, 1, `the frame after the hitch takes one step, not a backlog (${hitch.steps})`);
+      // a moving end is pinned even on a 144 Hz frame that takes no step
+      const pin = makeLine(); updateLine(pin, { x: 0, y: 0 }, { x: 100, y: 0 }, 0.5, 0.3, 1 / 60);
+      updateLine(pin, { x: 5, y: 2 }, { x: 103, y: 1 }, 0.5, 0.3, 1 / 144);
+      t.equal([pin.steps, pin.pts[0].x, pin.pts[0].y, pin.pts[13].x, pin.pts[13].y], [0, 5, 2, 103, 1], 'a no-step frame still pins the rod tip and lure ends');
+    },
+  },
+  {
+    name: 'W4-P-N05: the 2D fallback fight line integrates the real frame time (renderDt at 144 Hz, 30 Hz and a 0.25 s hitch)',
+    url: 'index.html?gl=0',
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' }, seed: 31 });
+      let s = await t.state(); t.equal(s.gfx.mode, '2d', '?gl=0 keeps the 2D renderer');
+      await fishAt(t, 'h-garvan');
+      await hookFish(t, 'largemouth', 3.5);
+      await t.game('pause');
+      await t.game('act', 'animAt', 0); // the loop now renders with dt = 0, so only renderDt moves the line clock
+      await t.game('setState', { fish: { fight: { tension: 0.5, dist: 30, x: 0.5, y: 0.45, heading: 1, rodNow: 0.5, surge: 0, surgeWindup: 0, jump: 0, jumpWindup: 0, surgeT: 99, jumpT: 99 } } });
+      await t.game('act', 'renderDt', 0);
+      const lineAt = async () => (await t.game('act', 'layout')).fishHud.line;
+      const l0 = await lineAt();
+      t.expect(l0 && l0.hz === 60 && l0.steps === 0, `2D fight line reports its fixed 60 Hz clock (${JSON.stringify(l0)})`);
+      for (let i = 0; i < 24; i++) await t.game('act', 'renderDt', 1 / 144);
+      const l1 = await lineAt();
+      const d144 = l1.simT - l0.simT;
+      t.expect(Math.abs(d144 - 24 / 144) <= 1 / 60 + 1e-6, `24 frames at 144 Hz advance the line ${d144.toFixed(4)} s, not 24 steps (${(24 / 60).toFixed(4)} s)`);
+      for (let i = 0; i < 6; i++) await t.game('act', 'renderDt', 1 / 30);
+      const l2 = await lineAt();
+      t.expect(Math.abs((l2.simT - l1.simT) - 0.2) <= 1 / 60 + 1e-6, `6 frames at 30 Hz advance the line ${(l2.simT - l1.simT).toFixed(4)} s (0.2 s of wall time)`);
+      await t.game('act', 'renderDt', 0.25);
+      const l3 = await lineAt();
+      t.expect(Math.abs((l3.simT - l2.simT) - 4 / 60) <= 1e-3, `a 0.25 s slow frame runs at most 4 line steps (${(l3.simT - l2.simT).toFixed(4)} s of line time)`);
+      t.equal((await t.state()).fish.phase, 'fight', 'still fighting');
+      varied(t, await t.shot('54d-w4-p-n05-fallback-line', { wait: false }), '2D fallback fight line after mixed-rate frames');
+      await t.game('act', 'animAt', null);
+      await t.game('resume');
+    },
+  },
 ];

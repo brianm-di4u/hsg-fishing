@@ -4,7 +4,7 @@ import { LURES, SPECIES } from './data.js';
 import { sceneFor, ringAt, sweetSpot, ROD, BOAT, SPOOL_WARN, ambientFishHere } from './fishing.js';
 import { getLake, hex } from './lakes.js';
 import { makeRng, clamp, lerp, hash32 } from './util.js';
-import { makeLine, updateLine, drawLine } from './line.js';
+import { makeLine, updateLine, drawLine, LINE_HZ } from './line.js';
 import { drawFish } from './art.js';
 import { genAt, isNight } from './sim.js';
 
@@ -13,7 +13,7 @@ const NEEDLE_TAU = 0.035;
 export const FX = {
   ripples: [], drops: [], line: makeLine(), lastPhase: null, time: 0,
   anim: { pullDir: 0, pullFrom: 0, pullTo: 0, pullT: 1, needleVal: null, needleVel: 0 },
-  hud: { release: null, bite: null, chevron: null, gauge: null, sonar: null, underwater: null, snagPop: null },
+  hud: { release: null, bite: null, chevron: null, gauge: null, sonar: null, underwater: null, snagPop: null, line: null },
 };
 function resetFightAnim() {
   FX.anim.pullDir = 0; FX.anim.pullFrom = 0; FX.anim.pullTo = 0; FX.anim.pullT = 1;
@@ -138,6 +138,9 @@ function background(sc, R, dpr, month, gen, clarity) {
   return cv;
 }
 
+// Debug for the 2D fallback line (W4-P-N05): its fixed step rate, the steps this frame took, and the line time it has integrated.
+function lineHud() { FX.hud.line = { hz: LINE_HZ, steps: FX.line.steps, simT: Math.round(FX.line.simT * 1e4) / 1e4 }; }
+
 // R = water rect, SR = sonar rect, t = real seconds, dt = frame seconds, opts {dpr, reduced, night}
 // opts.overlay = { project(x, y, depthFt) → [sx, sy] }: the 3D scene draws the world; only the HUD layer is drawn here.
 export function drawSpot(ctx, R, SR, dt, opts) {
@@ -146,7 +149,7 @@ export function drawSpot(ctx, R, SR, dt, opts) {
   const gen = genAt(D.gen, D.clock) && spot.type === 'tailrace';
   FX.time += dt;
   if (F.phase !== 'fight') resetFightAnim();
-  FX.hud.release = null; FX.hud.bite = null; FX.hud.chevron = null; FX.hud.gauge = null; FX.hud.sonar = null; FX.hud.underwater = null; FX.hud.snagPop = null;
+  FX.hud.release = null; FX.hud.bite = null; FX.hud.chevron = null; FX.hud.gauge = null; FX.hud.sonar = null; FX.hud.underwater = null; FX.hud.snagPop = null; FX.hud.line = null;
   if (opts.overlay) { drawSpotHud(ctx, R, SR, F, sc, dt, opts); return; }
   const X = (x) => R.x + x * R.w, Y = (y) => R.y + y * R.h;
   ctx.drawImage(background(sc, R, opts.dpr, D.month, gen, D.weather.clarity), R.x, R.y, R.w, R.h);
@@ -261,7 +264,8 @@ export function drawSpot(ctx, R, SR, dt, opts) {
     const biteJitter = F.phase === 'bite' && !opts.reduced;
     if (biteJitter) { lx += Math.sin(FX.time * 60) * 3; ly += Math.cos(FX.time * 47) * 2; }
     lureS = { x: lx, y: ly };
-    updateLine(FX.line, tip, lureS, F.reel ? 0.7 : 0.25, 0.3);
+    updateLine(FX.line, tip, lureS, F.reel ? 0.7 : 0.25, 0.3, dt);
+    lineHud();
     drawLine(ctx, FX.line, 'rgba(246,243,236,0.85)', 1.3);
     drawLureDot(ctx, lx, ly, F, F.lureP.depth);
     if (F.fouled) { ctx.strokeStyle = '#5C7A3A'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(lx - 8, ly - 4); ctx.lineTo(lx + 8, ly + 5); ctx.moveTo(lx - 6, ly + 6); ctx.lineTo(lx + 7, ly - 6); ctx.stroke(); }
@@ -285,7 +289,8 @@ export function drawSpot(ctx, R, SR, dt, opts) {
       if (f.jumpWindup > 0) { const p = 1 - clamp(f.jumpWindup / 0.4, 0, 1); const pe = 1 - Math.pow(1 - p, 4); ctx.strokeStyle = 'rgba(246,243,236,0.9)'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(fx, fy, 8 + pe * len * 0.55, 0, 7); ctx.stroke(); }
       if (f.surge > 0 && !opts.reduced) { ctx.strokeStyle = 'rgba(246,243,236,0.5)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(fx, fy, len * 0.6, 0, 7); ctx.stroke(); }
     }
-    updateLine(FX.line, tip, lureS, f.tension, 0.3);
+    updateLine(FX.line, tip, lureS, f.tension, 0.3, dt);
+    lineHud();
     const dangerLine = f.tension > 0.85 && !(f.jumpWindup > 0);
     const lineW2d = dangerLine ? (2.1 + (opts.reduced ? 0.2 : (0.5 + 0.5 * Math.sin(FX.time * 22)) * 0.5)) : 1.6;
     drawLine(ctx, FX.line, f.jumpWindup > 0 ? '#F2A541' : dangerLine ? '#E85D4A' : 'rgba(246,243,236,0.95)', lineW2d);
