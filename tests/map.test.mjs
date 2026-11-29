@@ -487,4 +487,72 @@ export const tests = [
       t.equal([b.pitch, b.lift], [0, 0.25], 'the parked hull at the spot rests level');
     },
   },
+  {
+    name: 'desktop #card docks away from top-right pins and is a hard placeLabels() exclusion (W5-S3-20)',
+    viewports: ['desktop'],
+    async run(t) {
+      const overlap = (a, b) => a && b && a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+      const W = t.vp.width, H = t.vp.height;
+      const seen = { left: 0, right: 0 }, log = [];
+      const check = async (lake, id, forced) => {
+        await t.game('act', 'select', id);
+        await t.waitFrames(2);
+        const lay = await t.game('act', 'layout');
+        const ex = lay.mapOverlay.exclusions, c = lay.card, mb = lay.mapbar;
+        if (!c || !ex.selPin) { t.fail(`${lake} ${id}: #card open with a projected pin (card ${!!c}, pin ${!!ex.selPin})`); return null; }
+        const [px, py] = ex.selPin;
+        const topRight = px >= W / 2 && py < H / 2;
+        const want = forced || (topRight ? 'left' : 'right');
+        const tag = `${lake} ${id} pin (${px},${py})${forced ? ` forced ${forced}` : ''}`;
+        // measured dock: the live #card box, not the flag
+        const side = c.x + c.w / 2 < W / 2 ? 'left' : 'right';
+        t.equal([ex.cardDock, side], [want, want], `${tag}: #card docks ${want} (card x ${Math.round(c.x)}..${Math.round(c.x + c.w)})`);
+        if (side === 'left') {
+          t.expect(Math.abs(c.x - 12) <= 1 && c.x + c.w < W / 2, `${tag}: left dock sits 12 px from the left edge (x ${c.x})`);
+          if (mb) t.expect(c.y + c.h <= mb.y - 11, `${tag}: left-docked #card stops above #mapbar (card bottom ${Math.round(c.y + c.h)}, mapbar top ${Math.round(mb.y)})`);
+        } else t.expect(Math.abs(W - (c.x + c.w) - 12) <= 1, `${tag}: right dock sits 12 px from the right edge (right ${c.x + c.w})`);
+        t.expect(c.y + c.h <= H && c.x >= 0 && c.x + c.w <= W, `${tag}: #card stays on screen`);
+        const pinUnder = px > c.x && px < c.x + c.w && py > c.y && py < c.y + c.h;
+        if (!forced && topRight) t.expect(!pinUnder, `${tag}: the selected top-right pin is not hidden behind #card`);
+        // hard exclusion: no label of any priority (including the selected pin's forced fallback) sits behind #card
+        for (const lbl of lay.mapOverlay.labels) t.expect(!overlap(lbl, ex.card), `${tag}: label "${lbl.text}" (pri ${lbl.pri}) clears #card`);
+        log.push(`${id}:${side}${pinUnder ? '*' : ''}`);
+        return { topRight, pinUnder, side };
+      };
+      let forcedUnder = 0;
+      for (const [lake, month] of [['hamilton', 5], ['ouachita', 10], ['catherine', 3], ['degray', 1]]) {
+        await quick(t, { lake, month, hour: 10 * 60, weather: { sky: 'clear' } });
+        await waitFor(t, (q) => q.gfx && q.gfx.map3d && !q.gfx.loading, 15000, `${lake} 3D map ready`);
+        await t.game('act', 'revealAll');
+        await t.waitFrames(2);
+        const ids = (await t.game('act', 'layout')).points.map((p) => p.id);
+        let leftId = null;
+        for (const id of ids) {
+          const r = await check(lake, id, null);
+          if (r) seen[r.side]++;
+          if (r && r.side === 'left') leftId = id;
+          if (r && r.topRight) {
+            // guard break for the hard exclusion: pin the card right, over its own top-right pin; the forced pri >= 9
+            // fallback label must still never be placed behind the card
+            t.equal(await t.game('act', 'cardDock', 'right'), 'right', `${lake} ${id}: test hook pins #card right`);
+            const f = await check(lake, id, 'right');
+            if (f && f.pinUnder) forcedUnder++;
+            await t.game('act', 'cardDock', null);
+          }
+        }
+        if (leftId) {
+          // the left dock releases (class and height cap) once the card closes
+          await t.game('act', 'select', leftId); await t.waitFrames(2);
+          const on = await t.page.evaluate(() => { const el = document.getElementById('card'); return [el.classList.contains('dock-left'), el.style.maxHeight !== '']; });
+          if (lake === 'hamilton') await t.shot('06d-w5-s3-20-card-dock-left');
+          await t.game('act', 'select', null); await t.waitFrames(2);
+          const off = await t.page.evaluate(() => { const el = document.getElementById('card'); return [el.hidden, el.classList.contains('dock-left'), el.style.maxHeight]; });
+          t.equal([on, off], [[true, true], [true, false, '']], `${lake}: left dock applies to ${leftId} and releases when #card closes`);
+        }
+      }
+      t.log(`docks: ${JSON.stringify(seen)}; forced-right pins under #card: ${forcedUnder}; ${log.join(' ')}`);
+      t.expect(seen.left >= 1 && seen.right >= 1, `both dock sides exercised across the four lakes (${JSON.stringify(seen)})`);
+      t.expect(forcedUnder >= 1, `at least one forced-right check puts the selected pin under #card, so the hard rule is exercised (${forcedUnder})`);
+    },
+  },
 ];

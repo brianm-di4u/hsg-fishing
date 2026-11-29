@@ -25,7 +25,7 @@ const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 const L = { W: 0, H: 0, dpr: 1, portrait: false, wide: true, shortLand: false, compactHud: false, hud: 56, mapBottom: 0, fishbarH: 0, safe: { t: 0, r: 0, b: 0, l: 0 }, view: null, map: null, mapKey: '', R: null, SR: null, pts: [] };
 let safeProbe = null;
-const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false, lastPtr: null, uwExpanded: false, reelPhase: 0, prevFightDist: null, confettiStart: 0, confettiInfo: null, mapLabels: [], mapExclusions: null, routePreview: null, mapPins: [], mapLandmarks: [], mapMarkers: [], boatOverlay: null, backdrop: null };
+const st = { raf: 0, last: 0, acc: 0, paused: false, hidden: false, hiddenAt: 0, t: 0, sel: null, keys: {}, ptr: null, btnPtr: null, btnX0: 0, btnDrag: false, steerPtr: null, steerDir: 0, catchT: 0, suppressTimeup: false, frozen: null, lastHUD: '', kbdFocus: false, lastPtr: null, uwExpanded: false, reelPhase: 0, prevFightDist: null, confettiStart: 0, confettiInfo: null, mapLabels: [], mapExclusions: null, cardDock: 'right', cardDockKey: '', cardDockForce: null, routePreview: null, mapPins: [], mapLandmarks: [], mapMarkers: [], boatOverlay: null, backdrop: null };
 G.paused = false;
 
 // ---------- boot ----------
@@ -484,7 +484,15 @@ function drawMapScene(dt) {
   const lakePillRaw = domBox('#mapbar .lakename');
   const lakePillBox = lakePillRaw && (!mapbarBox || lakePillRaw.y1 < mapbarBox.y0) ? lakePillRaw : null;
   if (lakePillBox) exclusions.push(lakePillBox);
-  const cardBox = domBox('#card'); if (cardBox) exclusions.push(cardBox);
+  // W5-S3-20: dock the desktop #card away from a selected top-right pin before its rect is read, then register that rect
+  // as a hard exclusion (no label, not even the forced pri >= 9 fallback, may sit behind the card)
+  let selPin = null;
+  if (st.sel && st.sel.startsWith('lm:')) {
+    const lm = Lk.def.landmarks.find((x) => 'lm:' + x.id === st.sel);
+    if (lm) selPin = three ? projectMap(lm.x, lm.y, mapHeight(lm.x, lm.y)) : v.toS(lm.x, lm.y);
+  } else if (st.sel) { const p = Lk.allPoints().find((q) => q.id === st.sel); if (p) selPin = v.toS(p.x, p.y); }
+  dockCard(selPin, mapbarBox);
+  const cardBox = domBox('#card'); if (cardBox) exclusions.push({ ...cardBox, hard: true });
   const statusBox = domBox('#status'); if (statusBox) exclusions.push(statusBox);
   const sp = (p) => v.toS(p.x, p.y);
   // boat screen position (when parked, offset 20 px toward open water so the active spot pin pictogram stays 100% readable)
@@ -815,7 +823,7 @@ function drawMapScene(dt) {
   }
   st.mapPins = pinStates;
   st.mapLabels = placeLabels(labels, pts, exclusions, mapbarBox);
-  st.mapExclusions = { boat: boatBox, compass: compassBox, scale: scaleBox, mapbar: mapbarBox, lakePill: lakePillBox, card: cardBox, status: statusBox, markers: markerBoxes, routePill: routePill ? routePill.box : null };
+  st.mapExclusions = { boat: boatBox, compass: compassBox, scale: scaleBox, mapbar: mapbarBox, lakePill: lakePillBox, card: cardBox, cardDock: cardBox ? st.cardDock || 'right' : null, selPin: selPin ? [Math.round(selPin[0] * 10) / 10, Math.round(selPin[1] * 10) / 10] : null, status: statusBox, markers: markerBoxes, routePill: routePill ? routePill.box : null };
   // mid-path route preview pill (drawn on top of pins/lines)
   if (routePill) {
     ctx.save();
@@ -1029,8 +1037,24 @@ function drawStar(c, x, y, rOut, rIn, col) {
 function roundPill(c, x, y, w, h, r) {
   c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
 }
+// W5-S3-20: the desktop side-panel #card (L.wide) docks right, except when the selected pin sits in the top-right
+// quadrant, where the right-docked card would hide it: then it docks left and stops 12 px above #mapbar. The side is
+// decided once per selection and viewport size, so the card never flips while it stays open.
+function dockCard(pin, mapbarBox) {
+  const el = document.getElementById('card'); if (!el) return;
+  const key = el.hidden || !L.wide || !pin ? '' : `${st.sel}|${L.W}x${L.H}|${st.cardDockForce || ''}`;
+  if (st.cardDockKey !== key) {
+    st.cardDockKey = key;
+    st.cardDock = key && (st.cardDockForce || (pin[0] >= L.W / 2 && pin[1] < L.H / 2 ? 'left' : 'right')) === 'left' ? 'left' : 'right';
+    el.classList.toggle('dock-left', st.cardDock === 'left');
+  }
+  let maxH = '';
+  if (st.cardDock === 'left' && key && mapbarBox) maxH = `${Math.max(160, Math.floor(mapbarBox.y0 + 4 - 12 - el.getBoundingClientRect().top))}px`;
+  if (el.style.maxHeight !== maxH) el.style.maxHeight = maxH;
+}
 // Greedy label placement: highest priority first; each label tries below, above, right and left of its pin and avoids
 // pins, placed labels, boat icon, island markers, compass, scale bar, #mapbar, active #card, #status and route pill.
+// Hard boxes (the open #card) are never overlapped, not even by the pri >= 9 forced fallback.
 function placeLabels(list, pins, exclusions = [], mapbarBox = null) {
   const fontSz = L.wide ? 12 : 11;
   ctx.font = `600 ${fontSz}px system-ui, sans-serif`;
@@ -1041,6 +1065,7 @@ function placeLabels(list, pins, exclusions = [], mapbarBox = null) {
   const maxY = !L.wide && mapbarBox ? Math.max(L.hud + 24, mapbarBox.y0 - 11) : L.H - 11;
   const placedOut = [];
   const hit = (b, own) => boxes.some((o) => (!own || o.pin !== own) && b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0);
+  const hardHit = (b) => boxes.some((o) => o.hard && b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0);
   const areaHit = (b, own) => boxes.reduce((acc, o) => {
     if (own && o.pin === own) return acc;
     const ox = Math.max(0, Math.min(b.x1, o.x1) - Math.max(b.x0, o.x0));
@@ -1067,7 +1092,7 @@ function placeLabels(list, pins, exclusions = [], mapbarBox = null) {
       const cy = clamp(l.y + dy, L.hud + 11, maxY);
       const b = { x0: cx - w / 2, y0: cy - 9, x1: cx + w / 2, y1: cy + 9 };
       if (!hit(b, own) && !hitSelf(b)) { chosen = { cx, cy, b }; break; }
-      if (l.pri >= 9) {
+      if (l.pri >= 9 && !hardHit(b)) {
         let ov = areaHit(b, own);
         if (ownBox) {
           const ox = Math.max(0, Math.min(b.x1, ownBox.x1) - Math.max(b.x0, ownBox.x0));
@@ -1941,6 +1966,7 @@ window.__game = {
     switch (name) {
       case 'start': launch(); return S.scene;
       case 'select': selectPoint(a[0]); return ui.UI.cardFor;
+      case 'cardDock': st.cardDockForce = a[0] === 'left' || a[0] === 'right' ? a[0] : null; render(0); return st.cardDock; // test hook: pin the desktop #card side (W5-S3-20 guard)
       case 'runTo': { const ok = game.beginRun(a[0]); kick(); return ok; }
       case 'fishHere': doAct('fishHere'); return S.scene;
       case 'leave': doAct('leave'); return S.scene;
