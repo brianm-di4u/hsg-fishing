@@ -558,4 +558,64 @@ export const tests = [
       t.expect(forcedUnder >= 1, `at least one forced-right check puts the selected pin under #card, so the hard rule is exercised (${forcedUnder})`);
     },
   },
+  {
+    name: 'selected-spot A* route preview measured on the overlay canvas: dashed cream line on a dark casing, gone on deselect (W6-S4-12)',
+    viewports: ['desktop'], // same canvas code on both; on a portrait phone the open bottom-sheet #card covers most of a short route
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5, hour: 10 * 60, weather: { sky: 'clear' } });
+      await waitFor(t, (q) => q.gfx && q.gfx.map3d && !q.gfx.loading, 15000, 'Hamilton 3D map ready');
+      await t.game('act', 'select', 'h-garvan');
+      await t.waitFrames(2);
+      await t.page.evaluate(() => { const el = document.getElementById('card'); return el && !el.hidden ? Promise.all(el.getAnimations().map((a) => a.finished)).then(() => true) : false; });
+      const lay = await t.game('act', 'layout');
+      const rp = lay.mapOverlay.routePreview;
+      t.expect(!!rp && rp.to === 'h-garvan' && Array.isArray(rp.trace) && rp.trace.length >= 2, `route preview exposes its screen polyline (${rp ? rp.trace && rp.trace.length : 'none'} vertices)`);
+      if (!rp || !rp.trace) return;
+      // skip samples where something else is drawn over the line: pins, labels, boat, markers, pill, compass, scale, DOM panels
+      const ex = lay.mapOverlay.exclusions;
+      const boxes = [...lay.mapOverlay.labels, ...(ex.markers || []), ex.boat, ex.routePill, ex.compass, ex.scale, ex.card, ex.mapbar, ex.status, ex.lakePill]
+        .filter(Boolean).map((b) => [b.x0 - 2, b.y0 - 2, b.x1 + 2, b.y1 + 2]);
+      for (const p of lay.points) boxes.push([p.x - 16, p.y - 16, p.x + 16, p.y + 16]);
+      // walk the stroked polyline in 1 px steps over 10-90% of its length and classify the overlay pixels under it
+      const measure = (trace) => t.page.evaluate(([trace, boxes]) => {
+        const cv = document.getElementById('cv'), cx = cv.getContext('2d'), dpr = cv.width / window.innerWidth;
+        const segs = []; let len = 0;
+        for (let i = 1; i < trace.length; i++) { const [ax, ay] = trace[i - 1], [bx, by] = trace[i]; const l = Math.hypot(bx - ax, by - ay); segs.push([ax, ay, bx, by, len, l]); len += l; }
+        // cased: cream or casing anywhere in the 3x3 px around the sample; dashes: the centre pixel alone, so a 1 px
+        // neighbourhood does not smear the 5 px gaps
+        const out = { len: Math.round(len), n: 0, cased: 0, cream: 0, dashes: 0 };
+        let prev = null;
+        for (let d = len * 0.1; d <= len * 0.9; d += 1) {
+          const s = segs.find((q) => d <= q[4] + q[5]) || segs[segs.length - 1];
+          const u = s[5] ? (d - s[4]) / s[5] : 0, x = s[0] + (s[2] - s[0]) * u, y = s[1] + (s[3] - s[1]) * u;
+          if (x < 2 || y < 2 || x > window.innerWidth - 2 || y > window.innerHeight - 2 || boxes.some((b) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3])) { prev = null; continue; }
+          const px = cx.getImageData(Math.round(x * dpr) - 1, Math.round(y * dpr) - 1, 3, 3).data;
+          const isCream = (i) => px[i + 3] >= 200 && px[i] >= 215 && px[i + 1] >= 210 && px[i + 2] >= 200;
+          const isDark = (i) => px[i + 3] >= 120 && px[i] < 90 && px[i + 1] < 110 && px[i + 2] < 130;
+          let cased = false;
+          for (let i = 0; i < px.length; i += 4) if (isCream(i) || isDark(i)) cased = true;
+          const k = isCream(16) ? 'cream' : 'gap';
+          out.n++; if (cased) out.cased++; if (k === 'cream') out.cream++;
+          if (k === 'cream' && prev === 'gap') out.dashes++;
+          prev = k;
+        }
+        return out;
+      }, [trace, boxes]);
+      const on = await measure(rp.trace);
+      const f = (k) => (on.n ? on[k] / on.n : 0);
+      t.log(`h-garvan route ${on.len} px, ${on.n} samples: cased ${on.cased}, cream centre ${on.cream}, dashes ${on.dashes}`);
+      t.expect(on.n >= 40, `enough unobstructed route to measure (${on.n} px)`);
+      t.expect(f('cased') >= 0.9, `the preview is stroked along the whole measured route (cream or casing at ${f('cased').toFixed(2)} of samples)`);
+      t.expect(f('cream') >= 0.35 && f('cream') <= 0.8, `the cream line is dashed, not solid: 7 px dash / 5 px gap (cream centre ${f('cream').toFixed(2)} of samples)`);
+      const expectDashes = on.n / 12; // setLineDash([7, 5]): one dash per 12 px
+      t.expect(on.dashes >= expectDashes * 0.6 && on.dashes <= expectDashes * 1.4, `dash rhythm is ~12 px (${on.dashes} dashes over ${on.n} px, ~${expectDashes.toFixed(1)} expected)`);
+      // deselecting removes the preview: the same pixels go clear
+      await t.game('act', 'select', null);
+      await t.waitFrames(2);
+      await t.game('act', 'layout');
+      const off = await measure(rp.trace);
+      t.expect(!(await t.game('act', 'layout')).mapOverlay.routePreview, 'no route preview without a selection');
+      t.expect(off.n > 0 && off.cased / off.n <= 0.1, `deselected, the route pixels clear (cream or casing at ${off.cased}/${off.n})`);
+    },
+  },
 ];

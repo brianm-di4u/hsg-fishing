@@ -553,13 +553,11 @@ function drawMapScene(dt) {
     if (to) {
       const path = route(Lk, D.boat, to);
       const min = game.runMinutes(D.boat, to);
+      // the screen polyline the preview strokes (61 arc-length samples on the 3D map, the A* vertices in 2D)
+      const scr = three ? Array.from({ length: 61 }, (_, k) => { const q = pathPoint(path, k / 60); return v.toS(q.x, q.y); }) : path.pts.map((q) => v.toS(q[0], q[1]));
       const traceRoute = () => {
         ctx.beginPath();
-        if (three) {
-          for (let k = 0; k <= 60; k++) { const q = pathPoint(path, k / 60); const [qx, qy] = v.toS(q.x, q.y); k ? ctx.lineTo(qx, qy) : ctx.moveTo(qx, qy); }
-        } else {
-          path.pts.forEach((q, i) => { const [qx, qy] = v.toS(q[0], q[1]); i ? ctx.lineTo(qx, qy) : ctx.moveTo(qx, qy); });
-        }
+        scr.forEach(([qx, qy], i) => (i ? ctx.lineTo(qx, qy) : ctx.moveTo(qx, qy)));
       };
       const showSwath = D.lake === 'ouachita' || Lk.spots.some((s) => s.hidden && D.spots[s.id] && !D.spots[s.id].revealed);
       if (showSwath) {
@@ -588,7 +586,7 @@ function drawMapScene(dt) {
       const pmy = clamp(my0, L.hud + ph / 2 + 6, L.H - (L.wide ? 24 : 74) - ph / 2);
       routePill = { txt: pillTxt, x: pmx, y: pmy, w: pw, h: ph, box: { x0: pmx - pw / 2 - 2, y0: pmy - ph / 2 - 2, x1: pmx + pw / 2 + 2, y1: pmy + ph / 2 + 2 } };
       exclusions.push(routePill.box);
-      routePreview = { to: st.sel, min, pts: path.pts.length, mid: [Math.round(pmx), Math.round(pmy)], sonarSwath: showSwath };
+      routePreview = { to: st.sel, min, pts: path.pts.length, mid: [Math.round(pmx), Math.round(pmy)], sonarSwath: showSwath, trace: scr }; // trace: the stroked screen polyline, for the measured W6-S4-12 guard
     }
   }
   st.routePreview = routePreview;
