@@ -34,6 +34,9 @@ const mq = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduc
 const mqDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 const mqCoarse = window.matchMedia ? window.matchMedia('(pointer: coarse)') : null;
 const isTouchModality = () => st.lastPtr === 'touch' || (st.lastPtr !== 'mouse' && !!(mqCoarse && mqCoarse.matches));
+// Two tabs, one save (W6-S6-06; see that section below). Declared before load(): start-up's focusFirst() can fire the
+// window 'focus' event (onForeground) while this module is still running, as it does in the site's iframe player.
+const tabSync = { adopted: 0, held: 0, newer: 0, last: null, pending: '' };
 load();
 ui.setNotes((typeof DOCK_NOTES !== 'undefined' ? DOCK_NOTES.notes : [])); // eslint-disable-line no-undef
 ui.setOnModalOpen(flushInputs);
@@ -153,7 +156,6 @@ function onForeground() {
 // Another tab saved. Outside a tournament this tab adopts that save (settings, unlocks, money, journal, Resume) so its
 // next write cannot put stale progress back; it never writes in reply, so two tabs never ping-pong. During a
 // tournament it keeps its own run and says so. A newer version's save turns this tab read-only (CD-WF0-01).
-const tabSync = { adopted: 0, held: 0, newer: 0, last: null, pending: '' };
 function tabNote(msg) {
   if (document.hidden || st.hidden) { tabSync.pending = msg; return; }
   ui.toast(msg, 4200); ui.announcePolite(msg);
