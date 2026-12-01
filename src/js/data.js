@@ -63,7 +63,7 @@ export const LAKES = {
       'About 1,940 acres, impounded by Remmel Dam (1924) on the Ouachita River.',
       'Named for Catherine, daughter of power-company founder Harvey Couch.',
       'Its head is the Carpenter Dam tailrace, stocked with rainbow trout in winter.',
-      'Species beyond the trout follow the Ouachita River list (black bass, white bass, bream, drum, gar): the lake itself has no species survey in our sources.',
+      'Alongside winter rainbow trout, the lake holds Ouachita River species including black bass, white bass, bream, drum and gar.',
     ],
   },
   hamilton: {
@@ -174,11 +174,11 @@ export const LAKES = {
       { id: 'caddo', label: 'Caddo River', x: 40, y: 225, kind: 'creek', text: 'The Caddo River feeds DeGray Lake, about eight miles above its confluence with the Ouachita.' },
     ],
     spots: [
-      { id: 'd-caddo', name: 'Caddo River Mouth', type: 'creek', x: 60, y: 240, depth: 8 },
-      { id: 'd-timber', name: 'Timber Cove', type: 'cove', x: 440, y: 175, depth: 8 },
+      { id: 'd-caddo', name: 'Caddo River Mouth', type: 'creek', x: 60, y: 240, depth: 8, note: 'Caddo inflow draws winter hybrid striped bass along with cruising pike and muskellunge.' },
+      { id: 'd-timber', name: 'Timber Cove', type: 'cove', x: 440, y: 175, depth: 8, note: 'Shallow laydown timber: ambush cover where DeGray\'s stocked northern pike and muskellunge prowl.' },
       { id: 'd-brushy', name: 'Brushy Creek Hump', type: 'brush', x: 480, y: 410, depth: 20 },
-      { id: 'd-flats', name: 'Hybrid Flats', type: 'open', x: 720, y: 380, depth: 18 },
-      { id: 'd-stump', name: 'Stump Edge Cove', type: 'cove', x: 690, y: 440, depth: 9 },
+      { id: 'd-flats', name: 'Hybrid Flats', type: 'open', x: 720, y: 380, depth: 18, note: 'Open-water flats: watch for circling eagles and schooling hybrid striped bass.' },
+      { id: 'd-stump', name: 'Stump Edge Cove', type: 'cove', x: 690, y: 440, depth: 9, note: 'Protected stump-line cove: prime ambush water for stocked northern pike and muskellunge.' },
       { id: 'd-channel', name: 'Channel Bend', type: 'channel', x: 620, y: 320, depth: 60 },
       { id: 'd-island', name: 'Island Point', type: 'island', x: 800, y: 380, depth: 14 },
       { id: 'd-lodge', name: 'Lodge Point', type: 'point', x: 830, y: 360, depth: 25 },
@@ -194,48 +194,102 @@ export const LAKES = {
 };
 export const LAKE_IDS = ['catherine', 'hamilton', 'ouachita', 'degray'];
 
+// Six biological species fight archetypes (W1-S5-03 / WF-1 §5). All obey slipping-drag and non-surge reel invariants.
+export const FIGHT_ARCHETYPES = {
+  acrobatic_black_bass: {
+    id: 'acrobatic_black_bass', label: 'Acrobatic black bass',
+    firstSurge: [0.6, 1.4], surgeInt: [1.3, 2.5], surgeDur: [0.7, 1.1], surgeMul: [1.15, 1.75],
+    headingCadence: [1.55, 2.6], headingFlipProb: 0.7, headingMag: [0.5, 1.0], turnRate: 0.5, surgeTurnMul: 1.85,
+    staminaScale: 1.0, jumps: true, firstJump: [0.55, 1.35], jumpInt: [2.2, 4.0], jumpDur: 0.7, jumpDist: 65, jumpMinStamina: 0.10,
+  },
+  temperate_open_water_runner: {
+    id: 'temperate_open_water_runner', label: 'Open-water runner',
+    firstSurge: [0.55, 1.2], surgeInt: [1.6, 2.8], surgeDur: [1.15, 1.5], surgeMul: [1.25, 1.8], lungeDur: 1.25,
+    headingCadence: [2.6, 4.4], headingFlipProb: 0.42, headingMag: [0.55, 1.0], turnRate: 0.44, surgeTurnMul: 1.5,
+    staminaScale: 0.9, jumps: false,
+  },
+  bottom_bulldog: {
+    id: 'bottom_bulldog', label: 'Bottom bulldog',
+    firstSurge: [1.1, 2.1], surgeInt: [2.0, 3.5], surgeDur: [0.95, 1.35], surgeMul: [1.15, 1.65],
+    headingCadence: [3.2, 5.2], headingFlipProb: 0.3, headingMag: [0.35, 0.75], turnRate: 0.22, surgeTurnMul: 1.25,
+    staminaScale: 0.76, digOscHz: 1.8, digOscAmp: 0.08, jumps: false,
+  },
+  ambush_sprinter: {
+    id: 'ambush_sprinter', label: 'Ambush sprinter',
+    firstSurge: [0.45, 1.05], surgeInt: [1.8, 3.1], surgeDur: [0.45, 0.72], surgeMul: [1.5, 1.92],
+    glideChance: 0.75, glideDur: [0.9, 1.6], glidePullMul: 0.42, boatsideLunge: true, lungeDur: 0.68, lungeMul: [1.55, 1.9],
+    headingCadence: [1.6, 2.8], headingFlipProb: 0.65, headingMag: [0.55, 1.0], turnRate: 0.56, surgeTurnMul: 2.1,
+    staminaScale: 0.92, jumps: false,
+  },
+  tailrace_current_darter: {
+    id: 'tailrace_current_darter', label: 'Tailrace current darter',
+    firstSurge: [0.45, 0.95], surgeInt: [1.0, 1.9], surgeDur: [0.55, 0.82], surgeMul: [1.1, 1.55],
+    headingCadence: [0.65, 1.25], headingFlipProb: 0.7, headingMag: [0.55, 1.0], turnRate: 0.62, surgeTurnMul: 1.9,
+    currentBias: 1.0, staminaScale: 0.85, jumps: true, firstJump: [0.65, 1.45], jumpInt: [1.8, 3.4], jumpDur: 0.58, jumpDist: 65, jumpMinStamina: 0.12,
+  },
+  panfish_flutter: {
+    id: 'panfish_flutter', label: 'Panfish flutter',
+    firstSurge: [0.3, 0.7], surgeInt: [1.0, 1.8], surgeDur: [0.38, 0.62], surgeMul: [1.1, 1.45],
+    headingCadence: [0.38, 0.78], headingFlipProb: 0.92, headingMag: [0.65, 1.0], turnRate: 0.74, surgeTurnMul: 1.65,
+    staminaScale: 1.25, jumps: false,
+  },
+};
+
 // Species. Weights, fight and art values are game estimates; spawn windows for crappie are sourced
 // (56°F start, white 60–65, black 62–68), the others follow the sourced ordering (fish-and-wildlife.md).
 export const SPECIES = {
-  largemouth: { name: 'Largemouth bass', group: 'bass', bass: true, spawn: [62, 70], med: 2.3, sd: 0.5, max: 12.5, fight: 1.0, jumps: true,
+  largemouth: { name: 'Largemouth bass', group: 'bass', bass: true, spawn: [62, 70], med: 2.3, sd: 0.5, max: 12.5, fight: 1.0, jumps: true, archetype: 'acrobatic_black_bass',
     art: { len: 1, h: 0.36, base: '#4F6B35', back: '#2E4220', belly: '#E6DDB0', mark: 'stripe', mouth: 'big', tail: 'square', fin: '#5B7240' } },
-  spotted: { name: 'Spotted bass', group: 'bass', bass: true, spawn: [62, 70], med: 1.5, sd: 0.38, max: 5.5, fight: 1.1, jumps: true,
+  spotted: { name: 'Spotted bass', group: 'bass', bass: true, spawn: [62, 70], med: 1.5, sd: 0.38, max: 5.5, fight: 1.1, jumps: true, archetype: 'acrobatic_black_bass',
+    fightStyle: { surgeInt: [1.2, 2.2], headingCadence: [1.25, 2.15], turnRate: 0.54, staminaScale: 0.94 },
     art: { len: 1, h: 0.33, base: '#6E7A3E', back: '#3E4A24', belly: '#EDE6C4', mark: 'spots', mouth: 'mid', tail: 'square', fin: '#7A7E48' } },
-  smallmouth: { name: 'Smallmouth bass', group: 'bass', bass: true, small: true, spawn: [60, 68], med: 1.9, sd: 0.4, max: 6.5, fight: 1.3, jumps: true,
+  smallmouth: { name: 'Smallmouth bass', group: 'bass', bass: true, small: true, spawn: [60, 68], med: 1.9, sd: 0.4, max: 6.5, fight: 1.3, jumps: true, archetype: 'acrobatic_black_bass',
+    fightStyle: { surgeInt: [1.0, 2.0], surgeDur: [0.75, 1.1], headingCadence: [0.55, 1.05], headingFlipProb: 0.85, turnRate: 0.62, staminaScale: 0.72, firstJump: [0.75, 1.55], jumpInt: [1.8, 3.4] },
     art: { len: 1, h: 0.34, base: '#8A6B3A', back: '#5A4422', belly: '#E9DEC0', mark: 'bars', mouth: 'mid', tail: 'square', fin: '#9A7A44', eye: '#C8452B' } },
-  whiteCrappie: { name: 'White crappie', group: 'crappie', crappie: true, spawn: [60, 65], med: 0.75, sd: 0.35, max: 3.2, fight: 0.6,
+  whiteCrappie: { name: 'White crappie', group: 'crappie', crappie: true, spawn: [60, 65], med: 0.75, sd: 0.35, max: 3.2, fight: 0.6, archetype: 'panfish_flutter',
+    fightStyle: { surgeMul: [1.2, 1.55], softMouth: true, softMouthAt: 0.48 },
     art: { len: 0.9, h: 0.44, base: '#C9CFC4', back: '#5E6E62', belly: '#F1F2EC', mark: 'bars', mouth: 'big', tail: 'round', fin: '#8C9A8E' } },
-  blackCrappie: { name: 'Black crappie', group: 'crappie', crappie: true, spawn: [62, 68], med: 0.8, sd: 0.35, max: 3.4, fight: 0.6,
+  blackCrappie: { name: 'Black crappie', group: 'crappie', crappie: true, spawn: [62, 68], med: 0.8, sd: 0.35, max: 3.4, fight: 0.6, archetype: 'panfish_flutter',
+    fightStyle: { surgeMul: [1.2, 1.55], softMouth: true, softMouthAt: 0.48 },
     art: { len: 0.9, h: 0.48, base: '#9CA696', back: '#2B3328', belly: '#E4E6DC', mark: 'speckle', mouth: 'big', tail: 'round', fin: '#4E584A' } },
-  bluegill: { name: 'Bluegill (bream)', group: 'bream', spawn: [68, 80], med: 0.32, sd: 0.32, max: 1.6, fight: 0.6,
+  bluegill: { name: 'Bluegill (bream)', group: 'bream', spawn: [68, 80], med: 0.32, sd: 0.32, max: 1.6, fight: 0.6, archetype: 'panfish_flutter',
     art: { len: 0.75, h: 0.6, base: '#5E7A6A', back: '#2E4A50', belly: '#E8A24A', mark: 'bars', mouth: 'small', tail: 'round', fin: '#4A6460', ear: '#1E2A30' } },
-  redear: { name: 'Redear sunfish', group: 'bream', spawn: [68, 80], med: 0.5, sd: 0.32, max: 2.4, fight: 0.65,
+  redear: { name: 'Redear sunfish', group: 'bream', spawn: [68, 80], med: 0.5, sd: 0.32, max: 2.4, fight: 0.65, archetype: 'panfish_flutter',
+    fightStyle: { staminaScale: 1.32 },
     art: { len: 0.8, h: 0.56, base: '#9A9A5A', back: '#5A5E34', belly: '#EFD9A0', mark: 'speckle', mouth: 'small', tail: 'round', fin: '#7C7A48', ear: '#C8452B' } },
-  channelCat: { name: 'Channel catfish', group: 'cat', spawn: [78, 86], med: 2.8, sd: 0.55, max: 22, fight: 1.1,
+  channelCat: { name: 'Channel catfish', group: 'cat', spawn: [78, 86], med: 2.8, sd: 0.55, max: 22, fight: 1.1, archetype: 'bottom_bulldog',
+    fightStyle: { staminaScale: 0.8 },
     art: { len: 1.15, h: 0.24, base: '#7E8A94', back: '#4A5560', belly: '#E8E8E2', mark: 'dots', mouth: 'whisker', tail: 'fork', fin: '#5E6A74' } },
-  blueCat: { name: 'Blue catfish', group: 'cat', spawn: [78, 86], med: 5, sd: 0.65, max: 45, fight: 1.2,
+  blueCat: { name: 'Blue catfish', group: 'cat', spawn: [78, 86], med: 5, sd: 0.65, max: 45, fight: 1.2, archetype: 'bottom_bulldog',
+    fightStyle: { staminaScale: 0.74 },
     art: { len: 1.2, h: 0.26, base: '#6A8AA8', back: '#3E5A78', belly: '#EEF0F2', mark: 'none', mouth: 'whisker', tail: 'fork', fin: '#4E6A88' } },
-  flathead: { name: 'Flathead catfish', group: 'cat', spawn: [78, 86], med: 6.5, sd: 0.65, max: 48, fight: 1.15,
+  flathead: { name: 'Flathead catfish', group: 'cat', spawn: [78, 86], med: 6.5, sd: 0.65, max: 48, fight: 1.15, archetype: 'bottom_bulldog',
+    fightStyle: { staminaScale: 0.72, surgeDur: [1.05, 1.45] },
     art: { len: 1.15, h: 0.25, base: '#9A8248', back: '#5E4A24', belly: '#EADFB8', mark: 'mottle', mouth: 'whisker', tail: 'square', fin: '#7A6434', flat: true } },
-  striper: { name: 'Striped bass', group: 'temperate', spawn: [58, 66], med: 7, sd: 0.55, max: 38, fight: 1.4,
+  striper: { name: 'Striped bass', group: 'temperate', spawn: [58, 66], med: 7, sd: 0.55, max: 38, fight: 1.4, archetype: 'temperate_open_water_runner',
     art: { len: 1.2, h: 0.3, base: '#C4CCD0', back: '#40566A', belly: '#F4F6F6', mark: 'stripes', mouth: 'mid', tail: 'fork', fin: '#7C8C98' } },
-  hybrid: { name: 'Hybrid striped bass', group: 'temperate', spawn: [58, 66], med: 3.6, sd: 0.5, max: 16, fight: 1.4,
+  hybrid: { name: 'Hybrid striped bass', group: 'temperate', spawn: [58, 66], med: 3.6, sd: 0.5, max: 16, fight: 1.4, archetype: 'temperate_open_water_runner',
     art: { len: 1.05, h: 0.36, base: '#C8CED0', back: '#4A5E70', belly: '#F4F6F6', mark: 'broken', mouth: 'mid', tail: 'fork', fin: '#7C8C98' } },
-  whiteBass: { name: 'White bass', group: 'temperate', spawn: [58, 66], med: 1.1, sd: 0.32, max: 4, fight: 1.0,
+  whiteBass: { name: 'White bass', group: 'temperate', spawn: [58, 66], med: 1.1, sd: 0.32, max: 4, fight: 1.0, archetype: 'temperate_open_water_runner',
+    fightStyle: { surgeInt: [1.3, 2.3], surgeDur: [1.05, 1.35], staminaScale: 1.12 },
     art: { len: 0.95, h: 0.4, base: '#D2D6D6', back: '#6A7A86', belly: '#F6F6F4', mark: 'thin', mouth: 'mid', tail: 'fork', fin: '#9AA6AE' } },
-  yellowBass: { name: 'Yellow bass', group: 'temperate', spawn: [58, 66], med: 0.5, sd: 0.3, max: 2, fight: 0.8,
+  yellowBass: { name: 'Yellow bass', group: 'temperate', spawn: [58, 66], med: 0.5, sd: 0.3, max: 2, fight: 0.8, archetype: 'temperate_open_water_runner',
+    fightStyle: { surgeInt: [1.2, 2.1], surgeDur: [0.95, 1.25], staminaScale: 1.25 },
     art: { len: 0.85, h: 0.4, base: '#D8C27A', back: '#7A6A34', belly: '#F2E6B4', mark: 'broken', mouth: 'mid', tail: 'fork', fin: '#B0A060' } },
-  walleye: { name: 'Walleye', group: 'walleye', spawn: [44, 50], med: 2.6, sd: 0.45, max: 13, fight: 0.85,
+  walleye: { name: 'Walleye', group: 'walleye', spawn: [44, 50], med: 2.6, sd: 0.45, max: 13, fight: 0.85, archetype: 'tailrace_current_darter',
+    fightStyle: { jumps: false, firstSurge: [0.85, 1.7], surgeInt: [1.6, 2.8], surgeDur: [0.75, 1.1], surgeMul: [1.05, 1.45], headingCadence: [2.2, 3.6], headingFlipProb: 0.45, turnRate: 0.32, surgeTurnMul: 1.35, currentBias: 0.4, headShakeHz: 4.6, headShakeAmp: 0.12 },
     art: { len: 1.15, h: 0.24, base: '#A8964E', back: '#5A5028', belly: '#F0EAD0', mark: 'mottle', mouth: 'mid', tail: 'fork', fin: '#8A7A40', eye: '#E8E0B0', whiteTip: true } },
-  trout: { name: 'Rainbow trout', group: 'trout', spawn: [0, 0], med: 0.9, sd: 0.3, max: 5, fight: 0.85, jumps: true,
+  trout: { name: 'Rainbow trout', group: 'trout', spawn: [0, 0], med: 0.9, sd: 0.3, max: 5, fight: 0.85, jumps: true, archetype: 'tailrace_current_darter',
     art: { len: 1, h: 0.27, base: '#B8C4B4', back: '#5A7060', belly: '#F2EEE6', mark: 'rainbow', mouth: 'mid', tail: 'square', fin: '#9AA694' } },
-  pike: { name: 'Northern pike', group: 'pike', spawn: [40, 48], med: 5.5, sd: 0.5, max: 20, fight: 1.3,
+  pike: { name: 'Northern pike', group: 'pike', spawn: [40, 48], med: 5.5, sd: 0.5, max: 20, fight: 1.3, archetype: 'ambush_sprinter',
     art: { len: 1.35, h: 0.2, base: '#5E7A44', back: '#36481E', belly: '#E8E2C0', mark: 'ovals', mouth: 'duck', tail: 'fork', fin: '#7A6A34' } },
-  muskie: { name: 'Muskellunge', group: 'pike', spawn: [48, 56], med: 9, sd: 0.5, max: 34, fight: 1.5,
+  muskie: { name: 'Muskellunge', group: 'pike', spawn: [48, 56], med: 9, sd: 0.5, max: 34, fight: 1.5, archetype: 'ambush_sprinter',
     art: { len: 1.4, h: 0.21, base: '#9A9A6A', back: '#5A5A34', belly: '#EEEAD0', mark: 'bars', mouth: 'duck', tail: 'fork', fin: '#8A6A3A' } },
-  drum: { name: 'Freshwater drum', group: 'rough', spawn: [66, 74], med: 2.2, sd: 0.5, max: 14, fight: 0.95,
+  drum: { name: 'Freshwater drum', group: 'rough', spawn: [66, 74], med: 2.2, sd: 0.5, max: 14, fight: 0.95, archetype: 'bottom_bulldog',
+    fightStyle: { staminaScale: 0.88, digOscHz: 2.1 },
     art: { len: 1, h: 0.42, base: '#B8BCB4', back: '#6A7068', belly: '#F0F0EA', mark: 'none', mouth: 'under', tail: 'round', fin: '#8A9086', hump: true } },
-  gar: { name: 'Gar', group: 'rough', spawn: [68, 76], med: 5, sd: 0.55, max: 22, fight: 1.0, jumps: true,
+  gar: { name: 'Gar', group: 'rough', spawn: [68, 76], med: 5, sd: 0.55, max: 22, fight: 1.0, jumps: true, archetype: 'tailrace_current_darter',
+    fightStyle: { jumps: true, surgeInt: [1.1, 2.1], surgeDur: [0.58, 0.92], surgeMul: [1.2, 1.65], headingCadence: [0.7, 1.35], headingFlipProb: 0.82, turnRate: 0.7, surgeTurnMul: 2.05, currentBias: 0.3, staminaScale: 0.92, firstJump: [0.65, 1.5], jumpInt: [1.6, 3.2], jumpDur: 0.72, jumpMinStamina: 0.14 },
     art: { len: 1.45, h: 0.14, base: '#8A8A5A', back: '#4E5030', belly: '#E6E2C4', mark: 'dots', mouth: 'snout', tail: 'round', fin: '#6E6A40' } },
 };
 
@@ -280,16 +334,21 @@ export const HABITAT = {
   },
   walleye: { other: { d: [15, 30], h: { brush: 1, point: 0.8, channel: 0.7, riprap: 0.7, island: 0.6 } } },
   trout: { other: { d: [2, 10], h: { tailrace: 1 } } },
-  pike: { other: { d: [4, 14], h: { grass: 1, shallow: 0.9, creek: 0.7, point: 0.6, island: 0.5 } } },
+  pike: { other: { d: [4, 14], h: { grass: 1, shallow: 1, creek: 0.85, point: 0.65, island: 0.55 } } },
   rough: { other: { d: [6, 20], h: { channel: 0.8, shallow: 0.8, creek: 1, flat: 0.8, riprap: 0.5, tailrace: 0.6 } } },
 };
 // Speed preference per phase or group (slow, med, fast). game logic.
 export const SPEED_PREF = {
   winter: [1.3, 0.8, 0.4], prespawn: [1.1, 1, 0.7], spawn: [1.3, 0.85, 0.5], postspawn: [1.1, 1, 0.8],
   summer: [0.9, 1.1, 1], fall: [0.7, 1.1, 1.3], crappie: [1.3, 0.9, 0.4], trout: [1.3, 0.8, 0.4],
-  temperate: [0.6, 1, 1.35], bait: [1.2, 0.7, 0.3],
+  temperate: [0.6, 1, 1.35], pike: [1.0, 1.15, 1.25], bait: [1.2, 0.7, 0.3],
 };
 export const SPEEDS = { slow: 3, med: 5, fast: 8 }; // ft/s while reeling
+export const REEL_CADENCE = {
+  slow: { rad: 8, hz: 6 },
+  med: { rad: 14, hz: 10 },
+  fast: { rad: 22, hz: 15 },
+};
 
 // Lures (generic names). aff = affinity per group; kind drives depth physics.
 export const LURES = {
@@ -306,21 +365,21 @@ export const LURES = {
   popper: { name: 'Topwater popper', short: 'Popper', kind: 'top', treble: true, size: 0.95, colors: ['shad', 'chartreuse', 'black/blue'],
     aff: { bass: 0.8, bream: 0.5, temperate: 0.7, pike: 0.6, rough: 0.3 }, tip: 'Surface bait for low light, overcast skies and shallow fish.' },
   dropshot: { name: 'Drop-shot finesse worm', short: 'Drop-shot', kind: 'bottom', single: true, size: 0.9, colors: ['green pumpkin', 'shad'],
-    aff: { bass: 0.95, crappie: 0.4, bream: 0.4, walleye: 0.6, temperate: 0.3, cat: 0.2 }, tip: 'Finesse for deep, clear water. More bites, smaller fish.' },
+    aff: { bass: 0.95, crappie: 0.4, bream: 0.4, walleye: 0.6, temperate: 0.3, cat: 0.2 }, tip: 'Finesse for deep, clear water. Hovers 1.5 ft off bottom; more bites, smaller fish.' },
   jerk: { name: 'Suspending jerkbait', short: 'Jerkbait', kind: 'jerk', treble: true, size: 1.0, colors: ['shad', 'chartreuse'],
     aff: { bass: 0.75, temperate: 0.7, walleye: 0.6, pike: 0.8, crappie: 0.3 }, tip: 'Hangs at about 5 ft. Pause it, or twitch it with a quick tap (Enter on a keyboard).' },
   swim: { name: 'Swimbait', short: 'Swimbait', kind: 'swim', weedless: true, size: 1.25, colors: ['shad', 'chartreuse'],
-    aff: { bass: 0.7, temperate: 1, pike: 0.85, walleye: 0.4, cat: 0.1 }, tip: 'Big profile for stripers, hybrids and big bass in open water.' },
+    aff: { bass: 0.7, temperate: 1, pike: 0.85, walleye: 0.4, cat: 0.1 }, tip: 'Big profile for stripers, hybrids and big bass in open water. Count it down on a pause, then slow-roll deep (slow ~22 ft, med ~14 ft, fast ~7 ft).' },
   tube: { name: 'Crappie tube jig', short: 'Tube jig', kind: 'tube', single: true, size: 0.7, colors: ['chartreuse', 'shad', 'black/blue'],
     aff: { crappie: 1, bream: 0.6, bass: 0.35, temperate: 0.5, walleye: 0.3, trout: 0.3 }, tip: 'Small jig for crappie and bream around brush.' },
   crawler: { name: 'Nightcrawler rig', short: 'Nightcrawler', kind: 'bait', single: true, size: 0.85, colors: ['natural'],
     aff: { bass: 0.4, crappie: 0.3, bream: 1, cat: 1, temperate: 0.3, walleye: 0.8, trout: 0.9, rough: 1 }, tip: 'Live bait. Everything eats it; let it sit.' },
   dough: { name: 'Trout dough bait', short: 'Dough bait', kind: 'bait', single: true, size: 0.7, colors: ['natural'],
-    aff: { trout: 1, cat: 0.8, bream: 0.2 }, tip: 'Floating dough for stocked rainbow trout below the dam.' },
+    aff: { trout: 1, cat: 0.8, bream: 0.2 }, tip: 'Floating dough on a bottom leader — hovers 2 ft off bottom for tailrace trout and deep catfish.' },
   waxworm: { name: 'Waxworm', short: 'Waxworm', kind: 'bait', single: true, size: 0.6, colors: ['natural'],
     aff: { trout: 0.9, bream: 0.9, crappie: 0.5 }, tip: 'Small live bait for trout and bream.' },
   eggfly: { name: 'Egg-pattern fly', short: 'Egg fly', kind: 'bait', single: true, size: 0.6, colors: ['natural'],
-    aff: { trout: 1 }, tip: 'Drift it in the tailrace current for trout.' },
+    aff: { trout: 1 }, tip: 'Drift it 2–6 ft deep in the tailrace current for trout.' },
 };
 export const LURE_IDS = Object.keys(LURES);
 export const START_LURES = ['craw', 'jig', 'crankS', 'spinner', 'popper', 'tube', 'crawler'];
@@ -329,10 +388,16 @@ export const COLOR_CLASS = { 'green pumpkin': 'natural', shad: 'natural', 'red c
 export const CLARITY_COLOR = { clear: { natural: 1.2, bright: 0.8, dark: 1.0 }, stained: { natural: 1.0, bright: 1.1, dark: 1.05 }, muddy: { natural: 0.75, bright: 1.3, dark: 1.25 } };
 
 export const UPGRADES = {
-  whetstone: { name: 'Novaculite whetstone', price: 250, effect: 'Sharper hooks: hook-set window +0.2 s.', fact: 'Novaculite, "razor stone" in Latin, is sold as Washita and Arkansas whetstones. Whetstone mining near Hot Springs began as early as 1818.' },
-  reel: { name: 'Smooth-drag reel', price: 400, effect: 'Line holds 8% more tension before it snaps, and slack lasts a bit longer.' },
-  sonar: { name: 'Side-scan sonar', price: 500, effect: 'Shows fish marks on the sonar strip and doubles the brush-pile reveal radius.' },
-  motor: { name: 'Bigger outboard', price: 600, effect: 'Runs at 60 mph instead of 50: less time on the water between spots.' },
+  whetstone: { tier: 1, name: 'Novaculite whetstone', price: 250, effect: 'Sharper hooks: hook-set window +0.2 s.', fact: 'Novaculite, "razor stone" in Latin, is sold as Washita and Arkansas whetstones. Whetstone mining near Hot Springs began as early as 1818.' },
+  reel: { tier: 1, name: 'Smooth-drag reel', price: 400, effect: 'Smoother slipping drag, 8% more tension before a snap, and slack lasts a bit longer.' },
+  sonar: { tier: 1, name: 'Side-scan sonar', price: 500, effect: 'Shows crisp fish arches on the sonar strip and doubles the brush-pile reveal radius.' },
+  motor: { tier: 1, name: 'Bigger outboard', price: 600, effect: 'Runs at 60 mph instead of 50: less time on the water between spots.' },
+  proMotor: { tier: 2, name: '70 mph Pro Outboard', price: 2400, effect: 'Runs at 70 mph instead of 60: shaves minutes off long Lake Hamilton and Lake Ouachita runs.' },
+  hdChart: { tier: 2, name: 'HD Structure Chart', price: 1800, effect: 'Expands Scan radius by 50% and logs a multi-spot sector depth-band summary.' },
+  carbonReel: { tier: 2, name: 'Carbon-Drag Tournament Reel', price: 2200, effect: 'Extra drag stability comfort: +4% GOOD tension headroom (slipping drag caps at 0.72) and +0.3 s slack forgiveness.' },
+  tungstenKit: { tier: 2, name: 'Tungsten Deep-Drop Kit', price: 1000, effect: '15% faster sink on bottom rigs and countdown swimbaits over deep (25–60 ft) structure.' },
+  endow1: { tier: 2, prestige: true, badge: 'Steward', name: 'Ouachita Conservation Endowment — Steward', price: 2500, effect: 'Optional prestige gift supporting Arkansas reservoir habitat. Unlocks Steward commendation in Journal and weigh-in sponsor ribbon.' },
+  endow2: { tier: 2, prestige: true, requires: 'endow1', badge: 'Patron', name: 'Ouachita Conservation Endowment — Patron', price: 5000, effect: 'Optional top prestige gift for Arkansas reservoir conservation. Unlocks Patron commendation in Journal and gold weigh-in sponsor ribbon.' },
 };
 
 // Tournament tiers (fictional rules and payouts; formats calibrated from the Tournaments table).
@@ -341,7 +406,7 @@ export const TIERS = {
   regional: { name: 'Regional', limit: 5, field: 40, start: 7 * 60, end: 14 * 60, target: 18.2, purse: [3000, 1800, 1300, 1000, 800, 700, 600, 500, 450, 400], big: 500 },
   finale: { name: 'Regional finale', limit: 5, field: 40, days: 2, start: 7 * 60, end: 14 * 60, target: 27.2, purse: [12000, 6000, 4000, 3000, 2500, 2000, 1500, 1200, 1000, 900], big: 800 },
   championship: { name: 'Championship', limit: 5, field: 30, days: 2, start: 7 * 60, end: 14 * 60, target: 26, purse: [50000, 20000, 12000, 9000, 7000, 6000, 5000, 4000, 3500, 3000], big: 1500 },
-  derby: { name: 'Big-fish derby', limit: 1, field: 30, derby: true, start: 7 * 60 + 30, end: 13 * 60 + 30, target: 16, purse: [1500, 800, 500], big: 0 },
+  derby: { name: 'Big-fish derby', limit: 1, field: 30, derby: true, start: 7 * 60 + 30, end: 13 * 60 + 30, target: 13, purse: [1500, 800, 500], big: 0 },
   free: { name: 'Free fishing', free: true, start: 0, end: 21 * 60 },
 };
 
@@ -349,13 +414,17 @@ export const CHAPTERS = [
   { id: 'ch1', lake: 'catherine', month: 3, tier: 'club', event: 'Remmel Rally Weeknight Club', need: 5, gate: 'Carpenter Dam', gateYear: 1931,
     blurb: 'A Thursday-evening pairs event below Carpenter Dam. Five bass per team. Finish in the top 5 to run upriver through Carpenter Dam to Lake Hamilton.' },
   { id: 'ch2', lake: 'hamilton', month: 5, tier: 'regional', event: 'Spa City Regional, Event 1', need: 10, gate: null,
-    blurb: 'A one-day individual event in May, when post-spawn females slide onto brush. Top 10 qualifies for the two-day finale.' },
+    blurb: 'A one-day individual event in May, when post-spawn females slide onto brush. Top 10 qualifies for the two-day finale.',
+    shift: 'Solo in May on Hamilton: post-spawn females slide onto brush.' },
   { id: 'ch3', lake: 'hamilton', month: 9, tier: 'finale', event: 'Spa City Regional Finale', need: 5, gate: 'Blakely Mountain Dam', gateYear: 1953,
-    blurb: 'Two days, ten fish. Top 5 earns a berth above Blakely Mountain Dam on Lake Ouachita.' },
+    blurb: 'Two days, ten fish. Top 5 earns a berth above Blakely Mountain Dam on Lake Ouachita.',
+    shift: 'Two September days, ten fish: weights from both days add up.' },
   { id: 'ch4', lake: 'ouachita', month: 10, tier: 'championship', event: 'Ouachita Classic Championship', need: 1, gate: null,
-    blurb: 'Two days on deep, clear Lake Ouachita. Slow down, find the brush, and win it all.' },
+    blurb: 'Two days on deep, clear Lake Ouachita. Slow down, find the brush, and win it all.',
+    shift: 'Deep, clear Ouachita in October: slow down and find the brush.' },
   { id: 'side', lake: 'degray', month: 1, tier: 'derby', event: 'DeGray Eagle Weekend Derby', need: 3, gate: null, side: true,
-    blurb: 'A side trip down the Caddo: one fish wins. Eagles circle the baitfish in January. Any game fish counts (no catfish, bream or rough fish).' },
+    blurb: 'A side trip down the Caddo: one fish wins. Follow circling eagles for winter hybrid striped bass, or hunt stocked northern pike and muskellunge in the timber coves. Any game fish counts (no catfish, bream or rough fish).',
+    shift: 'January on DeGray: one fish wins; follow the eagles to hybrids.' },
 ];
 
 // Fictional anglers. Hometowns are corpus places. Never real tournament anglers (tests check a banned list).
@@ -377,10 +446,10 @@ export const STATE_RECORDS = [
   { sp: 'Walleye', w: '22 lb 11 oz', water: 'Greers Ferry Lake', date: 'March 12, 1982' },
 ];
 export const RECORD_RULE = 'A state record counts only on a certified legal-for-trade scale with an AGFC or U.S. Fish and Wildlife Service employee as witness. A verified 58 lb 3 oz striper from Bull Shoals still fell short of the 64 lb 8 oz record.';
-export const LIMITS_TEXT = 'Arkansas statewide daily limits (AGFC code dated April 2026): 10 black bass, no more than 4 of them smallmouth (meanmouth count as smallmouth); 30 crappie. Possession limit is 3× the daily limit. Lake-specific rules may differ; our sources confirm none for these lakes.';
+export const LIMITS_TEXT = 'Arkansas statewide daily limits (AGFC code dated April 2026): 10 black bass, no more than 4 of them smallmouth (meanmouth count as smallmouth); 30 crappie. Possession limit is 3× the daily limit. Lake-specific rules may differ.';
 
 export const EVENT_TEXT = {
-  generation: 'Carpenter Dam is generating. The current is up, wading is unsafe and the trout have scattered. Generation times in the game are fictional; on the real river, check the posted schedule first.',
+  generation: 'Carpenter Dam is generating. The current is up, wading is unsafe and the trout have scattered. On the real river, check the posted schedule before wading.',
   snow: 'Snow day. Hot Springs averages only about 1.1 inches of snow a year, but today the ramps are closed. The event moves to tomorrow.',
   eagle: 'A bald eagle is circling here. Eagles winter on Lake Ouachita and DeGray Lake from December to February; in the game, a circling eagle marks baitfish below.',
   jelly: 'A freshwater jellyfish drifts past the boat. Lake Ouachita\'s jellyfish are harmless and do not sting.',

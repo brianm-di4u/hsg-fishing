@@ -1,5 +1,5 @@
 {
- "from": "games/trivia/data/questions.json",
+ "from": "repos/hsg-trivia/data/questions.json",
  "notes": [
   {
    "id": "hs-0121",
@@ -67,7 +67,7 @@
   },
   {
    "id": "hs-0131",
-   "q": "According to Wikipedia, DeGray Lake holds the distinction as the first Corps of Engineers impoundment able to do what?",
+   "q": "DeGray Lake is described as the first Corps of Engineers impoundment able to do what?",
    "a": "Pump water back",
    "text": "Wikipedia calls it the first \"pump back capable\" impoundment in the history of the Corps of Engineers.",
    "source": "Wikipedia: DeGray Lake",
@@ -94,14 +94,6 @@
    "q": "What is Arkansas's statewide daily limit for black bass?",
    "a": "10, no more than 4 smallmouth",
    "text": "The possession limit is triple the daily limit.",
-   "source": "AGFC: Statewide lengths and daily limits",
-   "claim": false
-  },
-  {
-   "id": "hs-0136",
-   "q": "What is Arkansas's statewide daily crappie limit?",
-   "a": "30",
-   "text": "Black and white crappie are combined in the limit; area-specific rules may differ.",
    "source": "AGFC: Statewide lengths and daily limits",
    "claim": false
   },

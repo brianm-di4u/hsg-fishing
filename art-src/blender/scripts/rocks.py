@@ -2,7 +2,9 @@
 irregular but not spiky, light grey with warmer tones (vertex colour on one
 'rock' material). Each object's origin is at its base centre; the flat base
 sits ~6 cm below the origin so the rock beds into the ground.
-In the GLB all three sit at the origin; the .blend/preview spaces them out."""
+In the GLB all three sit at the origin; the .blend/preview spaces them out.
+Colours follow rule 4 of the Neutral Vertex AO contract in common.py
+(LOOK.riprap in src/js/gfx/sky.js is calibrated to them)."""
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *

@@ -36,8 +36,9 @@ export async function botDay(t, { lake, month, tier, seed, spots, casts = 7, tag
         if (F.phase === 'bite') { bites++; await t.game('act', 'setHook'); continue; }
         if (F.phase === 'fight') {
           const f = F.fight;
-          await t.game('act', 'reel', f.tension < 0.6 && f.surge <= 0 && f.jump <= 0);
-          await t.game('act', 'rod', f.heading >= 0 ? -1 : 1);
+          const h = (f.surgeWindup > 0 && f.nextHeading != null) ? f.nextHeading : f.heading;
+          await t.game('act', 'reel', f.tension < 0.72 && f.surge <= 0 && !(f.surgeWindup > 0) && f.jump <= 0 && !(f.jumpWindup > 0));
+          await t.game('act', 'rod', h >= 0 ? -1 : 1);
           await t.game('step', 15); continue; // about a human reaction time between decisions
         }
         if (F.phase === 'landed') { fish++; await t.game('act', 'keep'); break; }
@@ -65,6 +66,7 @@ export async function botDay(t, { lake, month, tier, seed, spots, casts = 7, tag
 export const tests = [
   {
     name: 'balance: scripted angler days',
+    url: 'index.html?gl=0',
     viewports: ['desktop'],
     async run(t) {
       if (!['final', 'scratch', 'balance'].includes(t.milestone)) { t.log('balance runs only at --milestone final/scratch/balance'); return; }
@@ -73,6 +75,7 @@ export const tests = [
         { lake: 'hamilton', month: 5, tier: 'regional', spots: ['h-hump', 'h-docks', 'h-hatch', 'h-garvan', 'h-seawall', 'h-channel', 'h-riprap'] },
         { lake: 'hamilton', month: 9, tier: 'finale', spots: ['h-hump', 'h-channel', 'h-garvan', 'h-hatch', 'h-riprap', 'h-docks'] },
         { lake: 'ouachita', month: 10, tier: 'championship', spots: ['o-long', 'o-geo', 'o-main', 'o-dam', 'o-creek', 'o-shad'] },
+        { lake: 'degray', month: 1, tier: 'derby', spots: ['d-caddo', 'd-flats', 'd-island', 'd-timber', 'd-stump', 'd-lodge'] },
       ];
       const ranks = [];
       for (const p of plans) for (const seed of [3, 11]) {
@@ -81,8 +84,19 @@ export const tests = [
         t.expect(r.caught >= 3, `${p.lake}: a sensible day catches fish (${r.caught})`);
       }
       t.log('ranks ' + ranks.join(','));
-      t.expect(ranks.filter((r) => r <= 5).length >= 4, 'a skilled angler places top 5 on at least half the days');
+      t.expect(ranks.filter((r) => r <= 5).length >= Math.ceil(ranks.length / 2), 'a skilled angler places top 5 on at least half the days');
       t.expect(ranks.some((r) => r > 1), 'not trivially winnable');
+    },
+  },
+  {
+    name: 'degray derby: scripted angler day',
+    url: 'index.html?gl=0',
+    viewports: ['desktop'],
+    async run(t) {
+      const r = await botDay(t, { lake: 'degray', month: 1, tier: 'derby', seed: 3, spots: ['d-caddo', 'd-flats', 'd-island', 'd-timber', 'd-stump', 'd-lodge'], tag: 'derby' });
+      t.expect(r.caught >= 3, `DeGray Derby scripted day catches fish (${r.caught})`);
+      t.expect(r.res.total > 0, `DeGray Derby weighs a game fish (${r.res.total.toFixed(2)} lb)`);
+      t.expect(r.st.rows[0].total <= 18, `DeGray Derby AI winner stays in a realistic trophy band (${r.st.rows[0].total.toFixed(2)} lb)`);
     },
   },
 ];

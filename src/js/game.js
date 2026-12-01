@@ -1,11 +1,13 @@
 // Rules engine: events, days, time, running, livewell, check-in, weigh-in, campaign (MECHANICS §6–7).
 import { G, save } from './state.js';
-import { LAKES, TIERS, CHAPTERS, ANGLERS, HOMETOWNS, SPECIES, UPGRADES, LURE_PRICES, LURE_IDS } from './data.js';
+import { LAKES, TIERS, CHAPTERS, ANGLERS, HOMETOWNS, SPECIES, SPOT_TYPES, UPGRADES, LURE_PRICES, LURE_IDS } from './data.js';
 import { getLake, route } from './lakes.js';
 import { makeRng, hash32, clamp, dist } from './util.js';
-import { makeWeather, genSchedule, genAt, fieldBag, sunTimes, DERBY_OK, kickerActive } from './sim.js';
+import { makeWeather, genSchedule, genAt, fieldBag, weatherFactor, MONTH_Q, sunTimes, DERBY_OK, kickerActive, ambientTable, airTemp } from './sim.js';
 
 export const bus = { fns: [], on(f) { this.fns.push(f); }, emit(type, data) { for (const f of this.fns) f(type, data); } };
+export const DQ_POLICY = 'day'; // Owner Decision 98 (OQ-WF6-02): late day forfeits only that day's weight and big fish; Day 2 counts
+const ACTIVE_FISH_WHY = new Set(['cast', 'catch', 'lost', 'snag']);
 
 const rint = (x) => Math.round(x);
 export const bagTotal = (fish) => Math.round(fish.reduce((s, f) => s + f.w, 0) * 16) / 16;
@@ -45,11 +47,12 @@ export function startDay() {
   let start = T.start, end = T.end;
   if (T.free) { start = Math.max(5 * 60, sun.rise - 15); end = 21 * 60; }
   if (E.hour != null) start = E.hour;
+  const ch1Attempt1 = E.kind === 'campaign' && E.chapter === 'ch1' && !S.profile.campaign.best.ch1 && !S.profile.campaign.passed.ch1;
   S.day = {
     lake: E.lake, month: E.month, clock: start, start, end, weather, sun, snow: weather.sky === 'snow',
     boat: { x: L.ramp.x, y: L.ramp.y, at: 'ramp', ang: 0 }, run: null, spots: {}, livewell: [], culled: [], caught: 0, casts: 0,
-    gen: E.lake === 'catherine' ? genSchedule(dr, start, end) : [], eagle: null, piles: {}, jelly: null, lightsSeen: false,
-    partnerNext: start + 45, late: 0, dq: false, done: false, log: [], seed: dr.state, warned: false, eventsSeen: {},
+    gen: E.lake === 'catherine' ? genSchedule(dr, start, end, ch1Attempt1 ? 18 * 60 + 45 : null) : [], eagle: null, piles: {}, jelly: null, jellyRem: 0, lightsSeen: false,
+    fishMin: 0, partnerNextFishMin: 45, late: 0, dq: false, done: false, log: [], seed: dr.state, warned: false, middayDone: false, finalHourDone: false, finalHalfDone: false, eventsSeen: {},
   };
   for (const sp of L.spots) S.day.spots[sp.id] = { pressure: 0, revealed: !sp.hidden };
   if ((E.lake === 'ouachita' || E.lake === 'degray') && (E.month === 12 || E.month <= 2)) moveEagle(dr);
@@ -71,7 +74,7 @@ function moveEagle(r) {
 }
 
 // ---------- time ----------
-export const mph = () => (G.S.profile.upgrades.motor ? 60 : 50);
+export const mph = () => (G.S.profile.upgrades.proMotor ? 70 : G.S.profile.upgrades.motor ? 60 : 50);
 export function runMinutes(fromPt, toPt) {
   const L = getLake(G.S.day.lake);
   if (dist(fromPt.x, fromPt.y, toPt.x, toPt.y) < 2) return 0;
@@ -85,45 +88,121 @@ export function spend(min, why) {
   const before = D.clock;
   D.clock = rint(D.clock + min);
   for (const id in D.spots) if (id !== D.boat.at) D.spots[id].pressure = Math.max(0, D.spots[id].pressure - 0.1 * min / 60);
-  // partner (pairs) boats a bass every so often
-  if (E.partner) {
-    while (D.clock >= D.partnerNext && D.partnerNext <= D.end) {
-      const r = makeRng(hash32(`${E.seed}:${E.day}:p${D.partnerNext}`));
+  // partner (pairs) boats a bass only during active fishing minutes (never on boat runs, scans, or run-home)
+  const activeFish = ACTIVE_FISH_WHY.has(why);
+  if (activeFish) {
+    if (D.fishMin == null) D.fishMin = 0;
+    if (D.partnerNextFishMin == null) D.partnerNextFishMin = Math.floor(D.fishMin / 45) * 45 + 45;
+    const activeSpan = Math.max(0, Math.min(D.clock, D.end) - before);
+    D.fishMin += activeSpan;
+  }
+  if (E.partner && activeFish) {
+    while (D.fishMin >= D.partnerNextFishMin) {
+      const r = makeRng(hash32(`${E.seed}:${E.day}:p${D.partnerNextFishMin}`));
       if (r.chance(0.4)) {
         const sp = r.chance(0.75) ? 'largemouth' : 'spotted';
         const w = Math.round(Math.max(0.6, 1.5 * Math.exp(r.normal() * 0.38)) * 16) / 16;
-        const fish = { sp, w, by: 'partner', t: D.partnerNext };
+        const fish = { sp, w, by: 'partner', t: Math.min(D.clock, D.end) };
         const res = keepFish(fish, true);
         bus.emit('partner', { fish, res });
       }
-      D.partnerNext += 45;
+      D.partnerNextFishMin += 45;
     }
   }
   if (D.eagle && D.clock >= D.eagle.until) moveEagle(makeRng(hash32(`${E.seed}:e${D.clock}`)));
   // generation starts while in the tailrace: everyone out
   const at = D.boat.at; const L = getLake(D.lake); const spot = L.spot(at);
   if (spot && spot.type === 'tailrace' && !genAt(D.gen, before) && genAt(D.gen, D.clock)) bus.emit('generation', spot);
-  if (D.jelly && before < D.jelly && D.clock >= D.jelly && D.boat.at !== 'ramp') { D.jelly = null; journalEvent('jelly'); bus.emit('jelly'); }
+  if (D.jelly && before < D.jelly && D.clock >= D.jelly && D.boat.at !== 'ramp') { D.jelly = null; D.jellyRem = 18; journalEvent('jelly'); bus.emit('jelly'); }
   if (E.lake === 'hamilton' && (E.month === 12 || E.month === 11) && D.clock > D.sun.set + 20 && !D.lightsSeen) { D.lightsSeen = true; journalEvent('lights'); bus.emit('lights'); }
   const slack = D.end - D.clock - runHome();
-  if (!D.warned && slack <= 15 && !TIERS[E.tier].free && why !== 'home') { D.warned = true; bus.emit('warn', slack); }
+  const left = D.end - D.clock;
+  if (!TIERS[E.tier].free && why !== 'home' && !D.done) {
+    const mid = D.start + (D.end - D.start) * 0.5;
+    if (!D.middayDone && D.clock >= mid && D.clock < D.end) {
+      D.middayDone = true;
+      bus.emit('midday', tournamentPace());
+    }
+    if (!D.finalHalfDone && left <= 30 && left > 0) {
+      D.finalHalfDone = true;
+      D.finalHourDone = true;
+      bus.emit('finalHalf', { left, slack, pace: tournamentPace() });
+    } else if (!D.finalHourDone && left <= 60 && left > 30) {
+      D.finalHourDone = true;
+      bus.emit('finalHour', { left, slack, pace: tournamentPace() });
+    }
+    if (!D.warned && slack <= 15) {
+      D.warned = true;
+      bus.emit('warn', slack);
+    }
+  }
   bus.emit('clock', { why, min });
 }
 export const timeUp = () => G.S.day && G.S.day.clock >= G.S.day.end;
 export const generating = () => G.S.day && genAt(G.S.day.gen, G.S.day.clock);
 
 // ---------- map actions ----------
-export function revealNear(x, y, r) {
+export function revealNear(x, y, r, silent = false) {
   const S = G.S, L = getLake(S.day.lake);
   const R = r ?? (S.profile.upgrades.sonar ? 120 : 60);
   const found = [];
   for (const sp of L.spots) if (sp.hidden && !S.day.spots[sp.id].revealed && dist(sp.x, sp.y, x, y) <= R) { S.day.spots[sp.id].revealed = true; found.push(sp.id); }
-  if (found.length) bus.emit('reveal', found);
+  if (found.length && !silent) bus.emit('reveal', found);
   return found;
 }
+// 4-lake rewarding Scan (10 min): keeps Ouachita hidden brush reveals AND logs 45-min live ambient depth-band & species-activity intel on nearby spots (+50% with Tier-2 HD Structure Chart).
 export function scan() {
-  const S = G.S; spend(10, 'scan');
-  return revealNear(S.day.boat.x, S.day.boat.y, (S.profile.upgrades.sonar ? 120 : 60) * 2);
+  const S = G.S, D = S.day, L = getLake(D.lake);
+  spend(10, 'scan');
+  const hdMul = S.profile.upgrades.hdChart ? 1.5 : 1;
+  const revealR = (S.profile.upgrades.sonar ? 120 : 60) * 2 * hdMul;
+  const intelR = (S.profile.upgrades.sonar ? 280 : 210) * hdMul;
+  const found = revealNear(D.boat.x, D.boat.y, revealR, true);
+  const bx = D.boat.x, by = D.boat.y;
+  const visible = L.spots
+    .filter((sp) => D.spots[sp.id] && D.spots[sp.id].revealed)
+    .map((sp) => ({ sp, d: dist(sp.x, sp.y, bx, by) }))
+    .sort((a, b) => a.d - b.d);
+  const inRange = visible.filter((o) => o.d <= intelR);
+  const targets = inRange.length >= 2 ? inRange : visible.slice(0, Math.min(2, visible.length));
+  const scanned = [];
+  for (const { sp } of targets) {
+    const ty = SPOT_TYPES[sp.type];
+    const tab = ambientTable({
+      lake: D.lake, month: D.month,
+      Tw: D.weather.water + (sp.depth < 10 && D.clock > 13 * 60 ? 1 : 0),
+      min: D.clock, sky: D.weather.sky, air: airTemp(D.weather, D.clock),
+      spot: sp, bottom: sp.depth, nearCover: ty.cover.length > 0,
+      eagle: !!(D.eagle && D.eagle.spot === sp.id),
+      gen: genAt(D.gen, D.clock),
+      pressure: D.spots[sp.id] ? D.spots[sp.id].pressure : 0,
+      stocking: !!S.profile.stocking, free: S.event.kind === 'free',
+    });
+    const top = tab.rows.slice(0, 3);
+    const dMin = top.length ? Math.min(...top.map((r) => r.depthBand[0])) : Math.max(1, Math.round(sp.depth * 0.4));
+    const dMax = top.length ? Math.max(...top.map((r) => r.depthBand[1])) : sp.depth;
+    const activity = tab.total >= 1.8 ? 'High' : tab.total >= 0.85 ? 'Moderate' : 'Light';
+    D.spots[sp.id].scan = {
+      at: D.clock, until: D.clock + 45, depthBand: [dMin, dMax], activity,
+      total: Math.round(tab.total * 100) / 100,
+      top: top.map((r) => ({ sp: r.sp, name: SPECIES[r.sp].name, depth: r.fishDepth, v: Math.round(r.v * 100) / 100 })),
+    };
+    scanned.push(sp.id);
+  }
+  let sector = null;
+  if (S.profile.upgrades.hdChart && scanned.length) {
+    const items = scanned.map((id) => {
+      const spObj = L.spot(id);
+      const scObj = D.spots[id].scan;
+      return { id, name: spObj.name, depthBand: scObj.depthBand, activity: scObj.activity, total: scObj.total };
+    }).sort((a, b) => b.total - a.total);
+    const minD = Math.min(...items.map((x) => x.depthBand[0]));
+    const maxD = Math.max(...items.map((x) => x.depthBand[1]));
+    sector = { count: items.length, depthBand: [minD, maxD], best: items[0], spots: items };
+  }
+  D.lastScan = { at: D.clock, until: D.clock + 45, found, scanned, intelR: Math.round(intelR), sector };
+  bus.emit('scan', D.lastScan);
+  return found;
 }
 // begin a run (the animation is driven by main.js; finishRun applies it)
 export function beginRun(id) {
@@ -166,7 +245,7 @@ export function limits() {
 export function keepInfo(fish) {
   const S = G.S, T = TIERS[S.event.tier], lw = S.day.livewell, sp = SPECIES[fish.sp], lm = limits();
   if (T.derby) {
-    if (!DERBY_OK(fish.sp)) return { ok: false, why: 'Derby rules (fictional): game fish only, so no catfish, bream, trout or rough fish.' };
+    if (!DERBY_OK(fish.sp)) return { ok: false, why: 'Derby rules: game fish only — no catfish, bream, trout or rough fish.' };
     if (lw.length && lw[0].w >= fish.w) return { ok: false, why: `Your derby fish (${lw[0].w.toFixed(2)} lb) is bigger.` };
     return { ok: true, cull: lw[0] || null };
   }
@@ -198,14 +277,40 @@ export function keepFish(fish, auto = false) {
 // ---------- journal ----------
 export function logCatch(fish) {
   const S = G.S, J = S.profile.journal;
-  const e = J.species[fish.sp] || (J.species[fish.sp] = { n: 0, best: 0, lakes: [] });
+  const prev = J.species[fish.sp];
+  fish.isNewSpecies = !prev || prev.n === 0;
+  fish.isPB = !fish.isNewSpecies && fish.w > prev.best;
+  fish.isKicker = fish.w >= 4.0;
+  const e = prev || (J.species[fish.sp] = { n: 0, best: 0, lakes: [] });
   e.n++; if (fish.w > e.best) e.best = fish.w; if (!e.lakes.includes(S.day.lake)) e.lakes.push(S.day.lake);
   S.day.caught++;
 }
 export function journalEvent(id) { const J = G.S.profile.journal; J.events[id] = (J.events[id] || 0) + 1; G.S.day && (G.S.day.eventsSeen[id] = true); }
 export function noteRead(id) { G.S.profile.journal.notes[id] = 1; }
+export const TOTAL_LANDMARKS = Object.values(LAKES).reduce((s, l) => s + l.landmarks.length, 0);
+export function visitLandmark(lakeId, lmId) {
+  const J = G.S.profile.journal;
+  if (!J.landmarks) J.landmarks = {};
+  const key = `${lakeId}:${lmId}`;
+  const first = !J.landmarks[key];
+  if (first) { J.landmarks[key] = 1; save(); }
+  return { key, first, count: Object.keys(J.landmarks).length, total: TOTAL_LANDMARKS };
+}
 
 // ---------- end of day ----------
+export function needsEarlyWeighConfirm() {
+  const S = G.S, D = S && S.day, E = S && S.event;
+  if (!D || !E || D.done) return false;
+  const T = TIERS[E.tier];
+  if (!T || T.free) return false;
+  return playerBag().fish.length === 0 && D.clock < D.end - 30;
+}
+export function needsQuitConfirm() {
+  const S = G.S, D = S && S.day, E = S && S.event;
+  if (!E || E.over) return false;
+  if (E.day > 1) return true;
+  return !!(D && (D.casts > 0 || D.caught > 0 || D.livewell.length > 0));
+}
 export function endDay() {
   const S = G.S, D = S.day, E = S.event; if (D.done) return;
   const home = runHome();
@@ -221,7 +326,12 @@ export function playerBag() {
   const fish = T.free ? D.livewell.slice() : D.livewell.filter((f) => T.derby || SPECIES[f.sp].bass).slice(0, T.limit);
   const raw = T.derby ? (fish[0] ? fish[0].w : 0) : bagTotal(fish);
   const penalty = Math.min(raw, D.late);
-  return { fish, raw, penalty, total: D.dq ? 0 : Math.round((raw - penalty) * 16) / 16, big: fish.length ? Math.max(...fish.map((f) => f.w)) : 0, dq: D.dq, late: D.late };
+  return {
+    fish, raw, penalty,
+    total: D.dq ? 0 : Math.round((raw - penalty) * 16) / 16,
+    big: D.dq ? 0 : (fish.length ? Math.max(...fish.map((f) => f.w)) : 0),
+    dq: D.dq, late: D.late,
+  };
 }
 
 export function weighIn() {
@@ -230,7 +340,7 @@ export function weighIn() {
   const res = { day: E.day, player: bag, field: [] };
   if (!T.free) {
     const fr = makeRng(hash32(`${E.seed}:field:${E.day}`));
-    E.field.forEach((a) => { const b = fieldBag(fr, E.lake, E.month, E.tier, a.skill); a.days[E.day - 1] = { total: b.total, big: b.big, n: b.fish.length, sp: b.fish[0] && b.fish[0].sp }; });
+    E.field.forEach((a) => { const b = fieldBag(fr, E.lake, E.month, E.tier, a.skill, D.weather); a.days[E.day - 1] = { total: b.total, big: b.big, n: b.fish.length, sp: b.fish[0] && b.fish[0].sp }; });
   }
   E.results[E.day - 1] = res;
   S.scene = 'weighin';
@@ -238,34 +348,113 @@ export function weighIn() {
   save();
 }
 
-// Leaderboard through the current day. Ties break by big fish (fictional rule).
-export function standings() {
+// Baseline tournament progress telemetry (free from Ch. 1, CD-WF1-05): weather-adjusted cut-line & Day-2 leader deficit.
+const REF_MONTH = { club: 3, regional: 5, finale: 9, championship: 10, derby: 1 };
+export function tournamentPace() {
+  const S = G.S, D = S && S.day, E = S && S.event;
+  if (!D || !E) return null;
+  const T = TIERS[E.tier];
+  if (!T || T.free) return null;
+  const ch = E.chapter ? CHAPTERS.find((c) => c.id === E.chapter) : null;
+  const days = E.days || 1;
+  const cutRank = ch ? ch.need : (T.derby ? 3 : (T.purse ? T.purse.length : 5));
+  const wf = weatherFactor(D.weather, E.month, E.lake);
+  const refM = REF_MONTH[E.tier] || 5;
+  const monthScale = 0.7 + 0.3 * (MONTH_Q[E.month - 1] / MONTH_Q[refM - 1]);
+  const wxScale = T.derby ? (0.85 + 0.15 * wf) : (0.6 + 0.4 * wf);
+  const cutRatio = cutRank <= 1 ? 1 : T.derby ? 0.72 : days > 1 ? (cutRank <= 5 ? 0.795 : 0.71) : (cutRank <= 5 ? 0.738 : 0.656);
+  const dayLeader = Math.round((T.target / days) * monthScale * wxScale * 4) / 4;
+  const dayCut = Math.round(dayLeader * cutRatio * 4) / 4;
+  const bag = playerBag();
+  const current = T.derby ? bag.big : bag.raw;
+  const wxNote = wf <= 0.95 ? 'Tough weather lowers field pace today.' : wf >= 1.04 ? 'Prime conditions lift field pace today.' : '';
+  const isDay2 = E.day > 1 && E.results.length >= 1;
+  if (isDay2) {
+    const st1 = standings();
+    const day1Rank = st1.me.rank;
+    const fieldSize = st1.rows.length;
+    const day1Total = st1.me.total;
+    const day1Leader = st1.rows[0].total;
+    const day1Cut = st1.rows[Math.min(cutRank - 1, st1.rows.length - 1)].total;
+    const day1Deficit = Math.max(0, Math.round((day1Leader - day1Total) * 16) / 16);
+    const runnerUp = st1.rows[1] ? st1.rows[1].total : 0;
+    const day1Lead = day1Rank === 1 ? Math.max(0, Math.round((day1Total - runnerUp) * 16) / 16) : 0;
+    const liveTotal = T.derby ? Math.max(day1Total, bag.big) : Math.round((day1Total + bag.raw) * 16) / 16;
+    const leaderTarget = Math.round((day1Leader + dayLeader * 0.92) * 4) / 4;
+    const cutTarget = cutRank <= 1 ? leaderTarget : Math.round((day1Cut + dayCut) * 4) / 4;
+    const cutGap = Math.max(0, Math.round((cutTarget - liveTotal) * 16) / 16);
+    const liveDeficit = Math.max(0, Math.round((leaderTarget - liveTotal) * 16) / 16);
+    return {
+      day: E.day, days, derby: !!T.derby, cutRank, fieldSize, wf, current,
+      dayLeader, dayCut, cutTarget, leaderTarget, cutGap, inCut: liveTotal >= cutTarget, wxNote,
+      isDay2: true, day1Rank, day1Total, day1Leader, day1Cut, day1Deficit, day1Lead, liveTotal, liveDeficit,
+    };
+  }
+  const cutGap = Math.max(0, Math.round((dayCut - current) * 16) / 16);
+  return {
+    day: E.day, days, derby: !!T.derby, cutRank, fieldSize: T.field, wf, current,
+    dayLeader, dayCut, cutTarget: dayCut, leaderTarget: dayLeader, cutGap, inCut: current >= dayCut, wxNote,
+    isDay2: false, day1Rank: null, day1Total: 0, day1Leader: 0, day1Cut: 0, day1Deficit: 0, day1Lead: 0, liveTotal: current, liveDeficit: Math.max(0, Math.round((dayLeader - current) * 16) / 16),
+  };
+}
+
+// Leaderboard through the current day. Ties break by big fish; identical weight + big fish share co-rank.
+export function standings(dqPolicy = DQ_POLICY) {
   const S = G.S, E = S.event, T = TIERS[E.tier];
   const n = E.results.length;
-  const sumP = (k) => E.results.slice(0, n).reduce((s, r) => s + (r ? r.player[k] : 0), 0);
-  const rows = E.field.map((a) => ({ name: a.name, town: a.town, total: T.derby ? Math.max(...a.days.slice(0, n).map((d) => d.total)) : a.days.slice(0, n).reduce((s, d) => s + d.total, 0), big: Math.max(...a.days.slice(0, n).map((d) => d.big)), today: a.days[n - 1] ? a.days[n - 1].total : 0, you: false }));
-  const pTotal = T.derby ? Math.max(...E.results.map((r) => r.player.total)) : sumP('total');
-  const pBig = Math.max(...E.results.map((r) => r.player.big));
+  const rows = E.field.map((a) => ({
+    name: a.name, town: a.town,
+    total: T.derby ? Math.max(...a.days.slice(0, n).map((d) => d.total)) : a.days.slice(0, n).reduce((s, d) => s + d.total, 0),
+    big: Math.max(...a.days.slice(0, n).map((d) => d.big)),
+    today: a.days[n - 1] ? a.days[n - 1].total : 0, you: false, dq: false,
+  }));
+  const anyDq = E.results.some((r) => r.player.dq);
+  const allDq = E.results.length > 0 && E.results.every((r) => r.player.dq);
+  const eventDq = dqPolicy === 'event' ? anyDq : allDq;
+  const pTotal = eventDq ? 0 : (T.derby ? Math.max(...E.results.map((r) => (r.player.dq ? 0 : r.player.total))) : E.results.slice(0, n).reduce((s, r) => s + (r && !r.player.dq ? r.player.total : 0), 0));
+  const pBig = eventDq ? 0 : Math.max(...E.results.map((r) => (r.player.dq ? 0 : r.player.big)));
   const youName = E.partner ? `You & ${E.partner.name}` : 'You';
-  rows.push({ name: youName, town: 'Hot Springs', total: Math.round(pTotal * 16) / 16, big: pBig, today: E.results[n - 1].player.total, you: true, dq: E.results.some((r) => r.player.dq) });
-  rows.forEach((r) => { r.total = Math.round(r.total * 16) / 16; r.oz = Math.round(r.total * 16); });
-  rows.sort((a, b) => (b.oz - a.oz) || (b.big - a.big) || (a.you ? 1 : -1));
-  rows.forEach((r, i) => { r.rank = i + 1; });
+  rows.push({
+    name: youName, town: 'Hot Springs',
+    total: Math.round(pTotal * 16) / 16, big: pBig,
+    today: E.results[n - 1].player.total, you: true, dq: eventDq, dayDq: anyDq,
+  });
+  rows.forEach((r) => {
+    r.total = Math.round(r.total * 16) / 16;
+    r.oz = Math.round(r.total * 16);
+    r.bigOz = Math.round(r.big * 16);
+    r.tied = false;
+  });
+  rows.sort((a, b) => ((a.dq ? 1 : 0) - (b.dq ? 1 : 0)) || (b.oz - a.oz) || (b.bigOz - a.bigOz) || (a.you === b.you ? 0 : a.you ? -1 : 1));
+  rows.forEach((r, i) => {
+    if (i > 0) {
+      const p = rows[i - 1];
+      if (!!r.dq === !!p.dq && r.oz === p.oz && r.bigOz === p.bigOz) {
+        r.rank = p.rank;
+        r.tied = true;
+        p.tied = true;
+        return;
+      }
+    }
+    r.rank = i + 1;
+  });
   const me = rows.find((r) => r.you);
-  const tie = rows.some((r) => !r.you && r.oz === me.oz && me.oz > 0);
-  return { rows, me, tie };
+  const exactTie = !me.dq && me.oz > 0 && rows.some((r) => !r.you && !r.dq && r.oz === me.oz && r.bigOz === me.bigOz);
+  const tieBroken = !me.dq && me.oz > 0 && rows.some((r) => !r.you && !r.dq && r.oz === me.oz && r.bigOz !== me.bigOz);
+  const tie = exactTie || tieBroken;
+  return { rows, me, tie, exactTie, tieBroken };
 }
 
 export function finishEvent() {
   const S = G.S, E = S.event, T = TIERS[E.tier], P = S.profile;
   const st = T.free ? null : standings();
   let payout = 0, bigPot = 0;
-  if (st) {
+  if (st && !st.me.dq) {
     payout = T.purse[st.me.rank - 1] || 0;
     const bigAll = Math.max(...st.rows.map((r) => r.big));
     if (T.big && st.me.big >= bigAll && st.me.big > 0) bigPot = T.big;
   }
-  const out = { rank: st ? st.me.rank : null, of: st ? st.rows.length : 0, payout, bigPot, passed: false, chapter: E.chapter, next: null, champion: false };
+  const out = { rank: st ? st.me.rank : null, of: st ? st.rows.length : 0, payout, bigPot, dq: !!(st && st.me.dq), passed: false, chapter: E.chapter, next: null, champion: false };
   if (E.kind === 'campaign') {
     P.money += payout + bigPot;
     const ch = CHAPTERS.find((c) => c.id === E.chapter);
@@ -296,9 +485,17 @@ export function nextDay() {
 }
 
 // ---------- shop ----------
+export const tier2Unlocked = (P = G.S && G.S.profile) => !!(P && P.campaign && (P.campaign.passed.ch2 || P.campaign.unlocked.includes('ch3')));
+export const endowmentTier = (P = G.S && G.S.profile) => (P && P.upgrades ? (P.upgrades.endow2 ? 'patron' : P.upgrades.endow1 ? 'steward' : null) : null);
 export function buy(id) {
   const P = G.S.profile;
-  if (UPGRADES[id]) { if (P.upgrades[id] || P.money < UPGRADES[id].price) return false; P.money -= UPGRADES[id].price; P.upgrades[id] = true; save(); return true; }
+  if (UPGRADES[id]) {
+    const u = UPGRADES[id];
+    if (P.upgrades[id] || P.money < u.price) return false;
+    if (u.tier === 2 && !tier2Unlocked(P)) return false;
+    if (u.requires && !P.upgrades[u.requires]) return false;
+    P.money -= u.price; P.upgrades[id] = true; save(); return true;
+  }
   if (LURE_PRICES[id] != null) { if (P.lures.includes(id) || P.money < LURE_PRICES[id]) return false; P.money -= LURE_PRICES[id]; P.lures.push(id); save(); return true; }
   return false;
 }

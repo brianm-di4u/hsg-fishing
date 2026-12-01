@@ -5,6 +5,33 @@ Every model script does:
     from common import *
 and is run with:
     blender.exe -b --python art-src/blender/scripts/<model>.py
+
+Neutral Vertex AO + Separate Bark/Canopy contract (CD-WF3-05, WF-3 contract 2.C/2.D)
+---------------------------------------------------------------------------------
+The Blender side owns albedo and ambient occlusion; the game owns lighting and
+tints. Keep these rules when editing any model script, so Three.js needs no
+per-model correction:
+
+1. One albedo channel. The 'Col' colour attribute (exported as COLOR_0, see
+   mat(vcol=True)) carries albedo with the AO already baked in. AO is a value
+   ramp of the same hue (darker low on trunks, under crowns, in recesses), never
+   a hue shift, a separate AO texture or a lightmap. The runtime adds no luma
+   lift on top (no 1.45x instance boost): vertex colour x instance tint x light.
+2. Bark and canopy are separate materials. Bark is always named 'bark'; canopy
+   materials are named 'leaves', 'needles' or 'foliage'. src/js/gfx/modelpack.js
+   matches /leaf|leaves|needle|foliage/i and writes uv.x = 1 on canopy, 0 on
+   bark; foliageMaterial() applies the seasonal instanceColor and wind sway only
+   where uv.x = 1, so trunks keep their baked brown (shipped oak bark mean about
+   sRGB 0.40/0.36/0.32). Never merge bark and canopy into one material.
+3. Canopy colour. The oak 'leaves' bake a light neutral grey-green (shipped mean
+   about sRGB 0.54/0.57/0.49) because the game tints them per season; the pine
+   'needles' and cedar 'foliage' bake their own evergreen colour.
+4. Rocks. rocks.py bakes one neutral warm-grey 'rock' material (shipped green
+   channel mean 0.556 sRGB, range about 0.42-0.72). The game records that mean
+   as LOOK.riprap.rockVtxMean in src/js/gfx/sky.js and tints instances with
+   LOOK.riprap.rockInst (0.68-0.84) so final boulders land at sRGB 0.38-0.54.
+   If you change rock colours, re-export, re-pack (npm run pack:models) and
+   update LOOK.riprap; tests/gfx.test.mjs measures the shipped GLB against it.
 """
 import bpy
 import bmesh

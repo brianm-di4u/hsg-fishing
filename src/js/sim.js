@@ -1,5 +1,5 @@
 // Fish and weather model (MECHANICS §4, §6, §7). Pure functions over plain data; also imported by tools/calibrate.mjs.
-import { CLIMATE, SPECIES, ABUNDANCE, HABITAT, SPEED_PREF, LURES, COLOR_CLASS, CLARITY_COLOR, SPOT_TYPES, TIERS } from './data.js';
+import { CLIMATE, LAKES, SPECIES, ABUNDANCE, HABITAT, SPEED_PREF, LURES, COLOR_CLASS, CLARITY_COLOR, SPOT_TYPES, TIERS } from './data.js';
 import { clamp } from './util.js';
 
 export const BASE_TICK = 1 / 1150;
@@ -79,9 +79,24 @@ export function habitatFor(spId, phase) {
 export function isLowLight(min, month) { const s = sunTimes(month); return Math.abs(min - s.rise) <= 75 || Math.abs(min - s.set) <= 75; }
 export function isNight(min, month) { const s = sunTimes(month); return min > s.set + 30 || min < s.rise - 30; }
 
+// Artificial-lure pause decay: hold full 1.05x post-hop pause peak for 3.5 s, then decay smoothly to 0.25x by 8.0 s motionless.
+// True live/scented baits (kind === 'bait') soak indefinitely with zero decay.
+export function pauseDecay(stillT, lureKind) {
+  if (lureKind === 'bait' || !stillT || stillT <= 3.5) return 1;
+  const u = clamp((stillT - 3.5) / 4.5, 0, 1);
+  return 1 - (1 - 0.25 / 1.05) * u;
+}
+
+// Ouachita striper fund (W1-S4-15): the 1.8x stocking boost lands on open water (humps, channel ledges, dam riprap)
+// in every mode and on the whole lake in Free Fish, so tournament brush piles, docks and coves stay bass water.
+export const STOCK_MUL = 1.8;
+export const STOCK_WATER = new Set(['open', 'channel', 'riprap']);
+export const stockMul = (spId, ctx) => (spId === 'striper' && ctx.lake === 'ouachita' && ctx.stocking
+  && (ctx.free || STOCK_WATER.has(ctx.spot && ctx.spot.type)) ? STOCK_MUL : 1);
+
 // Bite contribution table for one moment of a retrieve (MECHANICS §4).
 // ctx: { lake, month, Tw, min, sky, clarity, air, spot:{type, depth}, lure, color, speed:'slow'|'med'|'fast'|'pause',
-//        lureDepth, bottom, nearCover, eagle, gen, pressure, stocking }
+//        lureDepth, bottom, nearCover, eagle, gen, pressure, stocking, free, stillT }
 export function biteTable(ctx) {
   const ab = ABUNDANCE[ctx.lake] || {};
   const lure = LURES[ctx.lure];
@@ -95,7 +110,7 @@ export function biteTable(ctx) {
   for (const spId of Object.keys(ab)) {
     const sp = SPECIES[spId]; const g = sp.group;
     let A = ab[spId];
-    if (spId === 'striper' && ctx.lake === 'ouachita' && ctx.stocking) A *= 1.8;
+    A *= stockMul(spId, ctx);
     if (g === 'trout') {
       if (ctx.spot.type !== 'tailrace' || !troutSeason(ctx.month)) A = 0;
       if (ctx.gen) A *= 0.15;
@@ -118,10 +133,13 @@ export function biteTable(ctx) {
       D = Math.exp(-Math.pow((ctx.lureDepth - fishDepth) / s, 2));
     }
     const L = (g === 'trout' ? lure.aff.trout : lure.aff[g]) ?? 0.05;
-    const prefKey = lure.kind === 'bait' ? 'bait' : g === 'trout' ? 'trout' : g === 'crappie' ? 'crappie' : g === 'temperate' ? 'temperate' : phase;
+    const prefKey = lure.kind === 'bait' ? 'bait' : g === 'trout' ? 'trout' : g === 'crappie' ? 'crappie' : g === 'temperate' ? 'temperate' : g === 'pike' ? 'pike' : phase;
     const pref = SPEED_PREF[prefKey] || [1, 1, 1];
     let V;
-    if (ctx.speed === 'pause') V = (lure.kind === 'bottom' || lure.kind === 'bait' || lure.kind === 'jerk') ? pref[0] * 1.05 : pref[0] * 0.6;
+    if (ctx.speed === 'pause') {
+      V = (lure.kind === 'bottom' || lure.kind === 'bait' || lure.kind === 'jerk') ? pref[0] * 1.05 : pref[0] * 0.6;
+      V *= pauseDecay(ctx.stillT || 0, lure.kind);
+    }
     else V = pref[{ slow: 0, med: 1, fast: 2 }[ctx.speed] ?? 1];
     if (ctx.lake === 'ouachita' && ctx.spot.type === 'brush' && (ctx.speed === 'slow' || ctx.speed === 'pause')) V *= 1.4;
     const C = ctx.nearCover && g !== 'temperate' ? 1.6 : 1;
@@ -140,6 +158,59 @@ export function biteTable(ctx) {
     const M = MONTH_Q[ctx.month - 1]; // month activity (game logic), shared with the AI field
     const v = A * H * D * L * V * C * K * T * E * P * M;
     if (v > 0) { rows.push({ sp: spId, v, phase, fishDepth: Math.round(fishDepth) }); total += v; }
+  }
+  rows.sort((a, b) => b.v - a.v);
+  return { total, rows };
+}
+
+// Lure-decoupled ambient fish presence (A * H * C * T * E * P * M) independent of equipped lure, color, or speed (W2-S5-03 / CD-WF6-05).
+export function ambientTable(ctx) {
+  const ab = ABUNDANCE[ctx.lake] || {};
+  const hab = SPOT_TYPES[ctx.spot.type].hab;
+  const low = isLowLight(ctx.min, ctx.month);
+  const night = isNight(ctx.min, ctx.month);
+  const overcast = ['overcast', 'rain', 'storm'].includes(ctx.sky);
+  const heat = (ctx.air ?? 0) > 88 && ctx.min >= 11 * 60 && ctx.min <= 16 * 60;
+  const rows = [];
+  let total = 0;
+  for (const spId of Object.keys(ab)) {
+    const sp = SPECIES[spId]; const g = sp.group;
+    let A = ab[spId];
+    A *= stockMul(spId, ctx);
+    if (g === 'trout') {
+      if (ctx.spot.type !== 'tailrace' || !troutSeason(ctx.month)) A = 0;
+      if (ctx.gen) A *= 0.15;
+    }
+    if (!A) continue;
+    const phase = phaseOf(spId, ctx.Tw, ctx.month);
+    const hb = habitatFor(spId, phase);
+    let H = hb.h[hab] ?? (g === 'trout' ? 0 : 0.2);
+    let [d0, d1] = hb.d;
+    if (phase === 'summer' && g === 'bass' && (low || overcast)) { d0 = 3; d1 = 12; }
+    const bottom = Math.max(1, ctx.bottom);
+    const fishDepth = clamp((d0 + d1) / 2, 0.5, bottom);
+    if (bottom < d0) H *= Math.exp(-(d0 - bottom) / 5);
+    const C = ctx.nearCover && g !== 'temperate' ? 1.6 : 1;
+    let T = 1;
+    if (low) T *= 1.3;
+    if (heat) T *= fishDepth < 12 ? 0.5 : 1.1;
+    if (overcast) T *= 1.15;
+    if (night) T *= g === 'cat' ? 1.3 : 0.4;
+    let E = 1;
+    if (ctx.eagle && (g === 'bass' || g === 'temperate')) E *= 1.6;
+    if (kickerActive(ctx.lake, ctx.month) && spId === 'largemouth' && (hab === 'brush' || hab === 'docks')) E *= 1.25;
+    if (g === 'crappie' && ctx.Tw >= sp.spawn[0] && ctx.Tw <= sp.spawn[1]) E *= 1.2;
+    const P = Math.exp(-(ctx.pressure || 0));
+    const M = MONTH_Q[ctx.month - 1];
+    const v = A * H * C * T * E * P * M;
+    if (v > 0) {
+      rows.push({
+        sp: spId, v, phase,
+        fishDepth: Math.round(fishDepth),
+        depthBand: [Math.round(clamp(d0, 0.5, bottom)), Math.round(clamp(d1, 0.5, bottom))],
+      });
+      total += v;
+    }
   }
   rows.sort((a, b) => b.v - a.v);
   return { total, rows };
@@ -166,18 +237,74 @@ export function sampleWeight(rng, spId, opts = {}) {
 // Monthly bite quality for the AI field (game logic).
 export const MONTH_Q = [0.75, 0.8, 1.0, 1.15, 1.1, 0.95, 0.85, 0.8, 0.85, 0.95, 0.9, 0.8];
 // Per-tier weight scale, calibrated by tools/calibrate.mjs so campaign events hit their targets.
-export const TIER_SCALE = { club: 0.81, regional: 0.75, finale: 0.725, championship: 0.755, derby: 1 };
+export const TIER_SCALE = { club: 0.81, regional: 0.75, finale: 0.73, championship: 0.755, derby: 1 };
+
+// Daily weather multiplier for AI field bags (0.84–1.08x), zero-mean normalized against each month's climate normals.
+function skyDelta(sky) {
+  return sky === 'overcast' ? 0.065 : sky === 'partly' ? 0.015 : sky === 'clear' ? -0.015 : sky === 'rain' ? -0.045 : sky === 'storm' ? -0.095 : -0.10;
+}
+function clarityDelta(clarity, base) {
+  if (clarity === 'muddy') return -0.06;
+  if (clarity === 'stained' && base === 'clear') return -0.02;
+  return 0;
+}
+function heatDelta(hi, sky) {
+  if (hi < 89) return 0;
+  const sun = (sky === 'clear' || sky === 'partly') ? 1 : 0.35;
+  return -Math.min(0.08, (hi - 88) * 0.012) * sun;
+}
+function windDelta(wind) {
+  if (wind >= 12) return -0.02;
+  if (wind >= 4 && wind <= 9) return 0.015;
+  if (wind <= 1) return -0.01;
+  return 0;
+}
+function normalWeatherRaw(month, lakeId) {
+  const c = CLIMATE[month - 1];
+  const base = (LAKES[lakeId] && LAKES[lakeId].clarity) || 'stained';
+  const pRain = clamp(c.p * 0.07, 0, 1);
+  const pRainRecent = pRain + (1 - pRain) * clamp(c.p * 0.05, 0, 1);
+  const eSky = (1 - pRain) * (0.5 * -0.015 + 0.25 * 0.015 + 0.25 * 0.065) + pRain * (0.7 * -0.045 + 0.3 * -0.095);
+  const rainClar = (lakeId === 'catherine' || lakeId === 'hamilton') && (month === 4 || month === 5) ? 'muddy' : base === 'clear' ? 'stained' : 'muddy';
+  const eClar = pRainRecent * clarityDelta(rainClar, base);
+  const pSun = (1 - pRain) * 0.75;
+  let eHeat = 0;
+  for (let i = -4; i <= 4; i++) {
+    const hi = Math.round(c.hi + i);
+    eHeat += (pSun * heatDelta(hi, 'clear') + (1 - pSun) * heatDelta(hi, 'overcast')) / 9;
+  }
+  const eWind = (1.5 / 14) * -0.01 + (6 / 14) * 0.015 + (2.5 / 14) * -0.02;
+  return eSky + eClar + eHeat + eWind;
+}
+export function weatherFactor(weather, month, lakeId) {
+  if (!weather) return 1;
+  const base = (LAKES[lakeId] && LAKES[lakeId].clarity) || 'stained';
+  const raw = skyDelta(weather.sky) + clarityDelta(weather.clarity, base) + heatDelta(weather.hi ?? 70, weather.sky) + windDelta(weather.wind ?? 6);
+  return clamp(1 + (raw - normalWeatherRaw(month, lakeId)), 0.84, 1.08);
+}
 
 const BASS = ['largemouth', 'spotted', 'smallmouth'];
-export function fieldBag(rng, lake, month, tier, skill) {
+export function fieldBag(rng, lake, month, tier, skill, weather = null) {
   const T = TIERS[tier];
   const ab = ABUNDANCE[lake];
+  const wf = weather ? weatherFactor(weather, month, lake) : 1;
   if (T.derby) {
     const ids = Object.keys(ab).filter((k) => DERBY_OK(k));
-    const n = 2 + rng.poisson(5 * (1 + 0.15 * skill));
+    const q = MONTH_Q[month - 1];
+    const winter = month === 12 || month <= 2;
+    const pairs = ids.map((k) => {
+      const g = SPECIES[k].group;
+      let w = ab[k];
+      if (k === 'muskie') w *= winter ? 0.16 : 0.25;
+      else if (k === 'pike') w *= winter ? 0.32 : 0.45;
+      else if (g === 'temperate') w *= winter ? 1.6 : 1.25;
+      else if (g === 'bass') w *= winter ? 0.8 : 1.0;
+      return [k, w];
+    });
+    const n = 1 + rng.poisson(7.0 * q * wf * (1 + 0.15 * skill));
     let best = null;
     for (let i = 0; i < n; i++) {
-      const id = pickW(rng, ids.map((k) => [k, ab[k]]));
+      const id = pickW(rng, pairs);
       const w = sampleWeight(rng, id, { lake, month });
       if (!best || w > best.w) best = { sp: id, w };
     }
@@ -185,11 +312,11 @@ export function fieldBag(rng, lake, month, tier, skill) {
   }
   const mix = BASS.filter((k) => ab[k]).map((k) => [k, ab[k]]);
   const q = MONTH_Q[month - 1];
-  const n = rng.poisson(6.5 * q * (1 + 0.15 * skill));
+  const n = rng.poisson(6.5 * q * wf * (1 + 0.15 * skill));
   const fish = [];
   for (let i = 0; i < n; i++) {
     const id = pickW(rng, mix);
-    let w = sampleWeight(rng, id, { lake, month }) * (TIER_SCALE[tier] || 1) * (1 + 0.04 * skill) * (0.85 + 0.15 * q);
+    let w = sampleWeight(rng, id, { lake, month }) * (TIER_SCALE[tier] || 1) * (1 + 0.04 * skill) * (0.85 + 0.15 * q) * (0.65 + 0.35 * wf);
     fish.push({ sp: id, w: Math.round(w * 16) / 16 });
   }
   fish.sort((a, b) => b.w - a.w);
@@ -207,12 +334,18 @@ function pickW(rng, pairs) {
 export { pickW };
 
 // Carpenter Dam generation blocks for a day (fictional times). Returns [[start, end], ...] in minutes.
-export function genSchedule(rng, start, end) {
+// Optional minStart enforces an attempt-1 Ch. 1 grace window (>= 6:45 PM) while keeping generation active before 8:00 PM (CD-WF6-01).
+export function genSchedule(rng, start, end, minStart = null) {
   const blocks = [];
   const span = end - start;
   const n = span > 300 ? 2 : 1;
   for (let i = 0; i < n; i++) {
-    const s0 = start + 30 + Math.round(rng.range(0, Math.max(30, span / n - 120))) + i * Math.round(span / n);
+    let s0 = start + 30 + Math.round(rng.range(0, Math.max(30, span / n - 120))) + i * Math.round(span / n);
+    if (i === 0 && minStart != null) {
+      const lo = Math.min(end - 30, Math.max(start + 30, minStart));
+      const hi = Math.max(lo, end - 45);
+      s0 = Math.round(rng.range(lo, hi));
+    }
     blocks.push([s0, s0 + 60 + Math.round(rng.range(0, 40))]);
   }
   return blocks;

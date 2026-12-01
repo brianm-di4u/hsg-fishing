@@ -11,9 +11,13 @@ export async function waitFor(t, pred, ms = 8000, label = 'condition') {
   return t.state();
 }
 
-// Wait until the 3D layer and the painted plates have finished loading (or fell back to 2D).
+// Wait until the 3D layer and Title scene backdrops have finished loading (or fell back to 2D).
 export async function assetsReady(t) {
-  return waitFor(t, (q) => !q.gfx || ((q.gfx.ready || q.gfx.mode === '2d') && !q.gfx.loading && q.gfx.plates), 30000, '3D layer and plates loaded');
+  return waitFor(t, (q) => !q.gfx || ((q.gfx.ready || q.gfx.mode === '2d') && !q.gfx.loading && q.gfx.scenesReady), 30000, '3D layer and scene plates loaded');
+}
+// Wait until the deferred 20-species painted plates pack has finished decoding.
+export async function fishPlatesReady(t) {
+  return waitFor(t, (q) => !q.gfx || q.gfx.fishReady === true, 30000, 'species plates loaded');
 }
 
 // Start a seeded quick tournament / free day; start:true launches straight to the map.

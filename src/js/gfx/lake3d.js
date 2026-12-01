@@ -6,6 +6,8 @@
 /* global THREE */
 import { getLake, demHeights, loadDem, landcover, unrle } from '../lakes.js';
 import { clamp, lerp } from '../util.js';
+import { LOOK } from './sky.js';
+import { markShared } from './util3d.js';
 
 const cache = {};
 export function lakeRes(id) {
@@ -29,12 +31,12 @@ export function lakeRes(id) {
   }
   // roads (National Transportation Dataset), filtered so they draw as soft lines
   const RD = L.geo.roads ? unrle(L.geo.roads, w * h) : new Uint8Array(w * h); for (let k = 0; k < RD.length; k++) RD[k] *= 255;
-  const roadTex = new THREE.DataTexture(RD, w, h, THREE.RedFormat, THREE.UnsignedByteType); roadTex.magFilter = THREE.LinearFilter; roadTex.minFilter = THREE.LinearFilter; roadTex.needsUpdate = true;
+  const roadTex = markShared(new THREE.DataTexture(RD, w, h, THREE.RedFormat, THREE.UnsignedByteType)); roadTex.magFilter = THREE.LinearFilter; roadTex.minFilter = THREE.LinearFilter; roadTex.needsUpdate = true;
   // half floats are filterable everywhere in WebGL2 (float32 linear filtering is an extension)
   const H16 = new Uint16Array(w * h); for (let k = 0; k < H16.length; k++) H16[k] = THREE.DataUtils.toHalfFloat(H[k]);
-  const heightTex = new THREE.DataTexture(H16, w, h, THREE.RedFormat, THREE.HalfFloatType);
+  const heightTex = markShared(new THREE.DataTexture(H16, w, h, THREE.RedFormat, THREE.HalfFloatType));
   heightTex.magFilter = THREE.LinearFilter; heightTex.minFilter = THREE.LinearFilter; heightTex.needsUpdate = true;
-  const maskTex = new THREE.DataTexture(M, w, h, THREE.RGBAFormat, THREE.UnsignedByteType);
+  const maskTex = markShared(new THREE.DataTexture(M, w, h, THREE.RGBAFormat, THREE.UnsignedByteType));
   maskTex.magFilter = THREE.LinearFilter; maskTex.minFilter = THREE.LinearFilter; maskTex.needsUpdate = true;
   // CPU height lookup in metres at lake coords (for placing objects and labels)
   const heightAt = (x, y) => {
@@ -46,9 +48,17 @@ export function lakeRes(id) {
   const lcd = landcover(id), lg = L.geo.landcover; let lcTex;
   if (lcd && lg) { lcTex = new THREE.DataTexture(lcd, lg.w, lg.h, THREE.RedFormat, THREE.UnsignedByteType); }
   else { lcTex = new THREE.DataTexture(new Uint8Array([2]), 1, 1, THREE.RedFormat, THREE.UnsignedByteType); }
-  lcTex.magFilter = THREE.NearestFilter; lcTex.minFilter = THREE.NearestFilter; lcTex.needsUpdate = true;
+  markShared(lcTex); lcTex.magFilter = THREE.NearestFilter; lcTex.minFilter = THREE.NearestFilter; lcTex.needsUpdate = true;
   let sum = 0, n = 0; for (let k = 0; k < H.length; k += 7) if (H[k] > 0) { sum += H[k]; n++; }
   return (cache[id] = { id, L, heightTex, maskTex, lcTex, roadTex, heightAt, W: w, H: h, mpu, Wm: 1000 * mpu, Hm: 625 * mpu, avgH: n ? sum / n : 20 });
+}
+export function lakeResDebug() {
+  const lakes = Object.keys(cache);
+  const allShared = lakes.every((id) => {
+    const r = cache[id];
+    return [r.roadTex, r.heightTex, r.maskTex, r.lcTex].every((t) => !!(t && t.userData && t.userData.shared === true && !t.userData.own));
+  });
+  return { lakes, allShared };
 }
 export const lakeResReady = (id) => !!demHeights(id);
 export const prepLake = (id) => loadDem(id);
@@ -93,15 +103,26 @@ export function terrainMaterial(res, o) {
     vertexShader: `
       uniform sampler2D heightTex; uniform vec2 texel, world; uniform float vScale, avgH; uniform vec4 hole;
       varying vec3 vN; varying vec3 vW; varying vec2 vUv; varying float vH;
+      float vh2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float vn2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(vh2(i),vh2(i+vec2(1.0,0.0)),f.x), mix(vh2(i+vec2(0.0,1.0)),vh2(i+vec2(1.0,1.0)),f.x), f.y); }
+      float vfbm(vec2 p){ float a = 0.5, s = 0.0; for(int i=0;i<3;i++){ s += a*vn2(p); p = p*2.05 + vec2(3.1,7.7); a *= 0.5; } return s; }
       float hAt(vec2 uv){ float h = texture2D(heightTex, clamp(uv, vec2(0.0), vec2(1.0))).r;
         if (hole.z > 0.0) { float d = length((uv - hole.xy) * vec2(world.x / world.y, 1.0)); h = mix(min(h, -hole.w), h, smoothstep(hole.z * 0.55, hole.z, d)); }
         return h; }
+      float hOut(vec2 uv){
+        float o = max(max(-uv.x, uv.x - 1.0), max(-uv.y, uv.y - 1.0));
+        float h = hAt(uv);
+        if (o > 0.0) {
+          float hills = max(6.0, avgH * 0.85 + (vfbm(uv * vec2(7.5, 4.7)) - 0.45) * 34.0);
+          h = mix(max(h, 3.0), hills, smoothstep(0.0, 0.08, o));
+        }
+        return h;
+      }
       void main(){
         vUv = position.xz;
-        float out_ = max(max(-vUv.x, vUv.x - 1.0), max(-vUv.y, vUv.y - 1.0));
-        float h = hAt(vUv); if (out_ > 0.0) h = mix(max(h, 2.0), avgH, smoothstep(0.0, 0.035, out_)); vH = h;
-        float hx = (hAt(vUv + vec2(texel.x, 0.0)) - hAt(vUv - vec2(texel.x, 0.0))) * vScale / (2.0 * texel.x * world.x);
-        float hz = (hAt(vUv + vec2(0.0, texel.y)) - hAt(vUv - vec2(0.0, texel.y))) * vScale / (2.0 * texel.y * world.y);
+        float h = hOut(vUv); vH = h;
+        float hx = (hOut(vUv + vec2(texel.x, 0.0)) - hOut(vUv - vec2(texel.x, 0.0))) * vScale / (2.0 * texel.x * world.x);
+        float hz = (hOut(vUv + vec2(0.0, texel.y)) - hOut(vUv - vec2(0.0, texel.y))) * vScale / (2.0 * texel.y * world.y);
         vN = normalize(vec3(-hx, 1.0, -hz));
         vec4 wp = modelMatrix * vec4(position.x, h * vScale, position.z, 1.0); vW = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
@@ -149,22 +170,23 @@ export function terrainMaterial(res, o) {
         // rock on steep slopes (shale and novaculite greys), bare banks near the waterline
         vec3 rock = lin(mix(vec3(0.46, 0.44, 0.40), vec3(0.66, 0.64, 0.60), n2(m / 25.0)));
         col = mix(col, rock, smoothstep(0.42, 0.62, slope));
-        float bank = smoothstep(2.2, 0.4, vH) * step(0.0, vH);
+        float inFrame = step(0.0, vUv.x) * step(vUv.x, 1.0) * step(0.0, vUv.y) * step(vUv.y, 1.0);
+        float out_ = max(max(-vUv.x, vUv.x - 1.0), max(-vUv.y, vUv.y - 1.0));
+        float bank = smoothstep(2.2, 0.4, vH) * step(0.0, vH) * inFrame;
         col = mix(col, lin(mix(vec3(0.58, 0.46, 0.36), vec3(0.62, 0.60, 0.55), n2(m / 6.0))), bank * 0.85);
         // lake bed (seen through the water)
-        if (vH < 0.0) col = lin(mix(vec3(0.50, 0.44, 0.34), vec3(0.28, 0.30, 0.28), clamp(-vH / 12.0, 0.0, 1.0)));
-        float otherW = smoothstep(0.35, 0.65, texture2D(maskTex, clamp(vUv, vec2(0.0), vec2(1.0))).g);
+        if (vH < 0.0 && inFrame > 0.5) col = lin(mix(vec3(0.50, 0.44, 0.34), vec3(0.28, 0.30, 0.28), clamp(-vH / 12.0, 0.0, 1.0)));
+        float otherW = smoothstep(0.35, 0.65, texture2D(maskTex, clamp(vUv, vec2(0.0), vec2(1.0))).g) * inFrame;
         col = mix(col, lin(vec3(0.44, 0.62, 0.70)), otherW * 0.9);
         vec3 L = normalize(sunDir);
         float dif = max(dot(N, L), 0.0);
-        if (roadK > 0.0 && vUv.x >= 0.0 && vUv.y >= 0.0 && vUv.x <= 1.0 && vUv.y <= 1.0) { float rd = smoothstep(0.25, 0.6, texture2D(roadTex, vUv).r); col = mix(col, lin(vec3(0.93, 0.90, 0.80)), rd * roadK); }
+        if (roadK > 0.0 && inFrame > 0.5) { float rd = smoothstep(0.25, 0.6, texture2D(roadTex, vUv).r); col = mix(col, lin(vec3(0.93, 0.90, 0.80)), rd * roadK); }
         float lum = dot(col, vec3(0.3, 0.59, 0.11)); col = mix(vec3(lum), col, sat);
         vec3 lit = col * (sunCol * dif * sunI + ambCol * ambI * (0.55 + 0.45 * N.y));
         // cartographic relief: a fixed north-west light blended in so ridges read at any hour or weather
         float hs = max(dot(N, hillL), 0.0);
         lit = mix(lit, col * (0.32 + 1.2 * hs) * mix(vec3(1.0), sunCol, 0.25) * (0.7 + 0.3 * ambI), hillK);
-        float out_ = max(max(-vUv.x, vUv.x - 1.0), max(-vUv.y, vUv.y - 1.0));
-        lit *= 1.0 - smoothstep(0.0, 0.25, out_) * 0.45;
+        lit *= 1.0 - smoothstep(0.0, 0.25, out_) * 0.35;
         float dist = length(vW - cameraPosition);
         float f = 1.0 - exp(-dist * fogD);
         gl_FragColor = vec4(mix(lit, fogCol, f), 1.0);
@@ -233,8 +255,15 @@ export function waterMaterial(res, o) {
 // Push the moment's light into a material's uniforms.
 export function applyLight(mat, lt, time) {
   const u = mat.uniforms; const S = THREE.SRGBColorSpace;
-  u.sunDir.value.set(...lt.sun.v); u.sunCol.value.setRGB(...lt.sunCol, S); u.sunI.value = lt.sunI + lt.moon * 0.12;
-  if (lt.moon > 0) { u.sunDir.value.set(-0.3, 0.6, 0.4); u.sunCol.value.setRGB(0.55, 0.62, 0.8, S); }
+  if (lt.moon > 0) {
+    u.sunDir.value.set(...LOOK.twilight.moonDir);
+    u.sunCol.value.setRGB(...lt.moonCol, S);
+    u.sunI.value = lt.sunI + lt.moonI;
+  } else {
+    u.sunDir.value.set(...lt.sun.v);
+    u.sunCol.value.setRGB(...lt.sunCol, S);
+    u.sunI.value = lt.sunI;
+  }
   u.ambCol.value.setRGB(...lt.amb, S); u.ambI.value = lt.ambI; u.fogCol.value.setRGB(...lt.fog, S);
   u.zen.value.setRGB(...lt.zen, S); u.hor.value.setRGB(...lt.hor, S); u.time.value = time;
 }

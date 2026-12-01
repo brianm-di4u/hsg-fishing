@@ -7,6 +7,12 @@
   "scripts": {
     "setup": "cd shared/test-harness && npm install && npx playwright install chromium",
     "build": "node shared/tools/inline.mjs .",
-    "test": "node shared/test-harness/run.mjs ."
+    "test": "node shared/test-harness/run.mjs .",
+    "pack": "node tools/pack-assets.mjs",
+    "pack:models": "node tools/pack-assets.mjs --only models",
+    "check:place": "node tools/geo/place.mjs --no-preview",
+    "check:notes": "node tools/make-notes.mjs --check",
+    "check:pack": "node tools/pack-assets.mjs --check",
+    "check": "node tools/geo/place.mjs --no-preview && node tools/make-notes.mjs --check && node tools/pack-assets.mjs --check"
   }
 }

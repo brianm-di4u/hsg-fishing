@@ -24,7 +24,7 @@ for (const vp of ['desktop', 'mobile']) {
   const t0 = Date.now(); await page.goto(`http://127.0.0.1:${port}/index.html`);
   await page.waitForFunction(() => window.__game); const hooks = Date.now() - t0;
   const G = (m, ...a) => page.evaluate(([m, a]) => window.__game[m](...a), [m, a]);
-  await page.waitForFunction(() => { const s = window.__game.getState(); return s.gfx && !s.gfx.loading && s.gfx.plates; }, null, { timeout: 60000 }); const ready = Date.now() - t0;
+  await page.waitForFunction(() => { const s = window.__game.getState(); return s.gfx && !s.gfx.loading && s.gfx.scenesReady; }, null, { timeout: 60000 }); const ready = Date.now() - t0;
   const fps = (ms = 2500) => page.evaluate((ms) => new Promise((res) => { const ts = []; const f = (t) => { ts.push(t); if (t - ts[0] < ms) requestAnimationFrame(f); else { const d = ts.slice(1).map((x, i) => x - ts[i]).sort((a, b) => a - b); res({ fps: Math.round((ts.length - 1) / ((ts[ts.length - 1] - ts[0]) / 1000) * 10) / 10, p95ms: Math.round(d[Math.floor(d.length * 0.95)] * 10) / 10 }); } }; requestAnimationFrame(f); }), ms);
   const idle = async () => { await page.waitForFunction(() => window.__game.isIdle(), null, { timeout: 30000 }).catch(() => {}); await page.waitForTimeout(600); };
   const row = { vp, hooksMs: hooks, readyMs: ready, gpu: (await G('getState')).gfx.gpu, tier: (await G('getState')).gfx.tier };

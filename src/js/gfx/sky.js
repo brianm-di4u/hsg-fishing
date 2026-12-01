@@ -8,6 +8,53 @@ const DOY = [15, 46, 74, 105, 135, 166, 196, 227, 258, 288, 319, 349];
 const mix3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 const hexv = (h) => [((h >> 16) & 255) / 255, ((h >> 8) & 255) / 255, (h & 255) / 255];
 
+// Canonical Golden-Hour Ouachita Field Guide look & twilight floor constants shared across sky, lake3d, spot3d and map3d (CD-WF3-08).
+export const LOOK = {
+  day: {
+    zen: hexv(0x3a6fb5),       // warm Ouachita cobalt zenith
+    hor: hexv(0xd6d3c4),       // warm sunlit cream-gold horizon (Golden-Hour Field Guide North Star)
+    goldHor: hexv(0xf4a85d),   // golden-hour sunrise/sunset horizon glow
+    goldZen: hexv(0x5c5b96),   // twilight-violet upper dome accent
+    sunLow: hexv(0xffd296),    // warm low-angle sun
+    sunHigh: hexv(0xfff1d6),   // warm golden midday sun
+    sunGold: hexv(0xff984e),   // amber golden-hour sun
+    warmGrey: hexv(0xa6a39a),  // warm sunlit haze base for clear/partly fog
+  },
+  twilight: {
+    zen: hexv(0x162a4f),       // #162A4F cobalt twilight zenith
+    hor: hexv(0x6e4d44),       // #6E4D44 warm residual horizon
+    ambFloor: hexv(0x2e3f5e),  // #2E3F5E sRGB (linear [0.027, 0.050, 0.112])
+    ambIMin: 0.48,
+    moonDir: [-0.3, 0.6, 0.4],
+    moonCol: hexv(0x9eb8eb),   // #9EB8EB elevated moonlight tint
+    moonIMin: 0.35,
+    moonIMax: 0.50,
+    lampHex: 0xf2b866,         // 2800K warm practical floodlights
+    lampCol: hexv(0xf2b866),
+    lampDayMax: 0.35,
+  },
+  // FogExp2 base densities, scaled per moment by lightFor().fogDensity (WF-3 contract §2.C): the spot's above-water
+  // THREE.FogExp2 and its terrain/bank/water shaders, and the much lighter 3D map haze (a map stays readable).
+  fog: { spot: 0.00045, map: 0.00006 },
+  // Checkerboard water caps (CD-WF2-01, WF-3 contract §2.D): near-zone Fresnel cap, reflection tint toward the
+  // clarity body colour, and per-clarity planar reflection mix [base, wind slope, min, max] (0.35 cap, 0.38 calm clear).
+  water: {
+    fresCap: 0.52,
+    reflTint: 0.26,
+    reflMix: { clear: [0.36, 0.04, 0.24, 0.38], stained: [0.30, 0.03, 0.20, 0.32], muddy: [0.22, 0.02, 0.14, 0.24] },
+  },
+  // Riprap and boulder albedo ranges in sRGB (CD-WF3-05, W2-S1-04; Blender side in art-src/blender/scripts/common.py):
+  // rock.glb bakes neutral vertex colours averaging 0.556, so 0.68-0.84 instance tints land final boulders inside
+  // WF-2's 0.38-0.54 band, near the bank shader's rock 0.40-0.54. Procedural fallback rocks carry no vertex colour.
+  riprap: {
+    rockVtxMean: 0.556,
+    rockInst: [0.68, 0.84],
+    rockInstFallback: [0.40, 0.52],
+    bankRock: [0.40, 0.54],
+    strokeAlpha: 0.16,         // soft_novaculite_riprap canvas stroke alpha (<= 0.20)
+  },
+};
+
 // Sun direction from the solar position at 34.5° N (hour angle from the game's sunrise/sunset).
 export function sunDir(min, month) {
   const st = sunTimes(month), noon = (st.rise + st.set) / 2, half = (st.set - st.rise) / 2;
@@ -28,21 +75,27 @@ export function lightFor(min, month, weather, opts = {}) {
   const cloud = { clear: 0.05, partly: 0.35, overcast: 0.85, rain: 0.92, storm: 1, snow: 0.9 }[sky] ?? 0.2;
   const day = clamp((elDeg + 6) / 16, 0, 1);            // 0 night → 1 day (civil twilight ramp)
   const golden = clamp(1 - Math.abs(elDeg - 3) / 9, 0, 1) * (1 - cloud * 0.7); // warm low sun
-  // sky colours
-  let zen = mix3(hexv(0x0a1530), hexv(0x3d79c7), day), hor = mix3(hexv(0x1b2440), hexv(0xa9cbe6), day);
-  hor = mix3(hor, hexv(0xf2a35e), golden * 0.85); zen = mix3(zen, hexv(0x5a5fa0), golden * 0.35);
-  const grey = mix3(hexv(0x2a2f38), hexv(0x9aa3ad), day);
+  const tw = LOOK.twilight, dy = LOOK.day;
+  // sky colours (Golden-Hour Ouachita Field Guide daytime warmth, preserving exact March twilight floor)
+  let zen = mix3(tw.zen, dy.zen, day), hor = mix3(tw.hor, dy.hor, day);
+  hor = mix3(hor, dy.goldHor, golden * 0.85); zen = mix3(zen, dy.goldZen, golden * 0.35);
+  const cloudGrey = mix3(dy.warmGrey, hexv(0x9aa3ad), cloud);
+  const grey = mix3(hexv(0x2a2f38), cloudGrey, day);
   zen = mix3(zen, mix3(grey, hexv(0x7e8892), 0.3), cloud * 0.85); hor = mix3(hor, grey, cloud * 0.8);
   if (sky === 'storm') { zen = mix3(zen, hexv(0x262b33), 0.5); hor = mix3(hor, hexv(0x3a4048), 0.45); }
-  // sun light
-  let sunCol = mix3(hexv(0xffd9a8), hexv(0xfff6e8), clamp(elDeg / 35, 0, 1)); sunCol = mix3(sunCol, hexv(0xff9a55), golden * 0.6);
+  // sun and elevated moon key light
+  let sunCol = mix3(dy.sunLow, dy.sunHigh, clamp(elDeg / 35, 0, 1)); sunCol = mix3(sunCol, dy.sunGold, golden * 0.65);
   const sunI = clamp(Math.sin(Math.max(0, s.el)) * 2.2, 0, 1) * (1 - cloud * 0.75) * 2.6;
   const moon = day < 0.3 ? (0.3 - day) / 0.3 : 0;
-  const amb = mix3(hexv(0x101828), mix3(zen, hor, 0.5), day);
-  const ambI = 0.35 + day * 0.65;
+  const moonCol = tw.moonCol;
+  const moonI = moon > 0 ? lerp(tw.moonIMin, tw.moonIMax, moon) : 0;
+  const lampI = day < tw.lampDayMax ? clamp((tw.lampDayMax - day) / 0.25, 0, 1) : 0;
+  const ambRaw = mix3(tw.ambFloor, mix3(zen, hor, 0.5), day);
+  const amb = [Math.max(ambRaw[0], tw.ambFloor[0]), Math.max(ambRaw[1], tw.ambFloor[1]), Math.max(ambRaw[2], tw.ambFloor[2])];
+  const ambI = tw.ambIMin + day * (1 - tw.ambIMin);
   const fog = mix3(hor, grey, 0.2 + cloud * 0.3);
   const fogDensity = (sky === 'rain' ? 2.2 : sky === 'storm' ? 3 : sky === 'snow' ? 2.6 : sky === 'overcast' ? 1.3 : 1) * (opts.mist ? 1.8 : 1);
-  return { sun: s, elDeg, day, golden, cloud, sky, zen, hor, sunCol, sunI, moon, amb, ambI, fog, fogDensity, stars: clamp(1 - day * 1.6, 0, 1) * (1 - cloud) };
+  return { sun: s, elDeg, day, golden, cloud, sky, zen, hor, sunCol, sunI, moon, moonCol, moonI, lampI, amb, ambI, fog, fogDensity, stars: clamp(1 - day * 1.6, 0, 1) * (1 - cloud) };
 }
 
 // Our palette values are sRGB; three works in linear.

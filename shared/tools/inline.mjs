@@ -34,13 +34,34 @@ const read = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n?/g, '\n');
 const safeScript = (s) => s.replace(/<\/script/gi, '<\\/script');
 const safeStyle = (s) => s.replace(/<\/style/gi, '<\\/style');
 
+// Strip ordinary CSS /* ... */ comments while preserving /*! ... */ license headers and quoted strings.
+function stripCssComments(css) {
+  let out = '';
+  for (let i = 0; i < css.length;) {
+    const c = css[i];
+    if (c === '"' || c === "'") {
+      const end = skipQuoted(css, i);
+      out += css.slice(i, end); i = end; continue;
+    }
+    if (c === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2);
+      const stop = end < 0 ? css.length : end + 2;
+      if (css[i + 2] === '!') out += css.slice(i, stop);
+      i = stop; continue;
+    }
+    out += c; i++;
+  }
+  return out.replace(/\n{3,}/g, '\n\n');
+}
+
 function inlineCss(file, seen = new Set()) {
   if (seen.has(file)) return '';
   seen.add(file);
-  return read(file).replace(/@import\s+(?:url\()?['"]([^'"]+)['"]\)?\s*;/g, (m, rel) => {
+  const raw = read(file).replace(/@import\s+(?:url\()?['"]([^'"]+)['"]\)?\s*;/g, (m, rel) => {
     if (isRemote(rel)) throw new Error(`remote @import not allowed: ${rel} in ${file}`);
     return inlineCss(path.resolve(path.dirname(file), rel), seen);
   });
+  return stripCssComments(raw);
 }
 
 // Skip a '…' / "…" string or a `…${…}…` template starting at code[i]; returns the index just past it.
@@ -75,6 +96,31 @@ function blankLiterals(code) {
     if (end < 0) { out += c; i++; continue; }
     out += code.slice(i, end).replace(/[^\n]/g, ' ');
     i = end;
+  }
+  return out;
+}
+
+// Whole-line // comments removed from module code: they are the largest part of the dead weight in a built page.
+// Scans like blankLiterals, so a // inside a string or template is left alone; block/license comments and trailing comments stay.
+function stripLineComments(code) {
+  let out = '', lineStart = true;
+  for (let i = 0; i < code.length;) {
+    const c = code[i];
+    if (c === '\n') { out += c; lineStart = true; i++; continue; }
+    if (lineStart && (c === ' ' || c === '\t')) { out += c; i++; continue; }
+    if (lineStart && c === '/' && code[i + 1] === '/') {
+      const nl = code.indexOf('\n', i);
+      out = out.replace(/[ \t]*$/, '');
+      i = nl < 0 ? code.length : nl + 1;
+      continue;
+    }
+    lineStart = false;
+    let end = -1;
+    if (c === '"' || c === "'" || c === '`') end = skipQuoted(code, i);
+    else if (c === '/' && code[i + 1] === '/') { end = code.indexOf('\n', i); if (end < 0) end = code.length; }
+    else if (c === '/' && code[i + 1] === '*') { end = code.indexOf('*/', i + 2); end = end < 0 ? code.length : end + 2; }
+    if (end < 0) { out += c; i++; continue; }
+    out += code.slice(i, end); i = end;
   }
   return out;
 }
@@ -186,7 +232,7 @@ function bundleModules(entryFile) {
       const line = code.slice(0, stray.index).split('\n').length;
       throw new Error(`unsupported export form in ${where} (bundled line ${line}): ${stray[0].trim().slice(0, 80)}`);
     }
-    parts.push(`// ── ${path.relative(srcDir, file).replace(/\\/g, '/')}\nconst ${id} = (() => {\n${code}\nreturn { ${exportsList.join(', ')} };\n})();`);
+    parts.push(`// ── ${path.relative(srcDir, file).replace(/\\/g, '/')}\nconst ${id} = (() => {\n${stripLineComments(code)}\nreturn { ${exportsList.join(', ')} };\n})();`);
   }
   return parts.join('\n\n');
 }

@@ -1,7 +1,8 @@
 """Mature oak/hickory hardwood, ~14 m, in leaf. Origin at trunk base.
 Short trunk, 3-4 major limbs and a broad rounded crown of overlapping lumpy
 masses. Crown vertex colour is a light neutral green-grey (the game tints the
-'leaves' material per season); trunk is brown-grey ('bark')."""
+'leaves' material per season); trunk is brown-grey ('bark').
+Follows the Neutral Vertex AO + Separate Bark/Canopy contract in common.py."""
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *

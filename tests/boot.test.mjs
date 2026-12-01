@@ -10,6 +10,11 @@ export const tests = [
       t.equal(s.scene, 'title', 'title scene');
       t.expect(await t.page.locator('#scene-title h1').isVisible(), 'title heading visible');
       t.expect(await t.page.locator('#scene-title .note .src').count() === 1, 'a Dock Note with its source');
+      const credit = t.page.locator('#scene-title .credit');
+      t.expect(await credit.isVisible(), 'title credit visible');
+      const creditText = (await credit.innerText()).trim();
+      t.expect(/Species plates, title, weigh-in and dam art were generated with AI image tools\./.test(creditText), 'title credit includes plain AI-art disclosure');
+      t.expect(!/finished by hand/i.test(creditText), 'title credit omits disallowed finished-by-hand claim');
       for (const label of ['Follow the River', 'Quick Tournament', 'Free Fish', 'Journal', 'How to Play', 'Settings']) {
         t.expect(await t.page.locator('#scene-title button', { hasText: label }).count() >= 1, `title has ${label}`);
       }
