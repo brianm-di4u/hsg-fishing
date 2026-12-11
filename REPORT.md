@@ -226,3 +226,7 @@ The title paintings (wide and tall) and the weigh-in scene were repainted. The n
 VISUAL-REPORT.md refer to the previous art.
 
 `npm test`: 97/97 passed.
+
+## Mobile landscape player, 2026-12-11
+
+Casting, lure, speed and Map controls use two rows on short landscape frames. Steering and reeling fit under the sonar, whose height follows the measured rail. The fishing tests cover casting and fighting at 587 × 275, 783 × 304 and 720 × 360.

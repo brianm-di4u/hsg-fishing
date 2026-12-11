@@ -756,3 +756,21 @@ html.reduced, body.reduced {
   #card { left: auto; right: calc(10px + var(--sar)); top: calc(var(--hud-h) + var(--sat) + 8px); bottom: auto; width: 300px; max-height: calc(100vh - var(--hud-h) - var(--sat) - var(--sab) - 16px); }
   #card:not([hidden]) { animation: card-in-x var(--t-panel) var(--ease-sheet); }
 }
+
+/* At phone heights the original four rows ran past the bottom. Use two rows
+   below the sonar and measure their actual top for the canvas overlay. */
+@media (max-height: 380px) and (min-aspect-ratio: 11/10) {
+  #fishbar { top: auto; bottom: calc(6px + var(--sab)); min-height: 0; }
+  #fishbar:not(.in-fight):not([hidden]) {
+    width: 248px; display: grid; grid-template-columns: minmax(0, 1fr) 106px;
+    grid-template-areas: "lure cast" "speed map"; gap: 5px;
+  }
+  #fishbar .btn.lure { grid-area: lure; padding: 4px 6px; }
+  #fishbar .btn.lure .lname { white-space: normal; }
+  #fishbar .segs { grid-area: speed; }
+  #fishbar .btn.leave { grid-area: map; padding-inline: 4px; }
+  #fishbar:not(.in-fight) .fight-row { grid-area: cast; }
+  #fishbar .btn.action, #fishbar.in-fight .btn.action { min-height: 48px; height: 48px; padding: 3px 5px; font-size: 1em; }
+  #fishbar.in-fight .btn.steer { min-height: 44px; }
+  .scene-fish #status { left: calc((100vw - 264px - var(--sar) + var(--sal)) / 2); max-width: calc(100vw - 280px - var(--sal) - var(--sar)); }
+}

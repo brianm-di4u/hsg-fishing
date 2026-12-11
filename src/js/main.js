@@ -335,7 +335,8 @@ function syncLayout() {
     const rightW = railW + 16 + safe.r;
     L.fishbarH = fbRect && fbRect.height > 0 ? Math.ceil(fbRect.height) : 211;
     L.R = { x: safe.l, y: L.hud, w: Math.max(200, L.W - safe.l - rightW), h: Math.max(160, L.H - L.hud - safe.b) };
-    L.SR = { x: L.W - railW - 8 - safe.r, y: L.hud + 6, w: railW, h: 88 };
+    const sonarHeight = fbRect?.height ? Math.max(40, Math.min(88, fbRect.top - L.hud - 12)) : 88;
+    L.SR = { x: L.W - railW - 8 - safe.r, y: L.hud + 6, w: railW, h: sonarHeight };
   } else {
     const fbEl = document.getElementById('fishbar');
     const measuredFb = measureBarHeight('fishbar', 130 + safe.b);
