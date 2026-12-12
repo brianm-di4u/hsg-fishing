@@ -22,6 +22,29 @@ async function holdToTight(t) {
 
 export const tests = [
   {
+    name: 'rail-01 landscape shows sonar and all casting and reeling controls',
+    viewports: ['mobile'],
+    async run(t) {
+      await quick(t, { lake: 'hamilton', month: 5 });
+      await fishAt(t, 'h-garvan');
+      for (const phase of ['cast', 'fight']) {
+        if (phase === 'fight') { await hookFish(t); await t.game('pause'); }
+        for (const [width, height] of [[587, 275], [783, 304], [720, 360]]) {
+          await t.page.setViewportSize({ width, height });
+          await t.waitFrames(2);
+          const { sonar, water } = await t.game('act', 'layout');
+          const buttons = await t.page.evaluate(() => [...document.querySelectorAll('#fishbar button')]
+            .map(el => el.getBoundingClientRect().toJSON()).filter(r => r.width && r.height));
+          t.expect(water.h > height * .65 && water.x + water.w <= sonar.x, phase + ': water beside sonar');
+          t.expect(buttons.length >= 6, phase + ': controls present');
+          for (const r of buttons) t.expect(r.top >= sonar.y + sonar.h - 1 && r.bottom <= height + 1 &&
+            r.left >= water.w && r.right <= width + 1 && r.height >= 44, phase + ' at ' + width + ': clear of sonar and in view');
+          if (width === 587) await t.shot(phase + '-short');
+        }
+      }
+    },
+  },
+  {
     name: 'cast with the mouse',
     viewports: ['desktop'],
     async run(t) {

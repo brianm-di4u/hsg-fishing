@@ -288,3 +288,19 @@ body:not(.scene-fish) #status { display: none; }
 .title-wrap .note { max-width: 460px; font-size: 0.88em; padding: 8px 12px; }
 .title-wrap h1 { font-family: var(--font-display); font-weight: 800; letter-spacing: 0.02em; text-transform: uppercase; font-stretch: condensed; }
 .title-wrap h1 .t2 { font-style: italic; font-size: 1.12em; }
+
+/* Short landscape screens need the water beside the controls. The sonar uses
+   the gap between the HUD and these two 48px rows (see resize in main.js). */
+@media (orientation: landscape) and (min-width: 480px) and (max-height: 440px) {
+  #fishbar {
+    inset: auto 8px 6px auto; padding: 0; width: 260px; height: 102px;
+    display: grid; gap: 6px; grid-template-columns: 148px 106px;
+    grid-template-rows: 48px 48px; grid-template-areas: "lure action" "speed leave";
+  }
+  #fishbar .btn.lure { grid-area: lure; flex-direction: column; gap: 0; padding: 2px 6px; }
+  #fishbar .btn.lure > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  #fishbar .segs { grid-area: speed; }
+  #fishbar .btn.action { grid-area: action; min-width: 0; min-height: 48px; padding: 2px 4px; font-size: 1em; }
+  #fishbar .btn.leave { grid-area: leave; padding: 2px 4px; }
+  .scene-fish #status { left: calc((100vw - 276px) / 2); max-width: calc(100vw - 288px); }
+}

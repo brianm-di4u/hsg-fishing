@@ -226,3 +226,7 @@ The title paintings (wide and tall) and the weigh-in scene were repainted. The n
 VISUAL-REPORT.md refer to the previous art.
 
 `npm test`: 97/97 passed.
+
+## Mobile landscape player, 2026-12-11
+
+Short phone layouts give the water its own column. The two rows for lure, speed, action and Map fit below the sonar. The landscape check covers both casting and fighting on three narrow screens.

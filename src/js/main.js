@@ -53,7 +53,12 @@ function resize() {
   L.hud = 56;
   const mapBottom = L.wide ? 0 : 64;
   L.view = makeView({ x: 6, y: L.hud + 4, w: L.W - 12, h: L.H - L.hud - mapBottom - 10 }, L.portrait);
-  if (L.wide) { L.R = { x: 0, y: L.hud, w: L.W - 330, h: L.H - L.hud }; L.SR = { x: L.W - 320, y: L.hud + 10, w: 310, h: 200 }; }
+  if (matchMedia('(orientation: landscape) and (min-width: 480px) and (max-height: 440px)').matches) {
+    // Keep water and sonar above the two control rows, with a 6px gap on either side.
+    const sonarY = L.hud + 6, controlsTop = L.H - 6 - 102;
+    L.R = { x: 0, y: L.hud, w: L.W - 276, h: L.H - L.hud };
+    L.SR = { x: L.W - 268, y: sonarY, w: 260, h: Math.max(40, Math.min(200, controlsTop - sonarY - 6)) };
+  } else if (L.wide) { L.R = { x: 0, y: L.hud, w: L.W - 330, h: L.H - L.hud }; L.SR = { x: L.W - 320, y: L.hud + 10, w: 310, h: 200 }; }
   else { const bottom = 220; L.R = { x: 0, y: L.hud, w: L.W, h: L.H - L.hud - bottom }; L.SR = { x: 8, y: L.H - bottom + 4, w: L.W - 16, h: 82 }; }
   L.mapKey = '';
 }
